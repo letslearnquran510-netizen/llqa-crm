@@ -2051,6 +2051,56 @@ const LLQAGlass = (() => {
     if (n.tagName === "BUTTON") drop(n);
     else if (n.firstElementChild) n.querySelectorAll("button").forEach(drop);
   };
+  // v86: the CRM draws many small things with a plain fill of color: an icon's tinted square, a person's initial in a
+  // circle, a tag, a progress bar, a tinted note, a bar of a chart. Each is measured as it is drawn and becomes glass of
+  // its kind over its own color (data-g: tile, chip, bar or box; drawn by index.html). Lines and dots stay as they are.
+  const FILLED = ":is(div, span, li, label, p, i, b, small, strong, em, section, a):is([style*='background: color-mix('], [style*='background: var(--'], [style*='background: linear-gradient('], [style*='background: radial-gradient('], [style*='background: rgb'], [style*='background: #'], [style*='background-color: '])";
+  const NOT_FILLED = ":is(div, section, aside, form, li, article)[style*='var(--bgCard)'], :has(> input, > textarea, > select), [style*='background: var(--bg);'], [style*='position: fixed'], [style*='background: rgba(0, 0, 0'], [style*='linear-gradient(135deg,var(--accentFill),var(--purpleFill))'], div[style*='background: var(--bgDeep);'][style*='border-radius:'], [data-llqa-float], [data-llqa-float] *, .lq-rail, .lq-nav, .llqa-top, .llqa-main, .llqa-chip, .llqa-switch, .llqa-switch *, .llqa-choice *, .lq-seg, .lq-nav-lens, .lq-seg-lens, .lq-g-ripple";
+  const kindOf = (w, h) => {
+    const lo = Math.min(w, h), hi = Math.max(w, h);
+    if (lo < 4 || hi < 14) return null; // a line, a dot
+    if (Math.abs(w - h) <= 3 && hi <= 96) return "tile";
+    if (lo <= 12) return "bar";
+    if (h <= 34 && w <= 360) return "chip";
+    return "box";
+  };
+  const flatRo = typeof ResizeObserver === "function"
+    ? new ResizeObserver((list) => {
+        for (const en of list) {
+          const b = en.borderBoxSize && en.borderBoxSize[0], el = en.target;
+          const k = kindOf(b ? b.inlineSize : el.offsetWidth, b ? b.blockSize : el.offsetHeight);
+          if (k) {
+            if (el.getAttribute("data-g") !== k) el.setAttribute("data-g", k);
+          } else if (el.hasAttribute("data-g")) el.removeAttribute("data-g");
+        }
+      })
+    : null;
+  const flat = new Set();
+  const fillOne = (el) => {
+    if (!flatRo || !el || el.nodeType !== 1) return;
+    const is = el.matches(FILLED) && !el.matches(NOT_FILLED);
+    if (is && !flat.has(el)) {
+      flat.add(el);
+      flatRo.observe(el);
+    } else if (!is && flat.has(el)) {
+      flat.delete(el);
+      flatRo.unobserve(el);
+      el.removeAttribute("data-g");
+    }
+  };
+  const fill = (n) => {
+    if (!flatRo || !n || n.nodeType !== 1) return;
+    fillOne(n);
+    if (n.firstElementChild) n.querySelectorAll(FILLED).forEach(fillOne);
+  };
+  const unfill = (n) => {
+    if (!flatRo || !n || n.nodeType !== 1) return;
+    const drop = (el) => {
+      if (flat.delete(el)) flatRo.unobserve(el);
+    };
+    drop(n);
+    if (n.firstElementChild) n.querySelectorAll(FILLED).forEach(drop);
+  };
   // a glass lens sits under the chosen item and glides to the next one: the menu's page, a choice's option.
   const LENSES = [
     [".lq-nav", ':scope > .lq-nav-item[aria-current="page"]', "lq-nav-lens", "y"],
@@ -2137,15 +2187,20 @@ const LLQAGlass = (() => {
     let again = false;
     for (const m of muts) {
       if (m.type === "attributes") {
-        again = true;
+        if (m.attributeName === "style") fillOne(m.target); // its fill may have come or gone
+        else again = true;
         continue;
       }
       m.addedNodes.forEach((n) => {
         if (n.nodeType !== 1 || n.classList.contains("lq-g-ripple")) return;
         measure(n);
+        fill(n);
         if (!again && (n.matches(".lq-nav, .lq-seg, .lq-nav > *, .lq-seg > *") || (n.firstElementChild && n.querySelector(".lq-nav, .lq-seg")))) again = true;
       });
-      m.removedNodes.forEach(forget);
+      m.removedNodes.forEach((n) => {
+        forget(n);
+        unfill(n);
+      });
     }
     if (again) lensSoon();
   };
@@ -2205,8 +2260,9 @@ const LLQAGlass = (() => {
     root.addEventListener("pointerleave", leave);
     window.addEventListener("resize", lensSoon);
     obs = new MutationObserver(watch);
-    obs.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-current", "aria-pressed"] });
+    obs.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-current", "aria-pressed", "style"] });
     measure(document.body);
+    fill(document.body);
     lensSoon();
     probe();
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(lensSoon, () => {});
@@ -2237,6 +2293,9 @@ const LLQAGlass = (() => {
       b.removeAttribute("data-g-tall");
     });
     sizing.clear();
+    if (flatRo) flatRo.disconnect();
+    flat.forEach((el) => el.removeAttribute("data-g"));
+    flat.clear();
     document.querySelectorAll(".lq-nav-lens, .lq-seg-lens, .lq-g-ripple").forEach((n) => n.remove());
     document.querySelectorAll("[data-lens]").forEach((n) => n.removeAttribute("data-lens"));
     root.removeAttribute("data-glass-lite");
