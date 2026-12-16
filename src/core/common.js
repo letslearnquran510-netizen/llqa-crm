@@ -2068,7 +2068,14 @@ const LLQAGlass = (() => {
     ? new ResizeObserver((list) => {
         for (const en of list) {
           const b = en.borderBoxSize && en.borderBoxSize[0], el = en.target;
-          const k = kindOf(b ? b.inlineSize : el.offsetWidth, b ? b.blockSize : el.offsetHeight);
+          const w = b ? b.inlineSize : el.offsetWidth, h = b ? b.blockSize : el.offsetHeight;
+          if (!w && !h && INLINE_TAGS[el.tagName]) {
+            // on a line of text (or hidden): measured where it is drawn, below
+            inl.add(el);
+            if (!inlRaf) inlRaf = requestAnimationFrame(measureInline);
+            continue;
+          }
+          const k = kindOf(w, h);
           if (k) {
             if (el.getAttribute("data-g") !== k) el.setAttribute("data-g", k);
           } else if (el.hasAttribute("data-g")) el.removeAttribute("data-g");
@@ -2076,12 +2083,38 @@ const LLQAGlass = (() => {
       })
     : null;
   const flat = new Set();
+  // a tag drawn on a line of text (a span with no display of its own) has no box of its own for the ResizeObserver (it
+  // sees 0 x 0 and says nothing): it is measured once drawn, in the next frame, all at once (every size read first, then
+  // marked); on a line it can only be a tag or a little square
+  const inl = new Set();
+  let inlRaf = 0;
+  const INLINE_TAGS = { SPAN: 1, A: 1, B: 1, I: 1, EM: 1, STRONG: 1, SMALL: 1, LABEL: 1 };
+  const measureInline = () => {
+    inlRaf = 0;
+    const els = [];
+    inl.forEach((el) => {
+      if (el.isConnected && flat.has(el)) els.push(el);
+    });
+    inl.clear();
+    const ks = els.map((el) => (getComputedStyle(el).display === "inline" ? kindOf(el.offsetWidth, el.offsetHeight) : undefined));
+    els.forEach((el, i) => {
+      if (ks[i] === undefined) return; // not on a line: the ResizeObserver measures it
+      const k = ks[i] === "chip" || ks[i] === "tile" ? ks[i] : null;
+      if (k) {
+        if (el.getAttribute("data-g") !== k) el.setAttribute("data-g", k);
+      } else if (el.hasAttribute("data-g")) el.removeAttribute("data-g");
+    });
+  };
   const fillOne = (el) => {
     if (!flatRo || !el || el.nodeType !== 1) return;
     const is = el.matches(FILLED) && !el.matches(NOT_FILLED);
     if (is && !flat.has(el)) {
       flat.add(el);
       flatRo.observe(el);
+      if (INLINE_TAGS[el.tagName]) {
+        inl.add(el);
+        if (!inlRaf) inlRaf = requestAnimationFrame(measureInline);
+      }
     } else if (!is && flat.has(el)) {
       flat.delete(el);
       flatRo.unobserve(el);
@@ -2294,6 +2327,9 @@ const LLQAGlass = (() => {
     });
     sizing.clear();
     if (flatRo) flatRo.disconnect();
+    if (inlRaf) cancelAnimationFrame(inlRaf);
+    inlRaf = 0;
+    inl.clear();
     flat.forEach((el) => el.removeAttribute("data-g"));
     flat.clear();
     document.querySelectorAll(".lq-nav-lens, .lq-seg-lens, .lq-g-ripple").forEach((n) => n.remove());
