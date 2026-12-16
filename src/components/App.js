@@ -59,10 +59,16 @@ function App() {
   // v69: + background tone (Neutral / Midnight / Warm) and an always-dark sidebar option
   const llqaAcc = llqaLookS && llqaLookS.accentColor, llqaTone = llqaLookS && llqaLookS.toneMode;
   const llqaBack = llqaBackdrop(llqaLookS && llqaLookS.backdrop);
-  const themeVars = React.useMemo(() => llqaThemeVars(themeUsed, llqaAcc, llqaTone, llqaBack), [themeUsed, llqaAcc, llqaTone, llqaBack]);
-  React.useLayoutEffect(() => llqaPaintTheme(themeUsed, themeVars, llqaBack), [themeUsed, themeVars, llqaBack]);
+  // v85: Liquid glass (Settings > Appearance > Design): its colors are worked out on the glass
+  const llqaGl = llqaGlassOf(llqaLookS);
+  const llqaSurf = llqaGl.on ? "glass-" + llqaGl.tone : llqaBack;
+  const themeVars = React.useMemo(() => llqaThemeVars(themeUsed, llqaAcc, llqaTone, llqaSurf), [themeUsed, llqaAcc, llqaTone, llqaSurf]);
+  React.useLayoutEffect(() => {
+    llqaPaintTheme(themeUsed, themeVars, llqaBack);
+    llqaPaintGlass(llqaGl, themeUsed, themeVars);
+  }, [themeUsed, themeVars, llqaBack, llqaGl.key]);
   const llqaSideDark = (llqaLookS && llqaLookS.sidebarStyle) === "dark" && themeUsed === "light";
-  const llqaSideVars = React.useMemo(() => (llqaSideDark ? llqaThemeVars("dark", llqaAcc, llqaTone, llqaBack, false) : null), [llqaSideDark, llqaAcc, llqaTone, llqaBack]);
+  const llqaSideVars = React.useMemo(() => (llqaSideDark ? llqaThemeVars("dark", llqaAcc, llqaTone, llqaSurf, false) : null), [llqaSideDark, llqaAcc, llqaTone, llqaSurf]);
   React.useEffect(() => {
     const d = (llqaLookS && llqaLookS.density) || "Normal";
     const fs = (llqaLookS && llqaLookS.fontSize) || "Medium";
@@ -800,6 +806,7 @@ function App() {
       {
         // v69: "Always dark" sidebar — its own theme scope, colours tuned for dark
         ...(llqaSideDark ? { "data-theme": "dark", "data-backdrop": llqaBack } : {}),
+        className: "lq-rail", // v85: the menu (glass in Liquid glass)
         style: {
           ...(llqaSideDark ? llqaVarStyle(llqaSideVars) : {}),
           width: open ? 210 : 54,
@@ -922,6 +929,7 @@ function App() {
       React.createElement(
         "nav",
         {
+          className: "lq-nav", // v85: its glass lens glides to the page you open
           style: {
             flex: 1,
             padding: "8px 5px",
@@ -962,6 +970,8 @@ function App() {
                 React.createElement(
                   "button",
                   {
+                    className: "lq-nav-item",
+                    "aria-current": selfActive ? "page" : undefined,
                     onClick: () => {
                       if (open) {
                         setPage(n.id);
@@ -1045,6 +1055,8 @@ function App() {
                       "button",
                       {
                         key: ch.id,
+                        className: "lq-nav-item",
+                        "aria-current": page === ch.id ? "page" : undefined,
                         onClick: () => setPage(ch.id),
                         onMouseEnter: (e) => {
                           if (page !== ch.id) {
@@ -1102,6 +1114,8 @@ function App() {
               "button",
               {
                 key: n.id,
+                className: "lq-nav-item",
+                "aria-current": page === n.id ? "page" : undefined,
                 onClick: () => setPage(n.id),
                 style: {
                   display: "flex",
@@ -1132,6 +1146,7 @@ function App() {
       React.createElement(
         "div",
         {
+          className: "lq-rail-foot",
           style: {
             padding: "8px 5px",
             borderTop: "1px solid " + c.border,
@@ -1206,6 +1221,7 @@ function App() {
       React.createElement(
         "header",
         {
+          className: "llqa-top",
           style: {
             height: 48,
             padding: "0 18px",
@@ -1367,6 +1383,7 @@ function App() {
       React.createElement(
         "main",
         {
+          className: "llqa-main",
           style: {
             flex: 1,
             padding: 18,

@@ -5,6 +5,9 @@ const Toggle = ({ value, onChange, size = "md" }) => {
     "button",
     {
       onClick: () => onChange(!value),
+      role: "switch", // v85: a glass switch in Liquid glass (and read out as a switch)
+      "aria-checked": !!value,
+      className: "llqa-switch",
       style: {
         width: w,
         height: h,
