@@ -1961,6 +1961,11 @@ const llqaClockTick = (state) => {
       }
     }
   } catch (e) {}
+  // v84: a month closed (its summary, once on each computer); a target behind its pace (from the 10th, once a day)
+  try {
+    const u = LLQAApp.ctx.user;
+    if (u && !LLQA_RUNNER && llqaCanOpen("reports") && llqaReadyFor(["doc:data/reports", "students", "arPayments"])) llqaRepNotices(state);
+  } catch (e) {}
   // v83: purchase requests to approve (as they come); the person's own requests approved or rejected
   try {
     const u = LLQAApp.ctx.user;
@@ -1979,6 +1984,7 @@ const llqaClockTick = (state) => {
     if (sales) job(llqaFeeRunAuto);
     if (llqaCanOpen("ap")) job(llqaApRepeatRun); // v77: the next repeating bill
     if (llqaCanOpen("procurement")) job(llqaProcAutoRun); // v83: an item at its reorder point asks for its reorder
+    if (llqaCanOpen("reports")) job(llqaRepCloseRun); // v84: on the 1st last month is closed
   } else
     try {
       llqaRunnerNews();
@@ -12847,4 +12853,657 @@ const LLQASignInSettings = () => {
       !list.length ? llqaSmall("None yet.", null, "none") : null,
     ),
   );
+};
+
+/* ============================================================
+   v84 — Monthly Reports: the month on one page, closed by itself
+   The Month Report puts a month's money (profit and loss, cash), students, teachers and classes, sales, procurement,
+   what families owe and quality on one page, each number against last month, the same month last year and the
+   targets. On the 1st the Autopilot closes the month before: its numbers are kept as they were (a later change to
+   the records shows as "changed since it was closed"), and whoever can open the reports is told the summary. From the
+   10th a target behind its pace is said once a day. Print / PDF and a CSV for Excel. 12-month trends.
+   The earlier reports (Executive Overview … Leave Report) stay as they were.
+   ============================================================ */
+const llqaRepDoc = () => ((LLQAApp.ctx && LLQAApp.ctx.reportsDoc) || {});
+const llqaRepSetDoc = (fn) => {
+  const ctx = LLQAApp.ctx;
+  if (typeof ctx.setReportsDoc !== "function") return false;
+  ctx.setReportsDoc((prev) => fn(prev && typeof prev === "object" ? prev : {}));
+  return true;
+};
+const LLQA_REP_TARGETS = [
+  ["revenue", "Revenue (PKR)"],
+  ["collected", "Money collected (PKR)"],
+  ["net", "Net profit (PKR)"],
+  ["newStudents", "New paying students"],
+  ["collectionRate", "Collection rate, at least (%)"],
+  ["churnMax", "Churn, at most (%)"],
+];
+// the targets for a month: the standing ones, with that month's own on top
+const llqaRepTargets = (ym) => {
+  const d = llqaRepDoc();
+  const base = d.targets && typeof d.targets === "object" ? d.targets : {};
+  const own = ((d.targetsByMonth || {})[ym]) || {};
+  const out = {};
+  LLQA_REP_TARGETS.forEach(([k]) => {
+    const v = own[k] != null && own[k] !== "" ? own[k] : base[k];
+    if (v != null && v !== "" && Number.isFinite(Number(v))) out[k] = Number(v);
+  });
+  return out;
+};
+const llqaRepYmNum = (ym) => parseInt(String(ym).slice(0, 4), 10) * 12 + parseInt(String(ym).slice(5, 7), 10) - 1;
+const llqaRepMonthEnd = (ym) => llqaAddDays(llqaMonthAdd(ym, 1) + "-01", -1);
+const llqaRepSafe = (fn, dflt) => {
+  try {
+    return fn();
+  } catch (e) {
+    return dflt;
+  }
+};
+// everything one month's report shows — from the CRM's own records, money in PKR at your rates
+const llqaRepMonth = (ym) => {
+  const ctx = LLQAApp.ctx || {};
+  const today = todayPK();
+  const cur = today.slice(0, 7);
+  const partial = ym === cur;
+  const end = partial ? today : llqaRepMonthEnd(ym);
+  const inM = (d) => String(d || "").slice(0, 7) === ym;
+  const R = llqaFinRates();
+  const back = llqaRepYmNum(cur) - llqaRepYmNum(ym);
+  const out = { ym, end, partial, at: new Date().toISOString() };
+  // money
+  out.money = llqaRepSafe(() => {
+    const pnl = llqaFinPnl(ym);
+    const cash = llqaFinCash(ym);
+    const other = Object.values(pnl.other || {}).reduce((a, v) => a + v, 0);
+    return {
+      revenue: Math.round(pnl.revenue),
+      fees: Math.round(pnl.fees),
+      other: Math.round(other),
+      otherBy: pnl.other || {},
+      salaries: Math.round(pnl.salaries),
+      salariesEst: !!pnl.salariesEst,
+      bills: Math.round(Object.values(pnl.cost || {}).reduce((a, v) => a + v, 0)),
+      billsBy: pnl.cost || {},
+      wo: Math.round(pnl.wo || 0),
+      costs: Math.round(pnl.costAll),
+      net: Math.round(pnl.net),
+      margin: pnl.margin,
+      cashIn: Math.round(cash.inAll),
+      cashFees: Math.round(cash.inFees),
+      cashOut: Math.round(cash.outAll),
+      cashOutBy: cash.out || {},
+      cashNet: Math.round(cash.net),
+      rate: pnl.fees > 0 ? Math.round((cash.inFees / pnl.fees) * 1000) / 10 : null,
+      missing: (pnl.missing || 0) + (cash.missing || 0),
+    };
+  }, null);
+  // students (paying at the start, new paying, quits, churn, trials)
+  out.students = llqaRepSafe(() => {
+    if (back < 0 || back > 23) return null;
+    const rv = llqaRevenue(Math.min(24, back + 1));
+    const r = (rv.months || []).find((x) => x.ym === ym);
+    if (!r) return null;
+    const reasons = Object.entries(r.reasons || {}).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, n]) => ({ k, n })); // (no list inside a list: Firestore refuses it)
+    return { start: r.startActive, new: r.newPaid, quits: r.quits, quitPaid: r.quitPaid, end: Math.max(0, r.startActive + r.newPaid - r.quitPaid), churn: r.churn, won: r.trialsWon, lost: r.trialsLost, conv: r.conv, reasons, admitted: (ctx.students || []).filter((s) => s && inM(s.dor)).length };
+  }, null);
+  // teachers and classes
+  out.teachers = llqaRepSafe(() => {
+    const T = (ctx.teachers || []).filter(Boolean);
+    const gone = (t) => llqaTeacherGone(t) || t.status === "quit";
+    const working = T.filter((t) => (!llqaIsDay(t.joinDate) || t.joinDate <= end) && !(gone(t) && (!llqaIsDay(t.leftOn) || t.leftOn <= end)));
+    const loaded = typeof llqaClsReady !== "function" || llqaClsReady(ym);
+    let cls = null;
+    if (loaded) {
+      const rows = (llqaScorecards(ym) || []).filter((x) => x && x.scheduled > 0);
+      const sum = (k) => rows.reduce((a, x) => a + (Number(x[k]) || 0), 0);
+      const sch = sum("scheduled");
+      const byPct = rows.slice().sort((a, b) => (b.loggedPct || 0) - (a.loggedPct || 0));
+      cls = { scheduled: sch, logged: sum("logged"), absent: sum("absent"), covered: sum("covered"), leaveDays: sum("leaveDays"), pct: sch ? Math.round((sum("logged") / sch) * 100) : null, top: byPct.slice(0, 3).map((x) => ({ name: x.name, pct: x.loggedPct == null ? null : x.loggedPct })), low: byPct.length > 3 ? byPct.slice(-3).reverse().map((x) => ({ name: x.name, pct: x.loggedPct == null ? null : x.loggedPct })) : [] };
+    }
+    return { working: working.length, joined: T.filter((t) => inM(t.joinDate)).length, left: T.filter((t) => gone(t) && inM(t.leftOn)).length, cls };
+  }, null);
+  // sales (the Leads list)
+  out.sales = llqaRepSafe(() => {
+    const L = llqaLeads();
+    const made = L.filter((l) => inM(l.createdAt));
+    const st = (l) => llqaLeadStatus(l);
+    const won = L.filter((l) => st(l) === "won" && inM(l.bookedAt || l.createdAt)).length;
+    const lost = L.filter((l) => st(l) === "lost" && inM(l.lostAt || l.createdAt)).length;
+    const by = {};
+    made.forEach((l) => (by[l.source || "Other"] = (by[l.source || "Other"] || 0) + 1));
+    return { leads: made.length, won, lost, rate: won + lost ? Math.round((won / (won + lost)) * 100) : null, bySource: Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, n]) => ({ k, n })) };
+  }, null);
+  // procurement (v83)
+  out.procurement = llqaRepSafe(() => {
+    if (typeof llqaPoMonth !== "function") return null;
+    const P = (ctx.procPurchases || []).filter(Boolean);
+    const by = {};
+    let spend = 0;
+    P.filter((p) => LLQA_PO_SPENT.includes(p.status) && llqaPoMonth(p) === ym).forEach((p) => {
+      const v = llqaPoPKR(p, R) || 0;
+      spend += v;
+      by[p.category || "Other"] = (by[p.category || "Other"] || 0) + v;
+    });
+    const d = llqaProcDash();
+    return { spend: Math.round(spend), byCat: Object.entries(by).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ k, v: Math.round(v) })), received: P.filter((p) => p.status === "Received" && inM(p.receivedDate)).length, open: partial ? d.open + d.waiting : null, low: partial ? d.low : null };
+  }, null);
+  // what families owe the academy (today's ages: kept as they were when the month closes)
+  out.owed = partial || ym === llqaMonthAdd(cur, -1) ? llqaRepSafe(() => {
+    const o = llqaFinOwed(today);
+    return { total: Math.round(o.total), buckets: o.buckets.map((v) => Math.round(v)), families: o.rows.length };
+  }, null) : null;
+  out.payables = partial || ym === llqaMonthAdd(cur, -1) ? llqaRepSafe(() => Math.round((ctx.apLiabilities || []).filter(Boolean).reduce((a, l) => a + (llqaToPKR(llqaApLeft(l), l.currency || "PKR", R).pkr || 0), 0)), null) : null;
+  out.qc = llqaRepSafe(() => {
+    const Q = (ctx.qcViolations || []).filter((v) => v && inM(v.date));
+    return { cases: Q.length, fines: Q.reduce((a, v) => a + (Number(v.fine) || 0), 0) };
+  }, null);
+  return out;
+};
+// a closed month's numbers as they were kept; any other month from the records now
+const llqaRepClosed = (ym) => ((llqaRepDoc().closes || {})[ym]) || null;
+const llqaRepGet = (ym) => {
+  const c0 = llqaRepClosed(ym);
+  return c0 && c0.data ? c0.data : llqaRepMonth(ym);
+};
+// the numbers that differ between what was kept and the records now
+const llqaRepChanged = (ym) => {
+  const c0 = llqaRepClosed(ym);
+  if (!c0 || !c0.data || !c0.data.money) return [];
+  const now = llqaRepMonth(ym);
+  const out = [];
+  const cmp = (label, a, b, money) => {
+    if (a == null || b == null) return;
+    if (Math.abs(Number(a) - Number(b)) > (money ? Math.max(1, Math.abs(Number(a)) * 0.001) : 0)) out.push({ label, was: a, now: b, money });
+  };
+  cmp("Revenue", c0.data.money.revenue, now.money && now.money.revenue, true);
+  cmp("Costs", c0.data.money.costs, now.money && now.money.costs, true);
+  cmp("Money in", c0.data.money.cashIn, now.money && now.money.cashIn, true);
+  cmp("Money out", c0.data.money.cashOut, now.money && now.money.cashOut, true);
+  if (c0.data.students && now.students) {
+    cmp("New paying students", c0.data.students.new, now.students.new);
+    cmp("Quits", c0.data.students.quits, now.students.quits);
+  }
+  return out;
+};
+// what is kept is plain data: no undefined, no NaN (Firestore refuses them)
+const llqaRepPlain = (x) => JSON.parse(JSON.stringify(x));
+const llqaRepTrim = (closes) => {
+  const keys = Object.keys(closes || {}).sort();
+  const keep = keys.slice(-36);
+  const out = {};
+  keep.forEach((k) => (out[k] = closes[k]));
+  return out;
+};
+// close a month: its numbers kept as they are now
+const llqaRepClose = (ym, by) => {
+  if (!llqaIsDay(ym + "-01") || ym >= todayPK().slice(0, 7)) return { ok: false, why: "Only a month that has ended is closed." };
+  const data = llqaRepPlain(llqaRepMonth(ym));
+  const ok = llqaRepSetDoc((d) => ({ ...d, closes: llqaRepTrim({ ...(d.closes || {}), [ym]: { at: new Date().toISOString(), by: by || llqaPayActor(), data } }) }));
+  return ok ? { ok: true, data } : { ok: false, why: "The report can't be saved from here." };
+};
+// the Autopilot: on the 1st (or the first time after it) last month is closed — once, the same on every computer
+const llqaRepCloseRun = () => {
+  const ctx = LLQAApp.ctx;
+  if (!ctx.user || typeof ctx.setReportsDoc !== "function") return false;
+  if (llqaRepDoc().autoClose === false) return false;
+  if (!llqaReadyFor(["students", "teachers", "arPayments", "apLiabilities", "leads", "procPurchases", "procInventory", "doc:data/finance", "doc:data/reports", "doc:data/payrollHistory", "dailyProgress"])) return false;
+  const ym = llqaMonthAdd(todayPK().slice(0, 7), -1);
+  if (llqaRepClosed(ym)) return false;
+  const m = llqaRepPlain(llqaRepMonth(ym));
+  // a month from before the academy used the CRM (nothing in it) is not closed
+  const any = (m.money && (m.money.revenue || m.money.cashIn || m.money.cashOut || m.money.bills)) || (m.students && (m.students.start || m.students.new || m.students.quits));
+  if (!any) return false;
+  return llqaRepSetDoc((d) => ((d.closes || {})[ym] ? d : { ...d, closes: llqaRepTrim({ ...(d.closes || {}), [ym]: { at: new Date().toISOString(), by: "Autopilot", data: m } }) }));
+};
+const llqaRepPct = (a, b) => (a == null || b == null || !Number(b) ? null : Math.round(((Number(a) - Number(b)) / Math.abs(Number(b))) * 1000) / 10);
+const llqaRepDelta = (a, b, money) => {
+  if (a == null || b == null) return "";
+  const d = Number(a) - Number(b);
+  if (!d) return "same";
+  const p = llqaRepPct(a, b);
+  return (d > 0 ? "▲ " : "▼ ") + (money ? llqaPKR(Math.abs(d)) : Math.abs(Math.round(d * 10) / 10)) + (p != null && money ? " (" + Math.abs(p) + "%)" : "");
+};
+// the summary said when a month closes (once on each computer)
+const llqaRepSummary = (ym, m, prev) => {
+  const mm = m.money || {};
+  const pm = (prev && prev.money) || {};
+  const st = m.students || {};
+  const parts = [];
+  if (mm.revenue != null) parts.push("revenue " + llqaPKR(mm.revenue) + (pm.revenue ? " (" + llqaRepDelta(mm.revenue, pm.revenue, true).replace(/ \(.*\)$/, "") + " on " + llqaMonthLabel(llqaMonthAdd(ym, -1)).slice(0, 3) + ")" : ""));
+  if (mm.net != null) parts.push("net " + llqaPKR(mm.net) + (mm.margin != null ? " (margin " + mm.margin + "%)" : ""));
+  if (mm.cashIn != null) parts.push("collected " + llqaPKR(mm.cashIn) + (mm.rate != null ? " (" + mm.rate + "% of billed)" : ""));
+  if (st.new != null) parts.push("+" + st.new + " new paying, " + st.quits + " quit" + (st.churn != null ? " (churn " + st.churn + "%)" : ""));
+  return "📈 " + llqaMonthLabel(ym) + " closed — " + parts.join(", ") + ".";
+};
+const llqaRepNotices = (state) => {
+  const ctx = LLQAApp.ctx;
+  const ym = llqaMonthAdd(todayPK().slice(0, 7), -1);
+  const c0 = llqaRepClosed(ym);
+  if (c0 && c0.data) {
+    let seen = "";
+    try {
+      seen = localStorage.getItem("llqa_rep_seen_v1") || "";
+    } catch (e) {}
+    if (seen !== ym && state.repSeen !== ym && llqaDays(String(c0.at || "").slice(0, 10), todayPK()) <= 7) {
+      state.repSeen = ym;
+      try {
+        localStorage.setItem("llqa_rep_seen_v1", ym);
+      } catch (e) {}
+      llqaToast({ kind: "info", key: "rep-close", text: llqaRepSummary(ym, c0.data, llqaRepGet(llqaMonthAdd(ym, -1))), actions: [{ label: "Open the report", run: () => llqaRepOpen(ym) }] });
+    }
+  }
+  // a target behind its pace (from the 10th, once a day)
+  const t = todayPK();
+  const day = Number(t.slice(8, 10));
+  if (day >= 10 && state.repPace !== t) {
+    state.repPace = t;
+    const cur = t.slice(0, 7);
+    const tg = llqaRepTargets(cur);
+    const m = llqaRepMonth(cur);
+    const share = day / llqaYmDays(cur);
+    const behind = [];
+    if (tg.collected > 0 && m.money && m.money.cashIn < tg.collected * share * 0.85) behind.push("collected " + llqaPKR(m.money.cashIn) + " of " + llqaPKR(tg.collected));
+    if (tg.newStudents > 0 && m.students && m.students.new < Math.floor(tg.newStudents * share * 0.85)) behind.push(m.students.new + " of " + tg.newStudents + " new paying students");
+    if (behind.length) llqaToast({ kind: "info", key: "rep-pace", ttl: 30000, text: "🎯 " + llqaMonthLabel(cur) + " is behind its targets with " + (llqaYmDays(cur) - day) + " days left: " + behind.join("; ") + ".", actions: [{ label: "Month Report", run: () => llqaRepOpen(cur) }] });
+  }
+  return ctx;
+};
+const llqaRepOpen = (ym) => {
+  LLQAApp.repMonth = ym;
+  if (typeof LLQAApp.repMonthSub === "function") LLQAApp.repMonthSub(ym);
+  llqaGo("reports", "month");
+};
+
+/* ---------- the views ---------- */
+const llqaRepRow = (label, a, b, opt) => {
+  const o = opt || {};
+  const f = (v) => (v == null ? "—" : o.money ? llqaPKR(v) : o.pct ? v + "%" : String(v));
+  return React.createElement(
+    "tr",
+    { key: o.key || label },
+    llqaTd(React.createElement("span", { style: { fontWeight: o.bold ? 800 : 500, color: c.text, paddingLeft: o.indent ? 14 : 0 } }, label), "l"),
+    llqaTd(React.createElement("span", { style: { fontWeight: o.bold ? 800 : 600, color: o.col || c.text, whiteSpace: "nowrap" } }, f(a)), "a", { textAlign: "right" }),
+    llqaTd(f(b), "b", { textAlign: "right", color: c.textSec, whiteSpace: "nowrap" }),
+    llqaTd(React.createElement("span", { style: { color: a == null || b == null || Number(a) === Number(b) ? c.textMuted : (Number(a) > Number(b)) === !o.lowGood ? c.success : c.danger, whiteSpace: "nowrap", fontSize: 11 } }, a == null || b == null ? "" : llqaRepDelta(a, b, o.money)), "d", { textAlign: "right" }),
+  );
+};
+const llqaRepTable = (rows, ymA, ymB) => llqaTable(["", llqaMonthLabel(ymA), llqaMonthLabel(ymB), "Change"], rows.filter(Boolean));
+const llqaRepKpi = (key, label, value, sub, opt) => {
+  const o = opt || {};
+  return React.createElement(
+    "div",
+    { key, style: { flex: "1 1 170px", background: c.bgCard, border: "1px solid " + (o.alert ? llqaAlpha(o.alert, "66") : c.border), borderRadius: 10, padding: "10px 12px", minWidth: 0 } },
+    React.createElement("div", { style: { color: c.textSec, fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.4 } }, label),
+    React.createElement("div", { style: { color: o.col || c.text, fontSize: 20, fontWeight: 800, marginTop: 2 } }, value),
+    sub ? React.createElement("div", { style: { color: c.textMuted, fontSize: 10, marginTop: 2 } }, sub) : null,
+    o.target != null
+      ? React.createElement(
+          "div",
+          { style: { marginTop: 6 } },
+          React.createElement("div", { style: { height: 5, background: c.bgDeep, borderRadius: 3 } }, React.createElement("div", { style: { width: Math.max(0, Math.min(100, o.target)) + "%", height: 5, borderRadius: 3, background: o.target >= 100 ? c.success : o.target >= o.pace ? c.accent : c.warn } })),
+          React.createElement("div", { style: { color: c.textMuted, fontSize: 10, marginTop: 3 } }, o.targetText),
+        )
+      : null,
+  );
+};
+const LLQARepMonthView = ({ month }) => {
+  const ctx = LLQAApp.ctx || {};
+  const [err, setErr] = useState("");
+  const ym = month || todayPK().slice(0, 7);
+  const cur = todayPK().slice(0, 7);
+  const prevYm = llqaMonthAdd(ym, -1);
+  const lyYm = llqaMonthAdd(ym, -12);
+  React.useEffect(() => {
+    // older months' class records load on request
+    if (typeof ctx.clsNeed === "function" && ym < llqaMonthAdd(cur, -1)) ctx.clsNeed(ym);
+  }, [ym]);
+  const closed = llqaRepClosed(ym);
+  const m = llqaRepGet(ym);
+  const p = llqaRepGet(prevYm);
+  const ly = llqaRepSafe(() => llqaRepGet(lyYm), null);
+  const lyAny = ly && ly.money && (ly.money.revenue || ly.money.cashIn);
+  const tg = llqaRepTargets(ym);
+  const changed = closed ? llqaRepChanged(ym) : [];
+  const boss = !!ctx.user && ctx.user.role === "superadmin";
+  const share = ym === cur ? Number(todayPK().slice(8, 10)) / llqaYmDays(ym) : 1;
+  const M = m.money || {};
+  const PM = (p && p.money) || {};
+  const S = m.students || null;
+  const PS = (p && p.students) || {};
+  const T = m.teachers || null;
+  const vs = (a, b, money) => (b != null && a != null ? llqaRepDelta(a, b, money).replace(/ \(.*\)$/, "") + " on " + llqaMonthLabel(prevYm).slice(0, 3) : "");
+  const lyv = (a, b, money) => (lyAny && a != null && b != null ? llqaRepDelta(a, b, money).replace(/ \(.*\)$/, "") + " on " + llqaMonthLabel(lyYm) : "");
+  const tgt = (k, v, money, max) => {
+    if (!(tg[k] > 0) || v == null) return {};
+    const pct = max ? (v <= tg[k] ? 100 : Math.round((tg[k] / v) * 100)) : Math.round((v / tg[k]) * 100);
+    const what = k === "newStudents" ? "target " + tg[k] + " new" : k === "churnMax" ? "target at most " + tg[k] + "%" : k === "collectionRate" ? "target " + tg[k] + "% collected" : "target " + llqaPKR(tg[k]);
+    return { target: pct, pace: Math.round(share * 100), targetText: what + " · " + pct + "%" + (ym === cur && !max ? (pct >= Math.round(share * 100) ? " · on pace" : " · behind pace") : "") };
+  };
+  const closeNow = (again) => {
+    const r = llqaRepClose(ym);
+    if (!r.ok) return setErr(r.why);
+    setErr("");
+    llqaToast({ kind: "info", ttl: 6000, text: "✓ " + llqaMonthLabel(ym) + (again ? " closed again with today's numbers." : " closed — its numbers are kept as they are now.") });
+  };
+  const status = ym > cur ? "A month still to come" : ym === cur ? "In progress — to " + llqaDateLabel(todayPK()) : closed ? "Closed " + (llqaDateLabel(String(closed.at || "").slice(0, 10)) || "") + " by " + (closed.by || "—") : "Not closed yet";
+  const kpis = [
+    llqaRepKpi("rev", "Revenue", M.revenue == null ? "—" : llqaPKR(M.revenue), [vs(M.revenue, PM.revenue, true), lyv(M.revenue, ly && ly.money && ly.money.revenue, true)].filter(Boolean).join(" · ") || "fees billed for the month + other income", tgt("revenue", M.revenue, true)),
+    llqaRepKpi("in", "Collected", M.cashIn == null ? "—" : llqaPKR(M.cashIn), [M.rate != null ? M.rate + "% of the month's fees" : "", vs(M.cashIn, PM.cashIn, true)].filter(Boolean).join(" · "), tg.collected > 0 ? tgt("collected", M.cashIn, true) : tgt("collectionRate", M.rate)),
+    llqaRepKpi("cost", "Costs", M.costs == null ? "—" : llqaPKR(M.costs), (M.salariesEst ? "salaries estimated · " : "") + vs(M.costs, PM.costs, true)),
+    llqaRepKpi("net", "Net profit", M.net == null ? "—" : llqaPKR(M.net), [M.margin != null ? "margin " + M.margin + "%" : "", vs(M.net, PM.net, true)].filter(Boolean).join(" · "), { col: M.net < 0 ? c.danger : null, ...tgt("net", M.net, true) }),
+    S ? llqaRepKpi("stu", "Paying students", S.end, "started with " + S.start + " · +" + S.new + " new · −" + S.quitPaid + " left", tgt("newStudents", S.new)) : null,
+    S ? llqaRepKpi("churn", "Churn", S.churn == null ? "—" : S.churn + "%", S.quits + " quit" + (PS.churn != null ? " · " + llqaRepDelta(S.churn, PS.churn) + " pts on " + llqaMonthLabel(prevYm).slice(0, 3) : ""), { col: tg.churnMax > 0 && S.churn > tg.churnMax ? c.danger : null, ...tgt("churnMax", S.churn, false, true) }) : null,
+    m.sales ? llqaRepKpi("sales", "Leads", m.sales.leads, m.sales.won + " won · " + m.sales.lost + " lost" + (m.sales.rate != null ? " · " + m.sales.rate + "% won" : "")) : null,
+    T && T.cls ? llqaRepKpi("cls", "Classes logged", T.cls.pct == null ? "—" : T.cls.pct + "%", T.cls.logged + " of " + T.cls.scheduled + " · " + T.cls.covered + " covered") : null,
+    m.procurement ? llqaRepKpi("proc", "Procurement spend", llqaPKR(m.procurement.spend), m.procurement.received + " order" + (m.procurement.received === 1 ? "" : "s") + " received") : null,
+    m.owed ? llqaRepKpi("owed", "Owed by families", llqaPKR(m.owed.total), m.owed.families + " famil" + (m.owed.families === 1 ? "y" : "ies") + (m.owed.buckets[3] ? " · " + llqaPKR(m.owed.buckets[3]) + " over 90 days" : ""), { alert: m.owed.buckets[3] ? c.danger : null }) : null,
+  ].filter(Boolean);
+  const sec = (key, title, kids) => llqaCard([React.createElement("div", { key: "h", style: { fontWeight: 800, color: c.text, marginBottom: 8 } }, title), ...kids], { key });
+  const money = (label, a, b, o) => llqaRepRow(label, a, b, { money: true, ...(o || {}) });
+  const cats = [...new Set([...Object.keys(M.billsBy || {}), ...Object.keys(PM.billsBy || {})])];
+  const outCats = [...new Set([...Object.keys(M.cashOutBy || {}), ...Object.keys(PM.cashOutBy || {})])];
+  const othCats = [...new Set([...Object.keys(M.otherBy || {}), ...Object.keys(PM.otherBy || {})])];
+  return React.createElement(
+    "div",
+    null,
+    React.createElement(
+      "div",
+      { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 12 } },
+      React.createElement(
+        "div",
+        { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" } },
+        llqaMini("◀", () => llqaRepOpen(prevYm), { key: "p", title: "The month before" }),
+        React.createElement("span", { style: { fontWeight: 800, color: c.text, fontSize: 15 } }, llqaMonthLabel(ym)),
+        ym < cur ? llqaMini("▶", () => llqaRepOpen(llqaMonthAdd(ym, 1)), { key: "n", title: "The month after" }) : null,
+        llqaPill(status, closed ? c.success : ym === cur ? c.accent : c.textSec, null, "st"),
+        changed.length ? llqaPill("changed since it was closed", c.warn, null, "ch") : null,
+      ),
+      React.createElement(
+        "div",
+        { style: { display: "flex", gap: 6, flexWrap: "wrap" } },
+        llqaMini("🖨 Print / PDF", () => llqaRepPrint(ym), { key: "pr", big: true }),
+        llqaMini("⬇ Export", () => llqaRepCsv(ym), { key: "ex", big: true }),
+        boss && ym < cur && !closed ? llqaMini("Close the month", () => closeNow(false), { key: "cl", big: true, solid: true, tone: "accent" }) : null,
+        boss && closed && changed.length ? llqaMini("Close again with today's numbers", () => closeNow(true), { key: "rc", big: true }) : null,
+      ),
+    ),
+    err ? React.createElement("div", { style: { color: c.danger, fontSize: 12, marginBottom: 8 } }, err) : null,
+    changed.length
+      ? llqaCard(React.createElement("div", { style: { fontSize: 12, color: c.text } }, "Changed in the records since " + llqaMonthLabel(ym) + " was closed: " + changed.map((x) => x.label + " " + (x.money ? llqaPKR(x.was) + " → " + llqaPKR(x.now) : x.was + " → " + x.now)).join(" · ") + ". The report shows the numbers as closed" + (boss ? "; “Close again” keeps today's." : ".")), { border: c.warn, key: "chg" })
+      : null,
+    React.createElement("div", { style: { display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 14 } }, kpis),
+    React.createElement(
+      "div",
+      { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(420px, 100%), 1fr))", gap: 12 } },
+      sec("pnl", "Profit and loss", [
+        llqaRepTable(
+          [
+            money("Fees billed for the month", M.fees, PM.fees),
+            ...othCats.map((k) => money(k, (M.otherBy || {})[k] || 0, (PM.otherBy || {})[k] || 0, { indent: true, key: "o" + k })),
+            money("Revenue", M.revenue, PM.revenue, { bold: true }),
+            money("Salaries" + (M.salariesEst ? " (estimated)" : ""), M.salaries, PM.salaries, { lowGood: true }),
+            ...cats.map((k) => money(k, (M.billsBy || {})[k] || 0, (PM.billsBy || {})[k] || 0, { indent: true, lowGood: true, key: "c" + k })),
+            M.wo || PM.wo ? money("Fees written off", M.wo, PM.wo, { lowGood: true }) : null,
+            money("Costs", M.costs, PM.costs, { bold: true, lowGood: true }),
+            money("Net profit", M.net, PM.net, { bold: true, col: M.net < 0 ? c.danger : c.success }),
+            llqaRepRow("Margin", M.margin, PM.margin, { pct: true }),
+          ],
+          ym,
+          prevYm,
+        ),
+        M.missing ? llqaSmall(M.missing + " amount" + (M.missing === 1 ? "" : "s") + " in a currency with no rate are left out (Settings → Payment Gateways).", c.warn, "miss") : null,
+      ]),
+      sec("cash", "Cash — money in and out", [
+        llqaRepTable(
+          [
+            money("Fees received", M.cashFees, PM.cashFees),
+            money("Money in", M.cashIn, PM.cashIn, { bold: true }),
+            ...outCats.map((k) => money(k, (M.cashOutBy || {})[k] || 0, (PM.cashOutBy || {})[k] || 0, { indent: true, lowGood: true, key: "x" + k })),
+            money("Money out", M.cashOut, PM.cashOut, { bold: true, lowGood: true }),
+            money("Net cash", M.cashNet, PM.cashNet, { bold: true, col: M.cashNet < 0 ? c.danger : c.success }),
+            llqaRepRow("Collection rate (of fees billed)", M.rate, PM.rate, { pct: true }),
+          ],
+          ym,
+          prevYm,
+        ),
+      ]),
+      S
+        ? sec("stu", "Students", [
+            llqaRepTable(
+              [
+                llqaRepRow("Paying at the start", S.start, PS.start),
+                llqaRepRow("New paying", S.new, PS.new),
+                llqaRepRow("Admitted (any course)", S.admitted, PS.admitted),
+                llqaRepRow("Quit", S.quits, PS.quits, { lowGood: true }),
+                llqaRepRow("Paying at the end", S.end, PS.end, { bold: true }),
+                llqaRepRow("Churn", S.churn, PS.churn, { pct: true, lowGood: true }),
+                llqaRepRow("Trials won", S.won, PS.won),
+                llqaRepRow("Trials lost", S.lost, PS.lost, { lowGood: true }),
+              ],
+              ym,
+              prevYm,
+            ),
+            S.reasons && S.reasons.length ? llqaSmall("Why they left: " + S.reasons.map((x) => x.k + " (" + x.n + ")").join(", "), null, "rs") : null,
+          ])
+        : null,
+      T
+        ? sec("tch", "Teachers and classes", [
+            llqaRepTable(
+              [
+                llqaRepRow("Teachers working", T.working, p && p.teachers ? p.teachers.working : null),
+                llqaRepRow("Joined", T.joined, p && p.teachers ? p.teachers.joined : null),
+                llqaRepRow("Left", T.left, p && p.teachers ? p.teachers.left : null, { lowGood: true }),
+                T.cls ? llqaRepRow("Classes scheduled", T.cls.scheduled, p && p.teachers && p.teachers.cls ? p.teachers.cls.scheduled : null) : null,
+                T.cls ? llqaRepRow("Classes logged", T.cls.pct, p && p.teachers && p.teachers.cls ? p.teachers.cls.pct : null, { pct: true }) : null,
+                T.cls ? llqaRepRow("Student absences", T.cls.absent, p && p.teachers && p.teachers.cls ? p.teachers.cls.absent : null, { lowGood: true }) : null,
+                T.cls ? llqaRepRow("Covered by a substitute", T.cls.covered, p && p.teachers && p.teachers.cls ? p.teachers.cls.covered : null) : null,
+                T.cls ? llqaRepRow("Teachers' leave days", T.cls.leaveDays, p && p.teachers && p.teachers.cls ? p.teachers.cls.leaveDays : null, { lowGood: true }) : null,
+              ],
+              ym,
+              prevYm,
+            ),
+            T.cls && T.cls.top.length ? llqaSmall("Most classes logged: " + T.cls.top.map((x) => x.name + " " + (x.pct == null ? "—" : x.pct + "%")).join(", ") + (T.cls.low.length ? " · fewest: " + T.cls.low.map((x) => x.name + " " + (x.pct == null ? "—" : x.pct + "%")).join(", ") : ""), null, "tl") : !T.cls ? llqaSmall("This month's class records are loading…", null, "ld") : null,
+          ])
+        : null,
+      m.sales
+        ? sec("sales", "Sales (Leads)", [
+            llqaRepTable(
+              [
+                llqaRepRow("New leads", m.sales.leads, p && p.sales ? p.sales.leads : null),
+                llqaRepRow("Won", m.sales.won, p && p.sales ? p.sales.won : null),
+                llqaRepRow("Lost", m.sales.lost, p && p.sales ? p.sales.lost : null, { lowGood: true }),
+                llqaRepRow("Won of those decided", m.sales.rate, p && p.sales ? p.sales.rate : null, { pct: true }),
+              ],
+              ym,
+              prevYm,
+            ),
+            m.sales.bySource.length ? llqaSmall("Where they came from: " + m.sales.bySource.map((x) => x.k + " " + x.n).join(", "), null, "src") : null,
+          ])
+        : null,
+      m.procurement
+        ? sec("proc", "Procurement", [
+            llqaRepTable([money("Spend (approved and further)", m.procurement.spend, p && p.procurement ? p.procurement.spend : null, { lowGood: true }), ...m.procurement.byCat.map((x) => money(x.k, x.v, p && p.procurement ? ((p.procurement.byCat || []).find((y) => y && y.k === x.k) || { v: 0 }).v : null, { indent: true, lowGood: true, key: "p" + x.k })), llqaRepRow("Orders received", m.procurement.received, p && p.procurement ? p.procurement.received : null)], ym, prevYm),
+            m.procurement.open != null ? llqaSmall("Now: " + m.procurement.open + " request" + (m.procurement.open === 1 ? "" : "s") + " and orders open · " + m.procurement.low + " item" + (m.procurement.low === 1 ? "" : "s") + " low on stock", null, "now") : null,
+          ])
+        : null,
+      m.owed
+        ? sec("owed", "Owed by families" + (closed ? " (when it was closed)" : " (today)"), [
+            llqaTable(["How late", "Owed"], LLQA_AGE_NAMES.map((n, i) => React.createElement("tr", { key: n }, llqaTd(n, "n"), llqaTd(React.createElement("span", { style: { fontWeight: 700, color: i === 3 && m.owed.buckets[i] ? c.danger : c.text } }, llqaPKR(m.owed.buckets[i])), "v", { textAlign: "right" })))),
+            llqaSmall("Total " + llqaPKR(m.owed.total) + " · " + m.owed.families + " famil" + (m.owed.families === 1 ? "y" : "ies") + (m.payables != null ? " · the academy owes its vendors " + llqaPKR(m.payables) : ""), null, "t"),
+          ])
+        : null,
+      m.qc ? sec("qc", "Quality", [llqaRepTable([llqaRepRow("Cases", m.qc.cases, p && p.qc ? p.qc.cases : null, { lowGood: true }), llqaRepRow("Fines", m.qc.fines, p && p.qc ? p.qc.fines : null, { money: true })], ym, prevYm)]) : null,
+    ),
+    React.createElement("div", { style: { color: c.textMuted, fontSize: 10, marginTop: 6 } }, "Money in PKR at your rates (Settings → Payment Gateways) · revenue is the fees billed for the month (+ other income); money in is what was received in it · " + (closed ? "closed numbers are kept as they were" : ym === cur ? "the month closes by itself on the 1st" : "closed by the Autopilot on the 1st when it has records")),
+  );
+};
+// 12 months to the month chosen
+const LLQARepTrendsView = ({ month }) => {
+  const ym = month || todayPK().slice(0, 7);
+  const yms = [];
+  for (let i = 11; i >= 0; i--) yms.push(llqaMonthAdd(ym, -i));
+  const cur = todayPK().slice(0, 7);
+  const rows = yms.filter((x) => x <= cur).map((x) => {
+    const m = llqaRepGet(x);
+    const M = m.money || {};
+    const S = m.students || {};
+    return { ym: x, closed: !!llqaRepClosed(x), revenue: M.revenue, costs: M.costs, net: M.net, margin: M.margin, cashIn: M.cashIn, rate: M.rate, start: S.start, new: S.new, quits: S.quits, churn: S.churn, end: S.end };
+  });
+  const maxV = Math.max(1, ...rows.map((r) => Math.max(Math.abs(r.revenue || 0), Math.abs(r.costs || 0))));
+  const bar = (v, col) => React.createElement("div", { style: { height: 6, borderRadius: 3, background: col, width: Math.round((Math.abs(v || 0) / maxV) * 100) + "%", minWidth: v ? 2 : 0 } });
+  const sumOf = (k) => rows.reduce((a, r) => a + (Number(r[k]) || 0), 0);
+  return React.createElement(
+    "div",
+    null,
+    React.createElement(
+      "div",
+      { style: { display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 14 } },
+      llqaStat("Revenue, 12 months", llqaPKR(sumOf("revenue")), null, null, "r"),
+      llqaStat("Net profit, 12 months", llqaPKR(sumOf("net")), sumOf("revenue") ? "margin " + Math.round((sumOf("net") / sumOf("revenue")) * 1000) / 10 + "%" : null, sumOf("net") < 0 ? c.danger : null, "n"),
+      llqaStat("Collected, 12 months", llqaPKR(sumOf("cashIn")), null, null, "c"),
+      llqaStat("New paying · quit", sumOf("new") + " · " + sumOf("quits"), null, null, "s"),
+    ),
+    llqaCard(
+      [
+        React.createElement("div", { key: "h", style: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, gap: 8, flexWrap: "wrap" } }, React.createElement("span", { style: { fontWeight: 800, color: c.text } }, "Month by month"), llqaMini("⬇ Export", () => llqaCsv("Monthly-Trends-" + ym + ".csv", [["Month", "Revenue (PKR)", "Costs (PKR)", "Net (PKR)", "Margin %", "Collected (PKR)", "Collection rate %", "Paying at start", "New paying", "Quit", "Churn %", "Paying at end", "Closed"], ...rows.map((r) => [r.ym, r.revenue, r.costs, r.net, r.margin, r.cashIn, r.rate, r.start, r.new, r.quits, r.churn, r.end, r.closed ? "yes" : ""])]), { key: "x" })),
+        llqaTable(
+          ["Month", "Revenue / costs", "Net", "Collected", "Students", "Churn"],
+          rows.slice().reverse().map((r) =>
+            React.createElement(
+              "tr",
+              { key: r.ym },
+              llqaTd([React.createElement("div", { key: "m", style: { fontWeight: 700, color: c.text, cursor: "pointer" }, onClick: () => llqaRepOpen(r.ym) }, llqaMonthLabel(r.ym)), r.closed ? llqaSmall("closed", c.success, "c") : r.ym === cur ? llqaSmall("in progress", c.accent, "p") : null], "m"),
+              llqaTd(React.createElement("div", { style: { minWidth: 160 } }, React.createElement("div", { style: { fontSize: 11, color: c.text } }, llqaPKR(r.revenue) + " / " + llqaPKR(r.costs)), bar(r.revenue, c.accent), React.createElement("div", { style: { height: 3 } }), bar(r.costs, c.warn)), "r"),
+              llqaTd(React.createElement("span", { style: { fontWeight: 700, color: (r.net || 0) < 0 ? c.danger : c.success, whiteSpace: "nowrap" } }, llqaPKR(r.net) + (r.margin != null ? " · " + r.margin + "%" : "")), "n"),
+              llqaTd(llqaPKR(r.cashIn) + (r.rate != null ? " · " + r.rate + "%" : ""), "c", { whiteSpace: "nowrap" }),
+              llqaTd(r.start == null ? "—" : r.start + " → " + r.end + " (+" + r.new + " / −" + r.quits + ")", "s", { whiteSpace: "nowrap" }),
+              llqaTd(r.churn == null ? "—" : r.churn + "%", "ch"),
+            ),
+          ),
+        ),
+      ],
+      { key: "t" },
+    ),
+  );
+};
+const LLQARepTargetsView = ({ month }) => {
+  const ctx = LLQAApp.ctx || {};
+  const ym = month || todayPK().slice(0, 7);
+  const boss = !!ctx.user && ctx.user.role === "superadmin";
+  const d = llqaRepDoc();
+  const [f, setF] = useState(null);
+  const [err, setErr] = useState("");
+  const base = d.targets || {};
+  const own = (d.targetsByMonth || {})[ym] || {};
+  const form = f || { base: Object.fromEntries(LLQA_REP_TARGETS.map(([k]) => [k, base[k] != null ? String(base[k]) : ""])), own: Object.fromEntries(LLQA_REP_TARGETS.map(([k]) => [k, own[k] != null ? String(own[k]) : ""])), autoClose: d.autoClose !== false };
+  const clean = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== "" && v != null && Number.isFinite(Number(v))).map(([k, v]) => [k, Number(v)]));
+  const save = () => {
+    if (!boss) return;
+    const ok = llqaRepSetDoc((x) => ({ ...x, targets: clean(form.base), targetsByMonth: { ...(x.targetsByMonth || {}), [ym]: clean(form.own) }, autoClose: !!form.autoClose, targetsBy: llqaPayActor(), targetsAt: new Date().toISOString() }));
+    if (!ok) return setErr("The targets can't be saved from here.");
+    setF(null);
+    setErr("");
+    llqaToast({ kind: "info", ttl: 5000, text: "✓ Targets saved." });
+  };
+  const closes = Object.entries(d.closes || {}).sort((a, b) => b[0].localeCompare(a[0]));
+  const tg = llqaRepTargets(ym);
+  return React.createElement(
+    "div",
+    null,
+    boss
+      ? llqaCard(
+          [
+            React.createElement("div", { key: "h", style: { fontWeight: 800, color: c.text, marginBottom: 6 } }, "Targets"),
+            llqaSmall("Every month's targets, and " + llqaMonthLabel(ym) + "'s own where they differ (empty: the standing one). The Month Report shows each number against its target; from the 10th a target behind its pace is said once a day.", null, "x"),
+            React.createElement(
+              "div",
+              { key: "g", style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "0 10px", marginTop: 10 } },
+              ...LLQA_REP_TARGETS.flatMap(([k, label]) => [
+                React.createElement(Inp, { key: k + "b", label: label + " — every month", type: "number", value: form.base[k], onChange: (v) => setF({ ...form, base: { ...form.base, [k]: v } }) }),
+                React.createElement(Inp, { key: k + "o", label: label + " — " + llqaMonthLabel(ym) + " only", type: "number", value: form.own[k], onChange: (v) => setF({ ...form, own: { ...form.own, [k]: v } }) }),
+              ]),
+            ),
+            React.createElement("label", { key: "a", style: { display: "flex", gap: 8, alignItems: "center", color: c.text, fontSize: 12, margin: "4px 0 12px" } }, React.createElement("input", { type: "checkbox", checked: !!form.autoClose, onChange: (e) => setF({ ...form, autoClose: e.target.checked }) }), "Close each month by itself on the 1st (its numbers kept as they were) and tell the summary"),
+            err ? React.createElement("div", { key: "e", style: { color: c.danger, fontSize: 12, marginBottom: 8 } }, err) : null,
+            React.createElement("div", { key: "b", style: { display: "flex", gap: 8 } }, llqaMini("✓ Save targets", save, { key: "s", big: true, solid: true, tone: "success" }), f ? llqaMini("Cancel", () => setF(null), { key: "x", big: true }) : null),
+          ],
+          { key: "t" },
+        )
+      : llqaCard(React.createElement("div", { style: { color: c.textSec, fontSize: 12 } }, "The Super Admin sets the targets. " + llqaMonthLabel(ym) + ": " + (Object.keys(tg).length ? LLQA_REP_TARGETS.filter(([k]) => tg[k] != null).map(([k, l]) => l + " " + tg[k]).join(" · ") : "none set") + "."), { key: "t" }),
+    llqaCard(
+      [
+        React.createElement("div", { key: "h", style: { fontWeight: 800, color: c.text, marginBottom: 8 } }, "Closed months"),
+        closes.length
+          ? React.createElement(
+              "div",
+              { key: "t" },
+              llqaTable(
+                ["Month", "Closed", "Revenue", "Net", "Collected", ""],
+                closes.map(([k, v]) => {
+                  const M = (v && v.data && v.data.money) || {};
+                  return React.createElement(
+                    "tr",
+                    { key: k },
+                    llqaTd(React.createElement("span", { style: { fontWeight: 700, color: c.text } }, llqaMonthLabel(k)), "m"),
+                    llqaTd((llqaDateLabel(String(v.at || "").slice(0, 10)) || "—") + " · " + (v.by || "—"), "c"),
+                    llqaTd(llqaPKR(M.revenue), "r"),
+                    llqaTd(llqaPKR(M.net), "n"),
+                    llqaTd(llqaPKR(M.cashIn), "i"),
+                    llqaTd(llqaMini("Open", () => llqaRepOpen(k), { key: "o" }), "a"),
+                  );
+                }),
+              ),
+            )
+          : React.createElement("div", { key: "e", style: { color: c.textSec, fontSize: 12 } }, "No month closed yet — the Autopilot closes last month on the 1st (when it has records); the Super Admin can close an ended month from its Month Report."),
+      ],
+      { key: "c" },
+    ),
+  );
+};
+// the report printed (or saved as PDF from the print window)
+const llqaRepPrint = (ym) => {
+  const m = llqaRepGet(ym);
+  const p = llqaRepGet(llqaMonthAdd(ym, -1));
+  const closed = llqaRepClosed(ym);
+  const tg = llqaRepTargets(ym);
+  const M = m.money || {};
+  const PM = (p && p.money) || {};
+  const f = (v, money, pct) => (v == null ? "—" : money ? llqaPKR(v) : pct ? v + "%" : String(v));
+  const row = (label, a, b, money, pct, bold) => "<tr><td>" + (bold ? "<b>" : "") + escHTML(label) + (bold ? "</b>" : "") + "</td><td style='text-align:right'>" + escHTML(f(a, money, pct)) + "</td><td style='text-align:right'>" + escHTML(f(b, money, pct)) + "</td><td style='text-align:right'>" + escHTML(a == null || b == null ? "" : llqaRepDelta(a, b, money)) + "</td></tr>";
+  const table = (title, rows) => "<h2>" + escHTML(title) + "</h2><table><thead><tr><th></th><th style='text-align:right'>" + escHTML(llqaMonthLabel(ym)) + "</th><th style='text-align:right'>" + escHTML(llqaMonthLabel(llqaMonthAdd(ym, -1))) + "</th><th style='text-align:right'>Change</th></tr></thead><tbody>" + rows.join("") + "</tbody></table>";
+  const S = m.students;
+  const PS = (p && p.students) || {};
+  const T = m.teachers;
+  const PT = (p && p.teachers) || {};
+  const html =
+    "<div class='muted'>" + escHTML(llqaAcademy()) + "</div><h1>Monthly Report — " + escHTML(llqaMonthLabel(ym)) + "</h1>" +
+    "<div class='muted'>" + escHTML(m.partial ? "In progress, to " + (llqaDateLabel(m.end) || m.end) : closed ? "Closed " + (llqaDateLabel(String(closed.at || "").slice(0, 10)) || "") + " by " + (closed.by || "") : "Not closed") + " · money in PKR at the academy's rates</div>" +
+    table("Profit and loss", [row("Fees billed for the month", M.fees, PM.fees, true), row("Other income", M.other, PM.other, true), row("Revenue", M.revenue, PM.revenue, true, false, true), row("Salaries" + (M.salariesEst ? " (estimated)" : ""), M.salaries, PM.salaries, true), row("Bills", M.bills, PM.bills, true), row("Fees written off", M.wo, PM.wo, true), row("Costs", M.costs, PM.costs, true, false, true), row("Net profit", M.net, PM.net, true, false, true), row("Margin", M.margin, PM.margin, false, true)]) +
+    table("Cash", [row("Fees received", M.cashFees, PM.cashFees, true), row("Money in", M.cashIn, PM.cashIn, true, false, true), row("Money out", M.cashOut, PM.cashOut, true, false, true), row("Net cash", M.cashNet, PM.cashNet, true, false, true), row("Collection rate (of fees billed)", M.rate, PM.rate, false, true)]) +
+    (S ? table("Students", [row("Paying at the start", S.start, PS.start), row("New paying", S.new, PS.new), row("Quit", S.quits, PS.quits), row("Paying at the end", S.end, PS.end, false, false, true), row("Churn", S.churn, PS.churn, false, true), row("Trials won", S.won, PS.won), row("Trials lost", S.lost, PS.lost)]) : "") +
+    (T ? table("Teachers and classes", [row("Teachers working", T.working, PT.working), row("Joined", T.joined, PT.joined), row("Left", T.left, PT.left), ...(T.cls ? [row("Classes scheduled", T.cls.scheduled, PT.cls && PT.cls.scheduled), row("Classes logged", T.cls.pct, PT.cls && PT.cls.pct, false, true), row("Covered by a substitute", T.cls.covered, PT.cls && PT.cls.covered)] : [])]) : "") +
+    (m.sales ? table("Sales (Leads)", [row("New leads", m.sales.leads, p && p.sales && p.sales.leads), row("Won", m.sales.won, p && p.sales && p.sales.won), row("Lost", m.sales.lost, p && p.sales && p.sales.lost)]) : "") +
+    (m.procurement ? table("Procurement", [row("Spend", m.procurement.spend, p && p.procurement && p.procurement.spend, true), row("Orders received", m.procurement.received, p && p.procurement && p.procurement.received)]) : "") +
+    (m.owed ? "<h2>Owed by families</h2><table><tbody>" + LLQA_AGE_NAMES.map((n, i) => "<tr><td>" + escHTML(n) + "</td><td style='text-align:right'>" + escHTML(llqaPKR(m.owed.buckets[i])) + "</td></tr>").join("") + "<tr><td><b>Total</b></td><td style='text-align:right'><b>" + escHTML(llqaPKR(m.owed.total)) + "</b></td></tr></tbody></table>" : "") +
+    (Object.keys(tg).length ? "<h2>Targets</h2><table><tbody>" + LLQA_REP_TARGETS.filter(([k]) => tg[k] != null).map(([k, l]) => "<tr><td>" + escHTML(l) + "</td><td style='text-align:right'>" + escHTML(String(tg[k])) + "</td></tr>").join("") + "</tbody></table>" : "") +
+    "<p class='muted' style='margin-top:24px'>Printed " + escHTML(llqaDateLabel(todayPK()) || todayPK()) + " by " + escHTML(llqaPayActor()) + "</p>";
+  return llqaPrintDoc("Monthly Report " + llqaMonthLabel(ym), html);
+};
+// the report as a CSV (opens in Excel)
+const llqaRepCsv = (ym) => {
+  const m = llqaRepGet(ym);
+  const p = llqaRepGet(llqaMonthAdd(ym, -1));
+  const rows = [["Section", "Item", llqaMonthLabel(ym), llqaMonthLabel(llqaMonthAdd(ym, -1))]];
+  const add = (sec, obj, pobj, keys) => keys.forEach(([k, label]) => rows.push([sec, label, obj ? obj[k] : "", pobj ? pobj[k] : ""]));
+  add("Money (PKR)", m.money, p && p.money, [["fees", "Fees billed"], ["other", "Other income"], ["revenue", "Revenue"], ["salaries", "Salaries"], ["bills", "Bills"], ["wo", "Fees written off"], ["costs", "Costs"], ["net", "Net profit"], ["margin", "Margin %"], ["cashFees", "Fees received"], ["cashIn", "Money in"], ["cashOut", "Money out"], ["cashNet", "Net cash"], ["rate", "Collection rate %"]]);
+  Object.entries((m.money && m.money.billsBy) || {}).forEach(([k, v]) => rows.push(["Bills by category (PKR)", k, Math.round(v), Math.round(((p && p.money && p.money.billsBy) || {})[k] || 0)]));
+  add("Students", m.students, p && p.students, [["start", "Paying at the start"], ["new", "New paying"], ["admitted", "Admitted"], ["quits", "Quit"], ["end", "Paying at the end"], ["churn", "Churn %"], ["won", "Trials won"], ["lost", "Trials lost"]]);
+  add("Teachers", m.teachers, p && p.teachers, [["working", "Working"], ["joined", "Joined"], ["left", "Left"]]);
+  if (m.teachers && m.teachers.cls) add("Classes", m.teachers.cls, p && p.teachers && p.teachers.cls, [["scheduled", "Scheduled"], ["logged", "Logged"], ["pct", "Logged %"], ["absent", "Student absences"], ["covered", "Covered"], ["leaveDays", "Teachers' leave days"]]);
+  add("Sales", m.sales, p && p.sales, [["leads", "New leads"], ["won", "Won"], ["lost", "Lost"], ["rate", "Won %"]]);
+  add("Procurement", m.procurement, p && p.procurement, [["spend", "Spend (PKR)"], ["received", "Orders received"]]);
+  if (m.owed) LLQA_AGE_NAMES.forEach((n, i) => rows.push(["Owed by families (PKR)", n, m.owed.buckets[i], ""]));
+  add("Quality", m.qc, p && p.qc, [["cases", "Cases"], ["fines", "Fines"]]);
+  return llqaCsv("Monthly-Report-" + ym + ".csv", rows);
 };

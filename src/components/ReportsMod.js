@@ -9,8 +9,22 @@ const ReportsMod = ({
   qcViolations,
   trainingPrograms,
 }) => {
-  const [tab, setTab] = useState("overview");
-  const [month, setMonth] = useState(todayPK().slice(0, 7));
+  const [tab, setTab] = useState(() => llqaTakeTab("reports", "month")); // v84: the Month Report first
+  React.useEffect(() => llqaOnTab("reports", setTab), []);
+  const [month, setMonth] = useState(() => {
+    const m = LLQAApp.repMonth;
+    LLQAApp.repMonth = null;
+    return m || todayPK().slice(0, 7);
+  });
+  React.useEffect(() => {
+    LLQAApp.repMonthSub = (m) => {
+      LLQAApp.repMonth = null;
+      setMonth(m);
+    };
+    return () => {
+      LLQAApp.repMonthSub = null;
+    };
+  }, []);
   // v71: fees (USD, GBP …) and bills turned into PKR before anything is added up — at the PKR received with a
   // payment, else your rate (Settings → Payment Gateways); with neither the amount is left out and listed above the report
   const RATES = llqaRates(appSettings);
@@ -234,6 +248,7 @@ const ReportsMod = ({
       .reverse();
   };
   const tabs = [
+    ["month", "Month Report"], // v84
     ["overview", "Executive Overview"],
     ["strength", "Student Strength"],
     ["sales", "Sales Report"],
@@ -241,13 +256,18 @@ const ReportsMod = ({
     ["recovery", "Daily Recovery"],
     ["quits", "Quits Report"],
     ["leave", "Leave Report"],
+    ["trends", "12-Month Trends"], // v84
+    ["targets", "Targets & Closing"], // v84
   ];
   const lf = (l, keys) => {
     for (const k of keys) if (l[k] != null && l[k] !== "") return l[k];
     return "";
   };
   let content;
-  if (tab === "overview") {
+  if (tab === "month") content = React.createElement(LLQARepMonthView, { month }); // v84
+  else if (tab === "trends") content = React.createElement(LLQARepTrendsView, { month });
+  else if (tab === "targets") content = React.createElement(LLQARepTargetsView, { month });
+  else if (tab === "overview") {
     const card = (icon, label, value, color, sub) =>
       React.createElement(SC, {
         icon,
