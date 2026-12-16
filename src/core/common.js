@@ -1767,6 +1767,537 @@ const LLQA_THEME = {
 const LLQA_BACKDROPS = ["neutral", "midnight", "warm"];
 const llqaBackdrop = (b) => (LLQA_BACKDROPS.includes(b) ? b : "neutral");
 
+// v85: Liquid glass — the dialer's second design, the same in the CRM (Settings > Appearance > Design), for everyone. The
+// look itself is in index.html (every rule there starts with :root[data-design="glass"], so Classic is exactly as before).
+// Here: its choices, what text sits on in the glass (so every color stays readable on it), the letters on colored glass,
+// and what the stylesheet cannot do by itself (below, LLQAGlass).
+const LLQA_GLASS_TONES = ["navy", "neutral", "warm"];
+const llqaGlassOf = (s) => {
+  const o = s || {};
+  const on = o.design === "glass";
+  const tone = LLQA_GLASS_TONES.includes(o.glassTone) ? o.glassTone : "navy";
+  const gfill = o.gfill === "see" || o.gfill === "solid" ? o.gfill : "rich";
+  const gdark = o.gdark === "old" ? "old" : "new";
+  const gink = o.gink === "light" || o.gink === "dark" ? o.gink : "auto";
+  const gshade = o.gshade === "on" ? "on" : "off";
+  return { on, tone, gfill, gdark, gink, gshade, key: [on ? "glass" : "classic", tone, gfill, gdark, gink, gshade].join("/") };
+};
+// the background's colors (as in index.html), the glass of a card on it, and the deepest ink of each background
+const LLQA_GLASS_BG = {
+  light: { navy: ["#6C8094", "#9CACBD", "#D3E0EE"], neutral: ["#787D84", "#A5A9AF", "#DADDE1"], warm: ["#887D71", "#B4A99D", "#E2D9CF"] },
+  dark: { navy: ["#0D1232", "#04061A"], neutral: ["#111216", "#08090B"], warm: ["#14100D", "#0A0806"] },
+};
+const LLQA_GLASS_CARD_DARK = { navy: [[22, 30, 84], 0.4], neutral: [[30, 32, 38], 0.55], warm: [[38, 32, 27], 0.55] };
+const LLQA_GLASS_DEEP = { navy: ["#080C26", [8, 12, 38]], neutral: ["#0A0B0D", [10, 11, 13]], warm: ["#0D0B09", [13, 11, 9]] };
+// "glass-navy" (the theme engine's background in Liquid glass) → "navy"; anything else → null
+const llqaGlassKey = (b) => {
+  const m = /^glass-(navy|neutral|warm)$/.exec(String(b || ""));
+  return m ? m[1] : null;
+};
+const llqaSurfKey = (b) => (llqaGlassKey(b) ? String(b) : llqaBackdrop(b));
+const llqaMixRgb = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+// what text sits on in the glass: cards a quarter of the way from the background's deep corner, in the middle and near its
+// light corner, and what floats (lists, notices, pop-up windows); the dark theme: the background itself too
+const LLQA_GLASS_SURF = {};
+const llqaGlassSurf = (mode, tone) => {
+  const k = mode + "/" + tone;
+  if (LLQA_GLASS_SURF[k]) return LLQA_GLASS_SURF[k];
+  const K = llqaColor;
+  let surf, card;
+  if (mode === "light") {
+    const [a, m, b] = LLQA_GLASS_BG.light[tone].map(K.hex);
+    const at = (t) => (t <= 0.5 ? llqaMixRgb(a, m, t * 2) : llqaMixRgb(m, b, (t - 0.5) * 2));
+    const glass = (t) => K.over([255, 255, 255], 0.2, at(t));
+    surf = [glass(0.25), glass(0.5), glass(0.85), K.over([255, 255, 255], 0.06, [176, 191, 207])];
+    card = glass(0.5);
+  } else {
+    const [a, b] = LLQA_GLASS_BG.dark[tone].map(K.hex);
+    const [pc, pa] = LLQA_GLASS_CARD_DARK[tone];
+    const lit = (x) => K.over([255, 255, 255], 0.05, x); // the soft light from the top
+    const glass = (t) => K.over(pc, pa, llqaMixRgb(a, b, t));
+    surf = [lit(a), b, lit(glass(0)), glass(1), K.over([17, 23, 60], 0.92, a)];
+    card = glass(0.5);
+  }
+  return (LLQA_GLASS_SURF[k] = { surf: surf.map(K.toHex), card: K.toHex(card) });
+};
+// the status colors on the glass: as deep (light theme) or as bright (dark theme) as they need to be, worked out with the
+// same rule as every other background (readable on every surface and on their own tint)
+const LLQA_GLASS_INK = {};
+const llqaGlassInks = (mode, tone) => {
+  const k = mode + "/" + tone;
+  if (LLQA_GLASS_INK[k]) return LLQA_GLASS_INK[k];
+  const K = llqaColor;
+  const dark = mode !== "light";
+  const g = llqaGlassSurf(dark ? "dark" : "light", tone);
+  const S = g.surf.map(K.hex), C = K.hex(g.card);
+  const tintA = dark ? 0.16 : 0.1;
+  const ok = (x) => S.every((s) => K.contrast(x, s) >= 4.6) && K.contrast(x, K.over(x, tintA, C)) >= 4.6;
+  const out = {};
+  Object.entries(LLQA_THEME.ink[dark ? "dark" : "light"]).forEach(([n, ink]) => {
+    out[n] = K.toHex(K.fit(K.hex(ink), dark ? 1 : -1, ok));
+  });
+  return (LLQA_GLASS_INK[k] = out);
+};
+// the letters on each kind of colored glass button (the main color, green, red) in this theme: white or near-black,
+// whichever reads better on the glass at its color strength (or the ones chosen in Settings, Design) — as in the dialer
+const llqaGlassLetters = (g, mode, fill, onFill) => {
+  const K = llqaColor;
+  const W = [255, 255, 255];
+  const a = g.gfill === "see" ? 0.622 : g.gfill === "solid" ? 0.972 : 0.854;
+  const behind = { navy: [[182, 194, 207], [22, 26, 62]], neutral: [[186, 193, 202], [26, 28, 49]], warm: [[190, 193, 195], [29, 27, 44]] }[g.tone] || [[182, 194, 207], [22, 26, 62]];
+  const bg = behind[mode === "light" ? 0 : 1];
+  const cols = { main: K.hex(fill) || [59, 104, 236], green: [31, 174, 133], red: [226, 71, 79] };
+  const usual = { main: String(onFill || "").toLowerCase() === "#ffffff" ? "light" : "dark", green: "dark", red: "light" };
+  const dp = LLQA_GLASS_DEEP[g.tone] || LLQA_GLASS_DEEP.navy;
+  const deep = { main: dp, green: ["#04140F", [4, 20, 15]], red: dp };
+  const need = { light: 3.15, dark: 4.2 };
+  const v = {};
+  Object.keys(cols).forEach((k) => {
+    const glass = llqaMixRgb(llqaMixRgb(cols[k], W, 0.074), bg, 1 - a);
+    const score = (ink) => K.contrast(ink === "light" ? W : deep[k][1], glass) / need[ink];
+    let ink = g.gink === "light" || g.gink === "dark" ? g.gink : usual[k];
+    if (g.gink === "auto" && score(ink) < 1) {
+      const other = ink === "light" ? "dark" : "light";
+      if (score(other) > score(ink)) ink = other;
+    }
+    v["--lq-gi-" + k] = ink === "light" ? "#FFFFFF" : deep[k][0];
+    v["--lq-gi-" + k + "-sh"] = ink === "light" ? "rgba(0,0,0,.42)" : "rgba(255,255,255,.55)";
+  });
+  return v;
+};
+const LLQA_GLASS_ATTRS = ["data-tone", "data-gfill", "data-gdark", "data-gink", "data-gshade", "data-ink"];
+// the design on the page: Classic, or Liquid glass with its choices (the theme's colors are painted first: llqaPaintTheme)
+function llqaPaintGlass(g, mode, vars) {
+  const root = document.documentElement;
+  const set = (k, v) => {
+    if (v === null) root.removeAttribute(k);
+    else if (root.getAttribute(k) !== v) root.setAttribute(k, v);
+  };
+  if (!g || !g.on) {
+    LLQA_GLASS_ATTRS.forEach((k) => root.removeAttribute(k));
+    ["main", "green", "red"].forEach((k) => {
+      root.style.removeProperty("--lq-gi-" + k);
+      root.style.removeProperty("--lq-gi-" + k + "-sh");
+    });
+    LLQAGlass.set(false);
+    return;
+  }
+  set("data-tone", g.tone === "navy" ? null : g.tone);
+  set("data-gfill", g.gfill);
+  set("data-gdark", g.gdark);
+  set("data-gink", g.gink);
+  set("data-gshade", g.gshade);
+  set("data-ink", String((vars && vars.accentText) || "").toLowerCase() === "#ffffff" ? "light" : "dark");
+  Object.entries(llqaGlassLetters(g, mode === "light" ? "light" : "dark", vars && vars.accentFill, vars && vars.accentText)).forEach(([k, v]) => root.style.setProperty(k, v));
+  LLQAGlass.set(true);
+}
+// ---- what the stylesheet cannot do by itself. The light under your pointer moves across the glass buttons, a drop of
+// light spreads where you press, what you press wobbles back like liquid when you let go, the menu's glass lens glides and
+// stretches like a drop to the page you open (and a choice's lens to the option you pick), each glass button's round ends
+// follow its height, and a computer that cannot draw it smoothly gets a lighter glass. As in the dialer; nothing here runs
+// while the classic design is on.
+const LLQAGlass = (() => {
+  const root = document.documentElement;
+  const ls = (k, v) => {
+    try {
+      if (v === undefined) return localStorage.getItem(k);
+      if (v === null) localStorage.removeItem(k);
+      else localStorage.setItem(k, v);
+    } catch (e) {}
+    return null;
+  };
+  const BTN = "button:not(.lq-nav-item, .llqa-choice, .llqa-swatch, .llqa-switch, [data-llqa-plain], [data-g-tall], [style*=\"border-radius: 12px;\"], [style*=\"border-radius: 50%\"], [style*=\"border-radius: 0px\"], [style*=\"px 0px\"]):is([style*=\"background: var(--gradientPrimary);\"], [style*=\"background: var(--accentFill);\"], [style*=\"background: var(--dangerFill);\"], [style*=\"background: var(--successFill);\"], [style*=\"background: var(--warnFill);\"], [style*=\"background: var(--purpleFill);\"], [style*=\"background: var(--cyanFill);\"], [style*=\"background: var(--accentBg);\"], [style*=\"background: var(--successBg);\"], [style*=\"background: var(--dangerBg);\"], [style*=\"background: var(--warnBg);\"], [style*=\"background: var(--purpleBg);\"], [style*=\"background: var(--cyanBg);\"], [style*=\"background: var(--bookedBg);\"], [style*=\"background: color-mix(in srgb, var(--\"], [style*=\"background: var(--bgCard);\"], [style*=\"background: var(--bgDeep);\"], [style*=\"background: var(--bgInput);\"], [style*=\"background: var(--bgHover);\"], [style*=\"background: transparent;\"][style*=\"border: 1px solid\"])";
+  const QUIET = "button:not(.lq-nav-item, .llqa-choice, .llqa-swatch, .llqa-switch, [data-llqa-plain], [data-g-tall], [style*=\"border-radius: 12px;\"], [style*=\"border-radius: 50%\"], [style*=\"border-radius: 0px\"], [style*=\"px 0px\"])[style*=\"background: transparent;\"]:not([style*=\"border: 1px solid\"])";
+  const TALL = "button[data-g-tall]:not(.lq-nav-item, .llqa-choice, .llqa-swatch, .llqa-switch, [data-llqa-plain])";
+  const LIGHT = BTN + ", .lq-nav-item, " + TALL; // small things only: a big pane redrawn on every move costs frames
+  const RIPPLE = BTN + ", .lq-nav-item, " + QUIET;
+  const JELLY = BTN + ", .lq-nav-item, " + QUIET + ", .llqa-swatch, .llqa-switch"; // wobble back when let go
+  const LITE = "llqa.glass.lite"; // 'on' or 'off' overrides the measurement
+  let want = root.getAttribute("data-design") === "glass", running = false, lit = null, last = null, raf = 0, lensRaf = 0, obs = null, probeT = 0, held = null;
+  const reduced = () => !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const unlight = () => {
+    if (lit) {
+      ["--lq-mx", "--lq-my"].forEach((k) => lit.style.removeProperty(k));
+      lit = null;
+    }
+  };
+  // and while you use it: if the frames come slowly while you move the pointer (half of them more than 30 ms apart over
+  // about 90 frames of movement), the lighter glass takes over too
+  let lastRun = 0, gaps = [], judged = false;
+  const feel = () => {
+    const now = performance.now(), gap = now - lastRun;
+    lastRun = now;
+    if (judged || gap > 150) return; // a pause in the movement, not a slow frame
+    gaps.push(gap);
+    if (gaps.length < 90) return;
+    judged = true;
+    gaps.sort((a, b) => a - b);
+    const mid = gaps[gaps.length >> 1];
+    gaps = [];
+    if (mid > 30 && ls(LITE) !== "off") {
+      ls(LITE, String(Date.now()));
+      setLite(true);
+      console.warn("Liquid glass: about " + Math.round(1000 / mid) + " frames a second while you work, so the lighter glass takes over");
+    }
+  };
+  const light = () => {
+    raf = 0;
+    if (!root.hasAttribute("data-glass-lite")) feel();
+    const e = last;
+    const el = e && e.target && e.target.closest ? e.target.closest(LIGHT) : null;
+    if (lit !== el) unlight();
+    if (!el || root.hasAttribute("data-glass-lite")) return;
+    lit = el;
+    const r = el.getBoundingClientRect();
+    const z = r.width && el.offsetWidth ? el.offsetWidth / r.width : 1; // the page's own size (Density) — the button's pixels
+    el.style.setProperty("--lq-mx", Math.round((e.clientX - r.left) * z) + "px");
+    el.style.setProperty("--lq-my", Math.round((e.clientY - r.top) * z) + "px");
+  };
+  const move = (e) => {
+    if (e.pointerType === "touch") return;
+    last = e;
+    if (!raf) raf = requestAnimationFrame(light);
+  };
+  const leave = () => {
+    last = null;
+    unlight();
+  };
+  const jelly = (el) => {
+    if (!el || el.disabled || reduced()) return;
+    el.removeAttribute("data-g-jelly");
+    void el.offsetWidth;
+    el.setAttribute("data-g-jelly", ""); // from the start again if it was still wobbling
+    clearTimeout(el._lqJelly);
+    el._lqJelly = setTimeout(() => el.removeAttribute("data-g-jelly"), 900); // also when a glossy button's streak plays instead
+  };
+  const jellyEnd = (e) => {
+    if (/^lqJelly/.test(e.animationName)) {
+      const el = e.target.closest ? e.target.closest("[data-g-jelly]") : null;
+      if (el) el.removeAttribute("data-g-jelly");
+    }
+  };
+  const release = (e) => {
+    const el = held;
+    held = null;
+    if (el && e.type === "pointerup" && e.target && el.contains(e.target)) jelly(el);
+  };
+  const keyed = (e) => {
+    if (e.detail === 0 && e.target && e.target.closest) jelly(e.target.closest(JELLY));
+  };
+  const press = (e) => {
+    if (e.button > 0 || reduced()) return;
+    held = e.target && e.target.closest ? e.target.closest(JELLY) : null;
+    const el = e.target && e.target.closest ? e.target.closest(RIPPLE) : null;
+    if (!el || el.disabled) return;
+    const r = el.getBoundingClientRect(), s = document.createElement("span");
+    const z = r.width && el.offsetWidth ? el.offsetWidth / r.width : 1;
+    s.className = "lq-g-ripple";
+    s.setAttribute("aria-hidden", "true");
+    s.style.left = Math.round((e.clientX - r.left) * z) + "px";
+    s.style.top = Math.round((e.clientY - r.top) * z) + "px";
+    s.style.setProperty("--d", Math.round(Math.max(el.offsetWidth, el.offsetHeight) * 2.4) + "px");
+    el.appendChild(s);
+    const gone = () => {
+      if (s.parentNode) s.parentNode.removeChild(s);
+    };
+    s.addEventListener("animationend", gone, { once: true });
+    setTimeout(gone, 1000);
+  };
+  // each glass button's round ends and soft parts follow its height (half of it), measured as it is drawn
+  // (a whole, even number of pixels: a glass button a pixel short of it is drawn that pixel taller, so its round ends meet
+  // its long sides without a seam)
+  const sizeOf = (el, h) => {
+    const w = Math.max(4, Math.ceil(h - 0.02)), e = w % 2 ? w + 1 : w;
+    const r = e / 2 + "px";
+    if (el.style.getPropertyValue("--lq-r") !== r) {
+      el.style.setProperty("--lq-r", r);
+      el.style.setProperty("--lq-s", r);
+      el.style.setProperty("--lq-h", e + "px");
+    }
+    // taller than a line or two: a card of glass, not a pill
+    if (el.tagName === "BUTTON") {
+      const tall = h > 46;
+      if (tall !== el.hasAttribute("data-g-tall")) {
+        if (tall) el.setAttribute("data-g-tall", "");
+        else el.removeAttribute("data-g-tall");
+      }
+    }
+  };
+  const ro = typeof ResizeObserver === "function"
+    ? new ResizeObserver((list) => {
+        for (const en of list) {
+          const b = en.borderBoxSize && en.borderBoxSize[0];
+          sizeOf(en.target, b ? b.blockSize : en.target.offsetHeight);
+        }
+      })
+    : null;
+  const sizing = new Set();
+  const measure = (n) => {
+    if (!ro || !n || n.nodeType !== 1) return;
+    const add = (b) => {
+      if (!sizing.has(b)) {
+        sizing.add(b);
+        ro.observe(b);
+      }
+    };
+    if (n.tagName === "BUTTON") add(n);
+    else if (n.firstElementChild) n.querySelectorAll("button").forEach(add);
+  };
+  const forget = (n) => {
+    if (!ro || !n || n.nodeType !== 1) return;
+    const drop = (b) => {
+      if (sizing.delete(b)) ro.unobserve(b);
+    };
+    if (n.tagName === "BUTTON") drop(n);
+    else if (n.firstElementChild) n.querySelectorAll("button").forEach(drop);
+  };
+  // a glass lens sits under the chosen item and glides to the next one: the menu's page, a choice's option.
+  const LENSES = [
+    [".lq-nav", ':scope > .lq-nav-item[aria-current="page"]', "lq-nav-lens", "y"],
+    [".lq-seg", ':scope > button[aria-pressed="true"]', "lq-seg-lens", "x"],
+  ];
+  // it glides on a spring (on its new place a third of the way through, a little past it and back) and stretches on the
+  // way like a drop of liquid, then wobbles as it settles; a change of mind half way starts from where it is
+  const Z = 0.65, W0 = 9, WD = W0 * Math.sqrt(1 - Z * Z);
+  const POS = (t) => 1 - Math.exp(-Z * W0 * t) * (Math.cos(WD * t) + ((Z * W0) / WD) * Math.sin(WD * t));
+  const VEL = (t) => Math.exp(-Z * W0 * t) * Math.sin(WD * t);
+  const VMAX = VEL(Math.atan(WD / (Z * W0)) / WD);
+  const WOB = (t) => (t < 0.36 ? 0 : -Math.exp(-(t - 0.36) / 0.16) * Math.sin((2 * Math.PI * (t - 0.36)) / 0.24));
+  const spot = (l) => {
+    try {
+      const m = new DOMMatrix(getComputedStyle(l).transform);
+      return { x: m.m41, y: m.m42 };
+    } catch (e) {
+      return null;
+    }
+  };
+  const glide = (l, axis, from, to, size) => {
+    if (l._glide) {
+      l._glide.cancel();
+      l._glide = null;
+    }
+    const d = axis === "y" ? to.y - from.y : to.x - from.x;
+    if (reduced() || typeof l.animate !== "function" || Math.abs(d) < 1) return; // gentle motion: the stylesheet slides it
+    const a = Math.min(0.42, Math.abs(d) / (Math.max(size, 20) * 3)), frames = [], N = 48;
+    for (let i = 0; i <= N; i++) {
+      const k = i / N, p = i === N ? 1 : POS(k), e = i === N ? 0 : a * (VEL(k) / VMAX + 0.4 * WOB(k));
+      const along = 1 + e, cross = 1 - e * 0.45, sx = axis === "y" ? cross : along, sy = axis === "y" ? along : cross;
+      frames.push({ transform: "translate(" + (from.x + (to.x - from.x) * p).toFixed(2) + "px, " + (from.y + (to.y - from.y) * p).toFixed(2) + "px) scale(" + sx.toFixed(4) + ", " + sy.toFixed(4) + ")" });
+    }
+    l._glide = l.animate(frames, { duration: axis === "y" ? 750 : 700, easing: "linear", id: "lq-glide" });
+    l._glide.onfinish = () => {
+      l._glide = null;
+    };
+  };
+  const sized = typeof ResizeObserver === "function" ? new ResizeObserver(() => lensSoon()) : null;
+  const lens = () => {
+    lensRaf = 0;
+    if (!running) return;
+    for (const [sel, item, cls, axis] of LENSES)
+      document.querySelectorAll(sel).forEach((box) => {
+        let l = box.querySelector(":scope > ." + cls);
+        const cur = box.querySelector(item);
+        if (!cur || !cur.offsetWidth) {
+          if (l) l.style.opacity = "0";
+          box.removeAttribute("data-lens");
+          return;
+        } // its own look shows instead
+        if (!l) {
+          l = document.createElement("span");
+          l.className = cls;
+          l.setAttribute("aria-hidden", "true");
+          box.insertBefore(l, box.firstChild);
+          if (sized) sized.observe(box);
+        }
+        let x = 0, y = 0;
+        if (axis === "y") {
+          const h = cur.offsetHeight, e = h % 2 ? h + 1 : h; // even, as a glass button
+          y = cur.offsetTop - Math.round((e - h) / 2);
+          l.style.height = e + "px";
+          sizeOf(l, e);
+        } else {
+          x = cur.offsetLeft;
+          y = cur.offsetTop;
+          l.style.width = cur.offsetWidth + "px";
+          l.style.height = cur.offsetHeight + "px";
+        }
+        const from = l._cur && l._cur !== cur && l.hasAttribute("data-ready") ? spot(l) : null; // another item chosen: where it is now
+        l._cur = cur;
+        l.style.transform = "translate(" + x + "px, " + y + "px)";
+        if (from) glide(l, axis, from, { x, y }, axis === "y" ? cur.offsetHeight : cur.offsetWidth);
+        l.style.opacity = "1";
+        box.setAttribute("data-lens", "");
+        if (!l.hasAttribute("data-ready")) requestAnimationFrame(() => requestAnimationFrame(() => l.setAttribute("data-ready", "")));
+      });
+  };
+  const lensSoon = () => {
+    if (running && !lensRaf) lensRaf = requestAnimationFrame(lens);
+  };
+  const watch = (muts) => {
+    let again = false;
+    for (const m of muts) {
+      if (m.type === "attributes") {
+        again = true;
+        continue;
+      }
+      m.addedNodes.forEach((n) => {
+        if (n.nodeType !== 1 || n.classList.contains("lq-g-ripple")) return;
+        measure(n);
+        if (!again && (n.matches(".lq-nav, .lq-seg, .lq-nav > *, .lq-seg > *") || (n.firstElementChild && n.querySelector(".lq-nav, .lq-seg")))) again = true;
+      });
+      m.removedNodes.forEach(forget);
+    }
+    if (again) lensSoon();
+  };
+  // a computer that cannot draw the glass smoothly (fewer than about 40 frames a second) gets the lighter glass: no blur
+  // behind it and no light under the pointer. Measured a moment after the glass comes on, and again a week later.
+  const setLite = (v) => {
+    if (v) root.setAttribute("data-glass-lite", "");
+    else root.removeAttribute("data-glass-lite");
+  };
+  const probe = () => {
+    const v = ls(LITE);
+    if (v === "on" || v === "off") {
+      setLite(v === "on");
+      return;
+    }
+    const t = +(v || 0);
+    if (t && Date.now() - t < 7 * 864e5) {
+      setLite(true);
+      return;
+    }
+    setLite(false);
+    clearTimeout(probeT);
+    probeT = setTimeout(() => {
+      if (!running || document.hidden) return;
+      const gp = [];
+      let prev = 0, t0 = 0;
+      const tick = (ts) => {
+        if (!running || document.hidden) return;
+        if (prev) gp.push(ts - prev);
+        prev = ts;
+        if (!t0) t0 = ts;
+        if (ts - t0 < 2500) {
+          requestAnimationFrame(tick);
+          return;
+        }
+        if (gp.length < 30) return; // hardly anything was drawn (the window was in the background): no verdict
+        gp.sort((a, b) => a - b);
+        const mid = gp[gp.length >> 1], slow = gp[Math.floor(gp.length * 0.9)];
+        if (mid > 25 || slow > 50) {
+          ls(LITE, String(Date.now()));
+          setLite(true);
+          console.warn("Liquid glass: this computer draws about " + Math.round(1000 / mid) + " frames a second, so it uses the lighter glass");
+        } else if (t) ls(LITE, null);
+      };
+      requestAnimationFrame(tick);
+    }, 2000);
+  };
+  const start = () => {
+    if (running) return;
+    running = true;
+    document.addEventListener("pointermove", move, { passive: true });
+    document.addEventListener("pointerdown", press, { passive: true });
+    document.addEventListener("pointerup", release, { passive: true });
+    document.addEventListener("pointercancel", release, { passive: true });
+    document.addEventListener("click", keyed, true);
+    document.addEventListener("animationend", jellyEnd, true);
+    root.addEventListener("pointerleave", leave);
+    window.addEventListener("resize", lensSoon);
+    obs = new MutationObserver(watch);
+    obs.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-current", "aria-pressed"] });
+    measure(document.body);
+    lensSoon();
+    probe();
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(lensSoon, () => {});
+  };
+  const stop = () => {
+    if (!running) return;
+    running = false;
+    document.removeEventListener("pointermove", move);
+    document.removeEventListener("pointerdown", press);
+    document.removeEventListener("pointerup", release);
+    document.removeEventListener("pointercancel", release);
+    document.removeEventListener("click", keyed, true);
+    document.removeEventListener("animationend", jellyEnd, true);
+    held = null;
+    document.querySelectorAll("[data-g-jelly]").forEach((n) => n.removeAttribute("data-g-jelly"));
+    root.removeEventListener("pointerleave", leave);
+    window.removeEventListener("resize", lensSoon);
+    if (obs) obs.disconnect();
+    obs = null;
+    clearTimeout(probeT);
+    leave();
+    if (sized) sized.disconnect();
+    if (ro) ro.disconnect();
+    sizing.forEach((b) => {
+      b.style.removeProperty("--lq-r");
+      b.style.removeProperty("--lq-s");
+      b.style.removeProperty("--lq-h");
+      b.removeAttribute("data-g-tall");
+    });
+    sizing.clear();
+    document.querySelectorAll(".lq-nav-lens, .lq-seg-lens, .lq-g-ripple").forEach((n) => n.remove());
+    document.querySelectorAll("[data-lens]").forEach((n) => n.removeAttribute("data-lens"));
+    root.removeAttribute("data-glass-lite");
+  };
+  const flip = (on) => {
+    if (on) root.setAttribute("data-design", "glass");
+    else root.removeAttribute("data-design");
+  };
+  const apply = () => {
+    if (want !== (root.getAttribute("data-design") === "glass")) flip(want);
+    if (want) {
+      if (document.body) start();
+      else document.addEventListener("DOMContentLoaded", start, { once: true });
+    } else stop();
+  };
+  let revealing = 0;
+  return {
+    // the saved design, for everyone (painted with the theme)
+    set(v) {
+      want = !!v;
+      if (!revealing) apply();
+    },
+    // chosen in Settings: the new look spreads out from where it was chosen, like a drop of water (where the browser can,
+    // not when movement is turned down, not in a window in the background); the saved setting then paints the rest. The
+    // page is pictured before the change, so the change itself waits for the picture.
+    reveal(on, at) {
+      want = !!on;
+      if (want === (root.getAttribute("data-design") === "glass")) return;
+      if (typeof document.startViewTransition === "function" && !reduced() && !document.hidden) {
+        if (at) {
+          root.style.setProperty("--lq-rx", Math.round(at.x) + "px");
+          root.style.setProperty("--lq-ry", Math.round(at.y) + "px");
+        } else {
+          root.style.removeProperty("--lq-rx");
+          root.style.removeProperty("--lq-ry");
+        }
+        root.classList.add("lq-g-switching");
+        const done = () => {
+          revealing = 0;
+          apply();
+        };
+        try {
+          revealing = setTimeout(done, 1500); // if the browser never gets to it
+          const vt = document.startViewTransition(() => {
+            clearTimeout(revealing);
+            done();
+          });
+          vt.ready.catch(() => {});
+          vt.finished.finally(() => root.classList.remove("lq-g-switching"));
+        } catch (e) {
+          clearTimeout(revealing);
+          done();
+          root.classList.remove("lq-g-switching");
+        }
+      } else apply();
+    },
+    on: () => root.getAttribute("data-design") === "glass",
+    running: () => running,
+  };
+})();
+
 // the accent family for one theme: text colour, button colour, the text on buttons, tints
 function llqaAccentSet(accent, mode, backdrop) {
   const K = llqaColor;
@@ -1779,8 +2310,10 @@ function llqaAccentSet(accent, mode, backdrop) {
     if (K.contrast(INK, raw) >= 7) onFill = "#0b0d14"; // light colours (yellow, lime, cyan): dark text
     else fill = K.fit(raw, -1, (x) => K.contrast(W, x) >= 4.8); // mid colours: a little deeper, white text
   }
-  const surf = LLQA_THEME.surfaces[key].map(K.hex);
-  const card = K.hex(LLQA_THEME.card[key]);
+  // v85: in Liquid glass, what text sits on is the glass
+  const gls = llqaGlassKey(backdrop) ? llqaGlassSurf(dark ? "dark" : "light", llqaGlassKey(backdrop)) : null;
+  const surf = (gls ? gls.surf : LLQA_THEME.surfaces[key]).map(K.hex);
+  const card = K.hex(gls ? gls.card : LLQA_THEME.card[key]);
   // v69: also with the page's corner glow (the accent itself) behind the text at its strongest on screen, and on
   // the accent's own highlight (selected menu item, chosen card) laid over every surface — not just over the card
   const glow = dark ? 0.085 : 0.052, tintA = dark ? 0.16 : 0.1;
@@ -1819,7 +2352,7 @@ function llqaThemeVars(mode, accent, tone, backdrop, keep) {
   const T = LLQA_THEME;
   const a = llqaAccentSet(accent, mode, backdrop);
   const tint = dark ? 0.16 : 0.1;
-  const inks = T.inkBd[(dark ? "dark" : "light") + "/" + llqaBackdrop(backdrop)] || T.ink[dark ? "dark" : "light"];
+  const inks = llqaGlassKey(backdrop) ? llqaGlassInks(dark ? "dark" : "light", llqaGlassKey(backdrop)) : T.inkBd[(dark ? "dark" : "light") + "/" + llqaBackdrop(backdrop)] || T.ink[dark ? "dark" : "light"]; // v85: on the glass
   const fam = (name) => {
     const ink = inks[name];
     return { ink, bg: K.rgba(K.hex(ink), tint), fill: T.fill[name][0], text: T.fill[name][1] };
@@ -1845,7 +2378,7 @@ function llqaThemeVars(mode, accent, tone, backdrop, keep) {
   vars.bookedBg = K.rgba(K.hex(bk), tint);
   // a second chart colour that never equals the accent (Balanced turns purple into the accent): purple, or a calm slate
   vars.seriesBFill = tm === "compact" ? T.fill.neutral[0] : vars.purpleFill;
-  if (keep !== false) LLQA_THEME.used = { mode: dark ? "dark" : "light", accent: a.accentRaw, tone: tm, backdrop: llqaBackdrop(backdrop), vars };
+  if (keep !== false) LLQA_THEME.used = { mode: dark ? "dark" : "light", accent: a.accentRaw, tone: tm, backdrop: llqaSurfKey(backdrop), vars };
   return vars;
 }
 // is this accent too close to a status colour to mark ordinary booked / paid data?
@@ -1885,7 +2418,8 @@ function llqaTextOn(tone, pct) {
   const mode = u.mode === "light" ? "light" : "dark";
   const key = mode + "/" + llqaBackdrop(u.backdrop);
   const ink = K.hex((u.vars && u.vars[tone]) || LLQA_THEME.ink[mode][tone] || "#888888") || [136, 136, 136];
-  const mixed = K.over(ink, Math.max(0, Math.min(1, (pct || 0) / 100)), K.hex(LLQA_THEME.card[key]));
+  const cardOf = llqaGlassKey(u.backdrop) ? llqaGlassSurf(mode, llqaGlassKey(u.backdrop)).card : LLQA_THEME.card[key]; // v85
+  const mixed = K.over(ink, Math.max(0, Math.min(1, (pct || 0) / 100)), K.hex(cardOf));
   return K.contrast([255, 255, 255], mixed) >= K.contrast([11, 13, 20], mixed) ? "#ffffff" : "#0b0d14";
 }
 
@@ -1998,6 +2532,7 @@ const llqaChoice = (key, on, onPick, kids, extra) =>
       type: "button",
       onClick: onPick,
       "aria-pressed": on,
+      className: "llqa-choice", // v85: drawn as glass in Liquid glass
       style: {
         position: "relative",
         textAlign: "left",
@@ -2041,6 +2576,133 @@ const llqaModeThumb = (m) => {
   );
 };
 
+// v85: Settings > Appearance > Design — Classic, or the dialer's Liquid glass with its own choices (as in the dialer)
+// a small picture of each design: the menu, a card and three buttons
+const llqaDesignThumb = (k, mode) => {
+  const dark = mode !== "light";
+  const box = (key, st) => React.createElement("div", { key, style: { position: "absolute", ...st } });
+  if (k !== "glass") {
+    const t = LLQA_MODE_THUMBS[dark ? "dark" : "light"];
+    return React.createElement(
+      "div",
+      { style: { position: "relative", height: 64, borderRadius: 8, overflow: "hidden", background: t.bg, border: "1px solid " + t.line } },
+      box("r", { left: 0, top: 0, bottom: 0, width: 26, background: t.side }),
+      box("a", { left: 6, top: 8, width: 14, height: 5, borderRadius: 2, background: c.accentFill }),
+      box("c", { left: 34, top: 9, width: 86, height: 31, borderRadius: 5, background: t.card, border: "1px solid " + t.line }),
+      [0, 1, 2].map((i) => box("k" + i, { left: 34 + i * 30, top: 46, width: 24, height: 11, borderRadius: 3, background: i === 0 ? c.accentFill : t.card, border: "1px solid " + t.line })),
+    );
+  }
+  const g = LLQA_GLASS_BG[dark ? "dark" : "light"].navy;
+  const back = dark
+    ? "radial-gradient(70% 60% at 88% 0%, rgba(255,255,255,.07), rgba(255,255,255,0) 70%), linear-gradient(100deg, " + g[0] + ", " + g[1] + ")"
+    : "radial-gradient(70% 60% at 88% 0%, rgba(255,255,255,.26), rgba(255,255,255,0) 70%), linear-gradient(to top right, " + g[0] + ", " + g[1] + " 50%, " + g[2] + ")";
+  const rim = dark ? "rgba(255,255,255,.17)" : "rgba(255,255,255,.8)";
+  const pane = dark ? "rgba(22,30,84,.4)" : "rgba(255,255,255,.2)";
+  const glassKey = "linear-gradient(170deg, rgba(222,238,255,.18), rgba(222,238,255,.1))";
+  return React.createElement(
+    "div",
+    { style: { position: "relative", height: 64, borderRadius: 8, overflow: "hidden", background: back, border: "1px solid " + rim } },
+    box("r", { left: 0, top: 0, bottom: 0, width: 26, background: dark ? "linear-gradient(180deg, rgba(38,48,104,.76), rgba(8,12,38,.88))" : "linear-gradient(155deg, rgba(255,255,255,.22), rgba(255,255,255,.02)), rgba(255,255,255,.18)", borderRight: "1px solid " + (dark ? "rgba(255,255,255,.14)" : "rgba(255,255,255,.55)") }),
+    box("a", { left: 4, top: 7, width: 18, height: 8, borderRadius: 4, background: glassKey + ", rgba(255,255,255,.16)", boxShadow: "inset -1px 1px 0 rgba(255,255,255,.75), 0 2px 4px -2px rgba(10,20,35,.45)" }),
+    box("c", { left: 34, top: 9, width: 86, height: 31, borderRadius: 10, background: "linear-gradient(155deg, rgba(255,255,255,.22), rgba(255,255,255,.08) 40%, rgba(255,255,255,.02)), " + pane, border: "1px solid " + rim, boxShadow: "-2px 4px 8px -4px rgba(10,20,35,.35)" }),
+    [0, 1, 2].map((i) =>
+      box("k" + i, {
+        left: 34 + i * 30,
+        top: 46,
+        width: 24,
+        height: 11,
+        borderRadius: 6,
+        background: i === 0 ? "linear-gradient(180deg, " + llqaAlpha(c.accentFill, "d1") + ", " + llqaAlpha(c.accentFill, "e6") + ")" : glassKey,
+        boxShadow: "inset -1px 1px 0 rgba(255,255,255,.7), 0 2px 4px -2px rgba(10,20,35,.45)",
+      }),
+    ),
+  );
+};
+// a choice of a few options in one row (in Liquid glass a glass knob glides to the one chosen)
+const llqaSegPick = (label, value, options, onPick) =>
+  React.createElement(
+    "div",
+    { className: "lq-seg", role: "group", "aria-label": label, style: { display: "inline-flex", flexWrap: "wrap", gap: 2, padding: 3, borderRadius: 10, background: c.bgHover, border: "1px solid " + c.border } },
+    options.map(([k, l]) =>
+      React.createElement(
+        "button",
+        {
+          key: k,
+          type: "button",
+          "aria-pressed": value === k,
+          "data-llqa-plain": "",
+          onClick: () => onPick(k),
+          style: { padding: "6px 14px", borderRadius: 8, border: "1px solid " + (value === k ? c.border : "transparent"), background: value === k ? c.bgCard : "transparent", color: value === k ? c.text : c.textSec, fontSize: 11.5, fontWeight: 600, cursor: "pointer", fontFamily: "inherit", boxShadow: value === k ? c.shadow3d : "none" },
+        },
+        l,
+      ),
+    ),
+  );
+const LLQA_GLASS_TONE_INFO = { navy: ["Blue-grey", "The dialer's own glass"], neutral: ["Grey", "Clear glass on soft grey"], warm: ["Warm stone", "Glass on soft, warm stone"] };
+// Liquid glass's backgrounds (in place of the classic ones while it is on)
+const llqaGlassTones = (gl, mode, update, label, hint) =>
+  LLQA_GLASS_TONES.map((k) => {
+    const dark = mode !== "light";
+    const g = LLQA_GLASS_BG[dark ? "dark" : "light"][k];
+    const back = dark ? "linear-gradient(100deg, " + g[0] + ", " + g[1] + ")" : "linear-gradient(to top right, " + g[0] + ", " + g[1] + " 50%, " + g[2] + ")";
+    const pc = LLQA_GLASS_CARD_DARK[k];
+    return llqaChoice(k, gl.tone === k, () => update("glassTone", k), [
+      React.createElement(
+        "div",
+        { key: "sw", style: { height: 40, borderRadius: 8, background: back, border: "1px solid " + c.border, position: "relative", overflow: "hidden" } },
+        React.createElement("div", { style: { position: "absolute", left: 10, right: 34, top: 9, bottom: 9, borderRadius: 7, background: dark ? "rgba(" + pc[0].join(",") + "," + pc[1] + ")" : "rgba(255,255,255,.2)", border: "1px solid " + (dark ? "rgba(255,255,255,.17)" : "rgba(255,255,255,.8)") } }),
+        React.createElement("div", { style: { position: "absolute", right: 10, top: 14, width: 16, height: 12, borderRadius: 6, background: c.accentFill } }),
+      ),
+      React.createElement("div", { key: "l" }, label(LLQA_GLASS_TONE_INFO[k][0])),
+      React.createElement("div", { key: "h" }, hint(LLQA_GLASS_TONE_INFO[k][1])),
+    ]);
+  });
+const LLQADesignPick = ({ gl, update, mode }) => {
+  const design = gl.on ? "glass" : "classic";
+  const pick = (k) => (e) => {
+    if (k === design) return;
+    const r = e && e.currentTarget && e.currentTarget.getBoundingClientRect ? e.currentTarget.getBoundingClientRect() : null;
+    LLQAGlass.reveal(k === "glass", r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null);
+    update("design", k);
+  };
+  const name = (t) => React.createElement("div", { style: { fontSize: 12, fontWeight: 700, color: c.text, marginTop: 8 } }, t);
+  const note = (t) => React.createElement("div", { style: { fontSize: 10.5, color: c.textSec, marginTop: 2, lineHeight: 1.4, paddingRight: 22 } }, t);
+  const opt = (key, title, value, options, help) =>
+    React.createElement(
+      "div",
+      { key },
+      React.createElement("div", { style: { fontSize: 11.5, fontWeight: 700, color: c.text, marginBottom: 6 } }, title),
+      llqaSegPick(title, value, options, (v) => update(key, v)),
+      React.createElement("div", { "aria-live": "polite", style: { fontSize: 10.5, color: c.textSec, marginTop: 5, lineHeight: 1.45 } }, help),
+    );
+  return React.createElement(
+    "div",
+    null,
+    React.createElement(
+      "div",
+      { style: { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(210px, 100%), 1fr))", gap: 10 } },
+      [
+        ["classic", "Classic", "Solid colors, the way the CRM has always looked."],
+        ["glass", "Liquid glass", "Clear glass with bright edges and smooth, liquid movement: the dialer's design."],
+      ].map(([k, l, h]) => llqaChoice(k, design === k, pick(k), [React.createElement("div", { key: "t" }, llqaDesignThumb(k, mode)), React.createElement("div", { key: "l" }, name(l)), React.createElement("div", { key: "h" }, note(h))])),
+    ),
+    React.createElement("div", { "aria-live": "polite", style: { fontSize: 10.5, color: c.textSec, marginTop: 8 } }, (gl.on ? "Liquid glass" : "Classic") + " is on for everyone."),
+    gl.on &&
+      React.createElement(
+        "div",
+        { style: { display: "grid", gap: 16, marginTop: 16 } },
+        opt("gfill", "Color in colored glass", gl.gfill, [["see", "See-through"], ["rich", "Rich"], ["solid", "Solid"]],
+          gl.gfill === "see" ? "The page shows through the main-color, green and red buttons." : gl.gfill === "solid" ? "The main-color, green and red buttons are filled with their color." : "Rich color in the main-color, green and red buttons, with a little of the page showing through."),
+        opt("gink", "Letters on colored glass", gl.gink, [["auto", "Automatic"], ["light", "White"], ["dark", "Black"]],
+          gl.gink === "auto" ? "Automatic: each colored button gets the letters that are clearest on it at this color strength." : (gl.gink === "light" ? "White" : "Black") + " letters on every colored button: the main color, green and red."),
+        opt("gshade", "Make the letters stand out", gl.gshade, [["off", "Off"], ["on", "On"]],
+          gl.gshade === "on" ? "On: bolder letters with a soft shadow on every colored button." : "Off: the letters as they are."),
+        opt("gdark", "Dark theme", gl.gdark, [["new", "New glass"], ["old", "Earlier look"]],
+          (gl.gdark === "old" ? "The dark theme keeps the dark glass from before. The light theme has the new glass." : "The dark theme has the same glass as the light theme: bright edges and a lifted shadow.") + (mode === "light" ? " Set the Mode to Dark to see it." : "")),
+      ),
+  );
+};
+
 const LLQAAppearance = ({ settings, update, setTheme }) => {
   const s = settings || {};
   const theme = s.theme || "dark";
@@ -2049,6 +2711,7 @@ const LLQAAppearance = ({ settings, update, setTheme }) => {
   const tone = s.toneMode || "full";
   const backdrop = llqaBackdrop(s.backdrop);
   const side = s.sidebarStyle === "dark" ? "dark" : "match";
+  const gl = llqaGlassOf(s); // v85
   const label = (t) => React.createElement("div", { style: { fontSize: 12, fontWeight: 700, color: c.text, marginTop: 8 } }, t);
   // readable on a chosen (tinted) card too; keeps clear of the check mark in the corner
   const hint = (t) => React.createElement("div", { style: { fontSize: 10.5, color: c.textSec, marginTop: 2, lineHeight: 1.4, paddingRight: 22 } }, t);
@@ -2072,6 +2735,13 @@ const LLQAAppearance = ({ settings, update, setTheme }) => {
   return React.createElement(
     SettingCard,
     { title: "Theme & Colors", icon: llqaIcon("palette") },
+    // v85: the two designs — Classic, or the dialer's Liquid glass — and Liquid glass's own choices
+    row(
+      "design",
+      "Design",
+      "For everyone: how the whole CRM looks, on every screen and every computer. Saved and applied as soon as you choose.",
+      React.createElement(LLQADesignPick, { gl, update, mode: used }),
+    ),
     row(
       "mode",
       "Mode",
@@ -2124,8 +2794,10 @@ const LLQAAppearance = ({ settings, update, setTheme }) => {
                 title: n + " · " + h,
                 "aria-label": n,
                 "aria-pressed": on,
+                className: "llqa-swatch", // v85: a ball of colored glass in Liquid glass
                 onClick: () => update("accentColor", h),
                 style: {
+                  "--sw": h,
                   width: 34,
                   height: 34,
                   borderRadius: 17,
@@ -2183,10 +2855,10 @@ const LLQAAppearance = ({ settings, update, setTheme }) => {
     row(
       "backdrop",
       "Background",
-      "The tone of the page and panels behind your work.",
+      gl.on ? "Liquid glass: the background behind the glass, and the tone of the glass on it." : "The tone of the page and panels behind your work.",
       grid(
         150,
-        LLQA_BACKDROPS.map((k) => {
+        gl.on ? llqaGlassTones(gl, used, update, label, hint) : LLQA_BACKDROPS.map((k) => {
           const b = LLQA_BACKDROP_INFO[k];
           const [bg, card] = b[used];
           return llqaChoice(k, backdrop === k, () => update("backdrop", k), [
@@ -2273,13 +2945,13 @@ const LLQAThemePreview = () => {
       { style: { display: "flex", alignItems: "center", gap: 10, marginBottom: 12, flexWrap: "wrap" } },
       React.createElement("div", { style: { fontSize: 13, fontWeight: 800, color: c.text, flex: 1 } }, "Students"),
       React.createElement(
-        "span",
-        { style: { background: c.accentBg, color: c.accent, border: "1px solid " + llqaAlpha(c.accent, "55"), borderRadius: 8, padding: "6px 12px", fontSize: 11.5, fontWeight: 600 } },
+        "button",
+        { type: "button", tabIndex: -1, style: { background: c.accentBg, color: c.accent, border: "1px solid " + llqaAlpha(c.accent, "55"), borderRadius: 8, padding: "6px 12px", fontSize: 11.5, fontWeight: 600, fontFamily: "inherit", cursor: "default" } },
         "Export",
       ),
       React.createElement(
-        "span",
-        { style: { background: c.gradientPrimary, color: c.accentText, border: "1px solid " + c.accentBorder, boxShadow: c.glowPrimary, borderRadius: 8, padding: "6px 12px", fontSize: 11.5, fontWeight: 700 } },
+        "button",
+        { type: "button", tabIndex: -1, style: { background: c.gradientPrimary, color: c.accentText, border: "1px solid " + c.accentBorder, boxShadow: c.glowPrimary, borderRadius: 8, padding: "6px 12px", fontSize: 11.5, fontWeight: 700, fontFamily: "inherit", cursor: "default" } },
         "Add student",
       ),
     ),
@@ -12244,7 +12916,7 @@ const llqaLoginSoon = (key) => {
 // the look (theme, accent, tones, sizes): kept on this computer after every sign-in, so the sign-in screen and signing
 // out keep it — nothing else is read before a sign-in, and the sign-in screen turned dark
 const LLQA_LOOK_KEY = "llqa_look_v1";
-const LLQA_LOOK_FIELDS = ["theme", "accentColor", "toneMode", "backdrop", "sidebarStyle", "density", "fontSize"];
+const LLQA_LOOK_FIELDS = ["theme", "accentColor", "toneMode", "backdrop", "sidebarStyle", "density", "fontSize", "design", "glassTone", "gfill", "gdark", "gink", "gshade"]; // v85: + the design
 const llqaLookKeep = (s) => {
   try {
     const o = {};

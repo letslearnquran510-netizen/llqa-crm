@@ -12,6 +12,7 @@ const Badge = ({ text, color = "accent" }) => {
   return React.createElement(
     "span",
     {
+      className: "llqa-chip", // v85: a glass chip in Liquid glass
       style: {
         // v70: words centred top to bottom, and never stretched by a taller neighbour in a row
         display: "inline-flex",
