@@ -2821,12 +2821,20 @@ const LLQA_SIGNIN_LOOKS = [
   ["night", "Night", "moon", "The academy's night sky: a slow aurora, the gold star and the Bismillah."],
   ["dawn", "Dawn", "sun", "Light and calm: a soft morning sky and one clean card."],
   ["pearl", "Pearl", "sparkles", "Ebony and mother-of-pearl: a living pearl arch beside a quiet, dark sign-in."],
-  ["meridian", "Meridian", "clock", "Modern and clear: a live world clock of the academy's cities, beside a clean white sign-in."],
+  ["meridian", "Meridian", "clock", "Modern and clear: a live world clock of the academy's cities in changing colour, beside a clean white sign-in."],
   ["rotate", "A new one each time", "repeat", "Every time the page opens, the next one: Night, Dawn, Pearl, then Meridian."],
+  ["custom", "Custom", "sliders-horizontal", "Only the pages you tick take turns, one after another each time the page opens."],
 ];
-const llqaSigninOf = (v) => (v === "dawn" || v === "pearl" || v === "meridian" || v === "rotate" ? v : "night");
+const LLQA_SIGNIN_TURN = ["night", "dawn", "pearl", "meridian"];
+const llqaSigninOf = (v) => (["dawn", "pearl", "meridian", "rotate"].indexOf(v) >= 0 ? v : /^custom:/.test(String(v || "")) ? "custom" : "night");
+// a custom turn's pages ("custom:dawn,meridian"); all four when none (or one) is set
+const llqaSigninSet = (v) => {
+  const m = /^custom:(.*)$/.exec(String(v || ""));
+  const s = m ? LLQA_SIGNIN_TURN.filter((k) => m[1].split(",").indexOf(k) >= 0) : [];
+  return s.length >= 2 ? s : LLQA_SIGNIN_TURN.slice();
+};
 // a small picture of each: the night with its story and card, the morning with its sun and one card, or the two
-const llqaSigninThumb = (k) => {
+const llqaSigninThumb = (k, ticked) => {
   const box = (key, st) => React.createElement("div", { key, style: { position: "absolute", ...st } });
   const NIGHT = "radial-gradient(120% 95% at 10% 0%, #1C2566 0%, #0E1436 50%, #070B1F 100%)";
   const DAWN = "linear-gradient(180deg, #F9F5EE 0%, #EFF4F1 50%, #E5ECF8 100%)";
@@ -2870,8 +2878,8 @@ const llqaSigninThumb = (k) => {
       : box("pa", { left: "50%", marginLeft: -12, bottom: 0, width: 24, height: 38, background: PEARL, clipPath: archPath(24, 38) }),
   ];
   if (k === "pearl") return frame(React.createElement("div", { style: { position: "absolute", inset: 0, background: EBONY } }, pearl(true)));
-  // v90: Meridian — the white sign-in, and the cobalt panel with its clock ring
-  const COBALT = "#2340E8";
+  // v90: Meridian — the white sign-in, and the panel (its colours changing) with its clock ring
+  const COBALT = "linear-gradient(160deg, #0E6F84 0%, #2248E2 35%, #6B2ECA 65%, #AA0970 100%)";
   const ring = (key, size, st) => [
     box(key, { width: size, height: size, borderRadius: "50%", border: Math.round(size / 7) + "px solid rgba(255,255,255,.22)", boxShadow: "inset 0 0 0 1px rgba(255,255,255,.7), 0 0 0 1px rgba(255,255,255,.35)", ...st }),
   ];
@@ -2888,8 +2896,9 @@ const llqaSigninThumb = (k) => {
         ring("mr", 38, { right: "23%", top: "50%", margin: "-19px -19px 0 0" }),
       ),
     );
-  // a new one each time: the four, side by side
-  const quarter = (key, i, bg, kids) => React.createElement("div", { key, style: { position: "absolute", top: 0, bottom: 0, left: i * 25 + "%", width: "25%", overflow: "hidden", background: bg } }, kids);
+  // a new one each time: the four, side by side; custom: the ticked ones bright, the others faint
+  const dim = (i) => (k === "custom" && (ticked || []).indexOf(LLQA_SIGNIN_TURN[i]) < 0 ? 0.2 : 1);
+  const quarter = (key, i, bg, kids) => React.createElement("div", { key, style: { position: "absolute", top: 0, bottom: 0, left: i * 25 + "%", width: "25%", overflow: "hidden", background: bg, opacity: dim(i) } }, kids);
   return frame([
     quarter("n", 0, NIGHT, [night(false), card(true, 30, 12)]),
     quarter("d", 1, DAWN, [dawn(), card(false, 30, 18)]),
@@ -2899,38 +2908,80 @@ const llqaSigninThumb = (k) => {
     React.createElement(
       "div",
       { key: "r", style: { position: "absolute", left: "50%", top: "50%", width: 22, height: 22, margin: "-11px 0 0 -11px", borderRadius: 11, display: "flex", alignItems: "center", justifyContent: "center", background: "#FFFFFF", color: "#0F1A2E", boxShadow: "0 2px 6px rgba(10,20,35,.35)" } },
-      React.createElement(llqaIcon("repeat"), { size: 12, color: "#0F1A2E" }),
+      React.createElement(llqaIcon(k === "custom" ? "sliders-horizontal" : "repeat"), { size: 12, color: "#0F1A2E" }),
     ),
   ]);
 };
 const LLQASigninPick = ({ value, update }) => {
   const cur = llqaSigninOf(value);
-  const pick = (k) => () => {
-    if (k === cur) return;
-    update("signin", k);
-    // this computer's sign-in page follows at once (the others when the sign-in directory says so, in a few seconds)
+  const ticked = llqaSigninSet(value);
+  // save (one setting: "custom:dawn,meridian" for a custom turn), and this computer's sign-in page follows at once (the
+  // others when the sign-in directory says so, in a few seconds)
+  const save = (v) => {
+    update("signin", v);
     try {
       if (typeof llqaLgnLookLearn === "function") {
         const o = llqaLgnLookGet();
-        llqaLgnLookLearn(k, o.mode === "rotate" ? o.last : o.mode);
+        llqaLgnLookLearn(v, o.mode === "rotate" ? o.last : o.mode);
       }
     } catch (e) {}
     try {
       llqaDirSoon(1500);
     } catch (e) {}
   };
+  const pick = (k) => () => {
+    if (k === cur) return;
+    save(k === "custom" ? "custom:" + ticked.join(",") : k);
+  };
+  const [few, setFew] = React.useState(false);
+  const tick = (k) => () => {
+    const next = LLQA_SIGNIN_TURN.filter((x) => (x === k ? ticked.indexOf(x) < 0 : ticked.indexOf(x) >= 0));
+    if (next.length < 2) return setFew(true);
+    setFew(false);
+    save("custom:" + next.join(","));
+  };
   const name = (I, t) => React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 6, marginTop: 8, fontSize: 12, fontWeight: 700, color: c.text } }, React.createElement(I, { size: 13, color: c.textSec }), t);
   const note = (t) => React.createElement("div", { style: { fontSize: 10.5, color: c.textSec, marginTop: 2, lineHeight: 1.4, paddingRight: 22 } }, t);
+  const label = (k) => (LLQA_SIGNIN_LOOKS.find((x) => x[0] === k) || [k, k])[1];
+  const list = (ks) => (ks.length < 2 ? ks.join("") : ks.slice(0, -1).map(label).join(", ") + " and " + label(ks[ks.length - 1]));
   const on = LLQA_SIGNIN_LOOKS.find((x) => x[0] === cur);
+  const Check = llqaIcon("check");
   return React.createElement(
     "div",
     null,
     React.createElement(
       "div",
       { style: { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(190px, 100%), 1fr))", gap: 10 } },
-      LLQA_SIGNIN_LOOKS.map(([k, l, ic, h]) => llqaChoice(k, cur === k, pick(k), [React.createElement("div", { key: "t" }, llqaSigninThumb(k)), React.createElement("div", { key: "l" }, name(llqaIcon(ic), l)), React.createElement("div", { key: "h" }, note(h))])),
+      LLQA_SIGNIN_LOOKS.map(([k, l, ic, h]) => llqaChoice(k, cur === k, pick(k), [React.createElement("div", { key: "t" }, llqaSigninThumb(k, ticked)), React.createElement("div", { key: "l" }, name(llqaIcon(ic), l)), React.createElement("div", { key: "h" }, note(h))])),
     ),
-    React.createElement("div", { "aria-live": "polite", style: { fontSize: 10.5, color: c.textSec, marginTop: 8 } }, cur === "rotate" ? "A new one each time, for everyone: Night, Dawn, Pearl and Meridian in turn." : on[1] + " is on for everyone."),
+    // custom: which pages take turns
+    cur === "custom"
+      ? React.createElement(
+          "div",
+          { style: { marginTop: 12 } },
+          React.createElement("div", { style: { fontSize: 11.5, fontWeight: 700, color: c.text, marginBottom: 6 } }, "Pages that take turns"),
+          React.createElement(
+            "div",
+            { role: "group", "aria-label": "Pages that take turns", style: { display: "flex", flexWrap: "wrap", gap: 8 } },
+            LLQA_SIGNIN_TURN.map((k) => {
+              const yes = ticked.indexOf(k) >= 0;
+              const I = llqaIcon((LLQA_SIGNIN_LOOKS.find((x) => x[0] === k) || [])[2] || "check");
+              return React.createElement(
+                "button",
+                { key: k, type: "button", "aria-pressed": yes ? "true" : "false", onClick: tick(k), style: { display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 12px", borderRadius: 999, border: "1px solid " + (yes ? c.accent : c.border), background: yes ? c.accentFill : "transparent", color: c.text, fontSize: 12, fontWeight: 600, cursor: "pointer" } },
+                React.createElement(yes ? Check : I, { size: 13, color: yes ? c.accent : c.textSec }),
+                label(k),
+              );
+            }),
+          ),
+          React.createElement("div", { style: { fontSize: 10.5, color: few ? c.danger || c.textSec : c.textSec, marginTop: 6 } }, few ? "Keep two or more ticked, so there's something to take turns with." : "Tick two or more. Each time the page opens, it shows the next one ticked."),
+        )
+      : null,
+    React.createElement(
+      "div",
+      { "aria-live": "polite", style: { fontSize: 10.5, color: c.textSec, marginTop: 8 } },
+      cur === "rotate" ? "A new one each time, for everyone: Night, Dawn, Pearl and Meridian in turn." : cur === "custom" ? list(ticked) + " in turn, for everyone." : on[1] + " is on for everyone.",
+    ),
   );
 };
 
@@ -12733,7 +12784,7 @@ const llqaDirectoryOf = (accounts, ctx) => {
   const set = (ctx && ctx.appSettings) || {};
   const logo = String(set.logoDataUrl || "");
   out.brand = logo && logo.length < 300000 ? { logoDataUrl: logo, logoBg: set.logoBg || "", logoFit: set.logoFit || "" } : null;
-  out.signin = ["night", "dawn", "pearl", "meridian", "rotate"].indexOf(set.signin) >= 0 ? set.signin : null; // v88: the sign-in page's design
+  out.signin = ["night", "dawn", "pearl", "meridian", "rotate"].indexOf(set.signin) >= 0 || /^custom:[a-z]+(,[a-z]+)+$/.test(String(set.signin || "")) ? set.signin : null; // v88: the sign-in page's design
   return out;
 };
 const LLQA_DIR_KEYS = ["admins", "teamLeads", "teachers", "staff", "brand", "signin"];

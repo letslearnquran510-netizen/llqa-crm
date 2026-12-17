@@ -545,37 +545,54 @@ const LLQALgnNext = ({ who }) => {
    straight in the chosen design. */
 const LLQA_LGN_LOOKS = ["night", "dawn", "pearl", "meridian"]; // v89: and Pearl; v90: and Meridian
 const LLQA_LGN_LOOK_KEY = "llqa_signin_look_v1";
+// the designs a computer takes in turn: all four (a new one each time), or the academy's own pick (custom), always in
+// the usual order
+const llqaLgnLookSet = (set) => {
+  const s = LLQA_LGN_LOOKS.filter((k) => Array.isArray(set) && set.indexOf(k) >= 0);
+  return s.length ? s : LLQA_LGN_LOOKS.slice();
+};
+// "custom:dawn,meridian" (v90): the designs ticked in Settings
+const llqaLgnLookPick = (v) => {
+  const m = /^custom:(.*)$/.exec(String(v || ""));
+  return m ? llqaLgnLookSet(m[1].split(",")) : null;
+};
 const llqaLgnLookGet = () => {
   try {
     const o = JSON.parse(localStorage.getItem(LLQA_LGN_LOOK_KEY) || "{}") || {};
-    return { mode: o.mode === "rotate" || LLQA_LGN_LOOKS.indexOf(o.mode) >= 0 ? o.mode : "night", last: LLQA_LGN_LOOKS.indexOf(o.last) >= 0 ? o.last : "" };
+    return { mode: o.mode === "rotate" || LLQA_LGN_LOOKS.indexOf(o.mode) >= 0 ? o.mode : "night", last: LLQA_LGN_LOOKS.indexOf(o.last) >= 0 ? o.last : "", set: llqaLgnLookSet(o.set) };
   } catch (e) {
-    return { mode: "night", last: "" };
+    return { mode: "night", last: "", set: LLQA_LGN_LOOKS.slice() };
   }
 };
-const llqaLgnLookPut = (mode, last) => {
+const llqaLgnLookPut = (mode, last, set) => {
   try {
-    localStorage.setItem(LLQA_LGN_LOOK_KEY, JSON.stringify({ mode, last }));
+    localStorage.setItem(LLQA_LGN_LOOK_KEY, JSON.stringify(set ? { mode, last, set } : { mode, last }));
   } catch (e) {}
 };
-// the design this page opens in: the chosen one, or (a new one each time) the one after the last shown here
+const llqaLgnLookNext = (last, set) => set[(set.indexOf(last) + 1) % set.length];
+// the design this page opens in: the chosen one, or (taking turns) the one after the last shown here
 const llqaLgnLookStart = () => {
   const o = llqaLgnLookGet();
   if (o.mode !== "rotate") return o.mode;
   // signing out: the page is about to start again, and that opening is the one that gets the next design
-  if (window.__llqaLeaving) return o.last || "night";
-  const next = LLQA_LGN_LOOKS[(LLQA_LGN_LOOKS.indexOf(o.last) + 1) % LLQA_LGN_LOOKS.length];
-  llqaLgnLookPut("rotate", next);
+  if (window.__llqaLeaving) return o.set.indexOf(o.last) >= 0 ? o.last : o.set[0];
+  const next = llqaLgnLookNext(o.last, o.set);
+  llqaLgnLookPut("rotate", next, o.set);
   return next;
 };
-// the academy's choice, as the sign-in directory says (or as Settings just saved it): remembered on this computer; the
-// page shown now changes only to a chosen design (a new one each time starts from the next opening)
+// the academy's choice, as the sign-in directory says (or as Settings just saved it): remembered on this computer. The
+// page shown now changes to a chosen design, and when it isn't one of the ticked ones it gives way to the next that is;
+// otherwise taking turns starts from the next opening
 const llqaLgnLookLearn = (mode, shown) => {
-  if (mode !== "rotate" && LLQA_LGN_LOOKS.indexOf(mode) < 0) return shown;
+  const pick = llqaLgnLookPick(mode);
+  const turn = mode === "rotate" || !!pick;
+  if (!turn && LLQA_LGN_LOOKS.indexOf(mode) < 0) return shown;
   const o = llqaLgnLookGet();
-  if (mode === "rotate") {
-    if (o.mode !== "rotate") llqaLgnLookPut("rotate", shown || "night");
-    return shown;
+  if (turn) {
+    const set = pick || LLQA_LGN_LOOKS.slice();
+    const now = set.indexOf(shown) >= 0 ? shown : llqaLgnLookNext(shown, set);
+    if (o.mode !== "rotate" || o.set.join() !== set.join() || now !== shown) llqaLgnLookPut("rotate", now, set);
+    return now;
   }
   if (o.mode !== mode || o.last !== mode) llqaLgnLookPut(mode, mode);
   return mode;
