@@ -2820,9 +2820,10 @@ const LLQADesignPick = ({ gl, update, mode }) => {
 const LLQA_SIGNIN_LOOKS = [
   ["night", "Night", "moon", "The academy's night sky: a slow aurora, the gold star and the Bismillah."],
   ["dawn", "Dawn", "sun", "Light and calm: a soft morning sky and one clean card."],
-  ["rotate", "A new one each time", "repeat", "Every time the page opens, the next one: Night, then Dawn."],
+  ["pearl", "Pearl", "sparkles", "Ebony and mother-of-pearl: a living pearl arch beside a quiet, dark sign-in."],
+  ["rotate", "A new one each time", "repeat", "Every time the page opens, the next one: Night, Dawn, then Pearl."],
 ];
-const llqaSigninOf = (v) => (v === "dawn" || v === "rotate" ? v : "night");
+const llqaSigninOf = (v) => (v === "dawn" || v === "pearl" || v === "rotate" ? v : "night");
 // a small picture of each: the night with its story and card, the morning with its sun and one card, or the two
 const llqaSigninThumb = (k) => {
   const box = (key, st) => React.createElement("div", { key, style: { position: "absolute", ...st } });
@@ -2847,10 +2848,35 @@ const llqaSigninThumb = (k) => {
   if (k === "night")
     return frame(React.createElement("div", { style: { position: "absolute", inset: 0, background: NIGHT } }, night(true), React.createElement("div", { style: { position: "absolute", top: 0, bottom: 0, right: 0, width: "52%" } }, card(true, 50, 9))));
   if (k === "dawn") return frame(React.createElement("div", { style: { position: "absolute", inset: 0, background: DAWN } }, dawn(), card(false, 54, 18)));
+  // v89: Pearl — the ebony page with its lines and pearl button, the mother-of-pearl arch standing on the right
+  const PEARL = "linear-gradient(160deg, #ECE8F3 0%, #D7EAE6 30%, #EBDDEC 56%, #DDE3F3 80%, #ECE6DA 100%)";
+  const EBONY = "linear-gradient(180deg, #221B15, #17120E)";
+  const archPath = (w, h) => {
+    const s = (h * 0.425).toFixed(1), r = (w * 0.7).toFixed(1);
+    return "path('M0 " + h + "V" + s + "A" + r + " " + r + " 0 0 1 " + w / 2 + " 0.3A" + r + " " + r + " 0 0 1 " + w + " " + s + "V" + h + "Z')";
+  };
+  const pearl = (full) => [
+    full
+      ? [
+          box("pt", { left: 11, top: 12, width: 34, height: 5, borderRadius: 2, background: "#EDE6DA" }),
+          box("p1", { left: 11, top: 25, width: 46, height: 1, background: "#6B5F54" }),
+          box("p2", { left: 11, top: 35, width: 46, height: 1, background: "#6B5F54" }),
+          box("pg", { left: 11, top: 43, width: 46, height: 8, borderRadius: 4, background: PEARL }),
+        ]
+      : null,
+    full
+      ? box("pa", { right: 14, bottom: 0, width: 32, height: 51, background: PEARL, clipPath: archPath(32, 51) })
+      : box("pa", { left: "50%", marginLeft: -12, bottom: 0, width: 24, height: 38, background: PEARL, clipPath: archPath(24, 38) }),
+  ];
+  if (k === "pearl") return frame(React.createElement("div", { style: { position: "absolute", inset: 0, background: EBONY } }, pearl(true)));
+  // a new one each time: the three, side by side
+  const third = (key, i, bg, kids) => React.createElement("div", { key, style: { position: "absolute", top: 0, bottom: 0, left: (i * 100) / 3 + "%", width: 100 / 3 + "%", overflow: "hidden", background: bg } }, kids);
   return frame([
-    half("n", "left", NIGHT, [night(false), card(true, 40, 12)]),
-    half("d", "right", DAWN, [dawn(), card(false, 40, 18)]),
-    box("line", { left: "50%", top: 0, bottom: 0, width: 1, marginLeft: -0.5, background: "rgba(255,255,255,.7)" }),
+    third("n", 0, NIGHT, [night(false), card(true, 34, 12)]),
+    third("d", 1, DAWN, [dawn(), card(false, 34, 18)]),
+    third("p", 2, EBONY, pearl(false)),
+    box("l1", { left: "33.333%", top: 0, bottom: 0, width: 1, background: "rgba(255,255,255,.7)" }),
+    box("l2", { left: "66.667%", top: 0, bottom: 0, width: 1, background: "rgba(255,255,255,.7)" }),
     React.createElement(
       "div",
       { key: "r", style: { position: "absolute", left: "50%", top: "50%", width: 22, height: 22, margin: "-11px 0 0 -11px", borderRadius: 11, display: "flex", alignItems: "center", justifyContent: "center", background: "#FFFFFF", color: "#0F1A2E", boxShadow: "0 2px 6px rgba(10,20,35,.35)" } },
@@ -2885,7 +2911,7 @@ const LLQASigninPick = ({ value, update }) => {
       { style: { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(190px, 100%), 1fr))", gap: 10 } },
       LLQA_SIGNIN_LOOKS.map(([k, l, ic, h]) => llqaChoice(k, cur === k, pick(k), [React.createElement("div", { key: "t" }, llqaSigninThumb(k)), React.createElement("div", { key: "l" }, name(llqaIcon(ic), l)), React.createElement("div", { key: "h" }, note(h))])),
     ),
-    React.createElement("div", { "aria-live": "polite", style: { fontSize: 10.5, color: c.textSec, marginTop: 8 } }, cur === "rotate" ? "A new one each time, for everyone: Night, then Dawn, then Night\u2026" : on[1] + " is on for everyone."),
+    React.createElement("div", { "aria-live": "polite", style: { fontSize: 10.5, color: c.textSec, marginTop: 8 } }, cur === "rotate" ? "A new one each time, for everyone: Night, then Dawn, then Pearl\u2026" : on[1] + " is on for everyone."),
   );
 };
 
@@ -12688,7 +12714,7 @@ const llqaDirectoryOf = (accounts, ctx) => {
   const set = (ctx && ctx.appSettings) || {};
   const logo = String(set.logoDataUrl || "");
   out.brand = logo && logo.length < 300000 ? { logoDataUrl: logo, logoBg: set.logoBg || "", logoFit: set.logoFit || "" } : null;
-  out.signin = ["night", "dawn", "rotate"].indexOf(set.signin) >= 0 ? set.signin : null; // v88: the sign-in page's design
+  out.signin = ["night", "dawn", "pearl", "rotate"].indexOf(set.signin) >= 0 ? set.signin : null; // v88: the sign-in page's design
   return out;
 };
 const LLQA_DIR_KEYS = ["admins", "teamLeads", "teachers", "staff", "brand", "signin"];

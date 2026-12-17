@@ -543,7 +543,7 @@ const LLQALgnNext = ({ who }) => {
    Appearance → Sign-in page: Night, Dawn, or a new one each time the page opens; the choice reaches every computer
    through the sign-in directory (readable before a sign-in), and each computer remembers it so the page opens
    straight in the chosen design. */
-const LLQA_LGN_LOOKS = ["night", "dawn"];
+const LLQA_LGN_LOOKS = ["night", "dawn", "pearl"]; // v89: and Pearl
 const LLQA_LGN_LOOK_KEY = "llqa_signin_look_v1";
 const llqaLgnLookGet = () => {
   try {
@@ -716,6 +716,304 @@ const LLQALgnDawnMark = ({ brand }) =>
         ),
   );
 
+/* ---------- v89: a third sign-in page, Pearl ----------
+   Ebony inlaid with mother-of-pearl, as on the academy's Quran stands and boxes. The page is ebony; a mother-of-pearl
+   arch stands on its lower edge, alive — drawn by the graphics card, its colours shift as the pointer moves, the way
+   real nacre does when it is tilted — and the Bismillah, in Kufic, writes itself into it from right to left. The
+   sign-in sits on the ebony itself: no card, a line for each field, a button of pearl. */
+const LLQA_LGN_ARCH = "M0 160V68A70 70 0 0 1 50 .92 70 70 0 0 1 100 68V160Z";
+const LLQA_LGN_ARCH_MASK = "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 160' preserveAspectRatio='none'%3E%3Cpath d='" + LLQA_LGN_ARCH + "'/%3E%3C/svg%3E\") center/100% 100% no-repeat";
+const LLQA_LGN_PEARL_CSS = `
+#llqa-login.lgn-pearl{position:relative;min-height:100vh;min-height:100dvh;overflow:hidden;isolation:isolate;color:#EDE6DA;background:#1C1611;font-family:var(--font);-webkit-font-smoothing:antialiased}
+#llqa-login.lgn-pearl *,#llqa-login.lgn-pearl *::before,#llqa-login.lgn-pearl *::after{box-sizing:border-box}
+#llqa-login.lgn-pearl::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(64vmax 58vmax at 80% 108%,rgba(226,222,240,.12),rgba(226,222,240,0) 62%),linear-gradient(180deg,#221B15 0%,#1C1611 55%,#17120E 100%)}
+#llqa-login .lgn-pwrap{--ph:min(91vh,880px);display:grid;grid-template-columns:minmax(0,1fr) auto;min-height:100vh;min-height:100dvh}
+#llqa-login .lgn-pcol{display:flex;flex-direction:column;align-items:center;justify-content:space-between;gap:36px;min-width:0;padding:34px clamp(24px,6.5vw,104px) 30px;animation:lgnPFade 1s .3s ease both}
+@keyframes lgnPFade{from{opacity:0}to{opacity:1}}
+#llqa-login .lgn-pbrand{display:flex;align-items:center;gap:12px;width:100%;max-width:404px;margin:0;color:#EDE6DA;font-size:14.5px;font-weight:600;letter-spacing:.01em}
+#llqa-login .lgn-pmark{flex:none;width:42px;height:42px;border-radius:12px;display:grid;place-items:center;overflow:hidden;background:linear-gradient(135deg,#F4F1F7 0%,#D9EAE8 38%,#EBDCEF 70%,#F2ECE0 100%)}
+#llqa-login .lgn-pmark img{max-width:100%;max-height:100%}
+#llqa-login .lgn-pmain{width:100%;max-width:404px}
+#llqa-login .lgn-pfoot{width:100%;margin:0;max-width:404px;color:#8F867B;font-size:12.5px;line-height:1.6}
+#llqa-login .lgn-parch{position:relative;align-self:end;width:calc(var(--ph)*.625);height:var(--ph);margin:0 clamp(24px,6vw,96px) 0 0;background:linear-gradient(160deg,#ECE8F3 0%,#D7EAE6 30%,#EBDDEC 56%,#DDE3F3 80%,#ECE6DA 100%);-webkit-mask:${LLQA_LGN_ARCH_MASK};mask:${LLQA_LGN_ARCH_MASK};animation:lgnPRise 1.4s cubic-bezier(.2,.8,.2,1) both}
+@keyframes lgnPRise{from{opacity:0;transform:translateY(32px)}to{opacity:1;transform:none}}
+#llqa-login .lgn-pcanvas{position:absolute;inset:0;width:100%;height:100%;display:block;opacity:0;transition:opacity .9s ease}
+#llqa-login .lgn-pcanvas.is-on{opacity:1}
+#llqa-login .lgn-parch.lgn-pnogl .lgn-pcanvas{display:none}
+#llqa-login .lgn-pline{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+#llqa-login .lgn-pline path{fill:none;stroke:rgba(28,22,17,.34);stroke-width:.22;stroke-dasharray:1;stroke-dashoffset:1;animation:lgnPDraw 2s .55s cubic-bezier(.65,0,.35,1) forwards}
+@keyframes lgnPDraw{to{stroke-dashoffset:0}}
+#llqa-login .lgn-pbism{position:absolute;left:7%;right:7%;top:39%;margin:0;text-align:center;font-family:"Reem Kufi","Noto Kufi Arabic","Amiri",serif;font-size:calc(var(--ph)*.054);font-weight:500;line-height:1.7;color:#1C1611;-webkit-mask-image:linear-gradient(270deg,#000 0 40%,transparent 60% 100%);mask-image:linear-gradient(270deg,#000 0 40%,transparent 60% 100%);-webkit-mask-size:300% 100%;mask-size:300% 100%;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;-webkit-mask-position:0 0;mask-position:0 0;animation:lgnPWrite 2.2s 1s cubic-bezier(.45,0,.25,1) forwards}
+@keyframes lgnPWrite{to{-webkit-mask-position:100% 0;mask-position:100% 0}}
+#llqa-login.lgn-pearl .lgn-card{position:relative;margin:0;padding:0;background:none;border:0;box-shadow:none}
+#llqa-login.lgn-pearl .lgn-title{margin:0 0 12px;font-family:"Reem Kufi",var(--font);font-size:clamp(36px,3.4vw,50px);line-height:1.12;font-weight:600;letter-spacing:-.005em;color:#F3EEE6;overflow-wrap:anywhere}
+#llqa-login.lgn-pearl .lgn-title > span{display:inline-block;animation:lgnPWord .75s cubic-bezier(.2,.8,.2,1) both}
+@keyframes lgnPWord{from{opacity:0;transform:translateY(.35em);filter:blur(6px)}to{opacity:1;transform:none;filter:none}}
+#llqa-login.lgn-pearl .lgn-lead{margin:0 0 30px;max-width:38ch;color:#A79E92;font-size:15px;line-height:1.6}
+#llqa-login.lgn-pearl .lgn-form{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;margin:0}
+#llqa-login.lgn-pearl .lgn-who{position:relative}
+#llqa-login.lgn-pearl .lgn-field{position:relative;display:flex;align-items:center;gap:12px;height:68px;padding:26px 0 0;background:transparent;border:0;border-radius:0;box-shadow:inset 0 -1px 0 #4A4037;cursor:text;transition:box-shadow .2s}
+#llqa-login.lgn-pearl .lgn-field::after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;border-radius:2px;background:linear-gradient(90deg,#F0C9DA,#C8E7EE 35%,#D6CCF4 68%,#F0DDAA);transform:scaleX(0);transform-origin:0 50%;transition:transform .5s cubic-bezier(.2,.8,.2,1)}
+#llqa-login.lgn-pearl .lgn-field:focus-within::after{transform:scaleX(1)}
+#llqa-login.lgn-pearl .lgn-field:hover{box-shadow:inset 0 -1px 0 #6B5F54}
+#llqa-login.lgn-pearl .lgn-field.is-bad{box-shadow:inset 0 -1px 0 #F28B82}
+#llqa-login.lgn-pearl .lgn-field.is-bad label{color:#F6B8B1}
+#llqa-login.lgn-pearl .lgn-ic{display:none}
+#llqa-login.lgn-pearl .lgn-field input{flex:1 1 0;width:0 !important;min-width:0;height:42px !important;margin:0 !important;padding:0 !important;border:0 !important;border-radius:0 !important;outline:0 !important;background:transparent !important;background-color:transparent !important;box-shadow:none !important;color:#F3EEE6 !important;-webkit-text-fill-color:#F3EEE6;caret-color:#E6D3F0;font:500 17px/1.2 var(--font) !important;text-overflow:ellipsis;transition:none !important}
+#llqa-login.lgn-pearl .lgn-field input:-webkit-autofill{-webkit-box-shadow:0 0 0 40px #1C1611 inset !important;-webkit-text-fill-color:#F3EEE6}
+#llqa-login.lgn-pearl .lgn-field label{position:absolute;left:0;top:2px;color:#A79E92;font-size:13px;font-weight:500;letter-spacing:.01em;pointer-events:none;white-space:nowrap;transition:color .2s}
+#llqa-login.lgn-pearl .lgn-field:focus-within label{color:#EDE6DA}
+#llqa-login.lgn-pearl .lgn-ava{flex:none;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:#2E2620;border:1px solid #4A4037;color:#EDE6DA;font-size:11px;font-weight:700}
+#llqa-login.lgn-pearl .lgn-tag{flex:none;max-width:38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:4px 10px;border-radius:999px;border:1px solid #4A4037;color:#CFC6BA;font-size:12px;font-weight:500}
+#llqa-login.lgn-pearl .lgn-x,#llqa-login.lgn-pearl .lgn-eye{flex:none;display:grid;place-items:center;width:34px;height:34px;padding:0;border:0;border-radius:50%;background:transparent;color:#A79E92;cursor:pointer;transition:color .2s,background-color .2s}
+#llqa-login.lgn-pearl .lgn-x:hover,#llqa-login.lgn-pearl .lgn-eye:hover{color:#F3EEE6;background:#2A221C}
+#llqa-login.lgn-pearl .lgn-x:focus-visible,#llqa-login.lgn-pearl .lgn-eye:focus-visible,#llqa-login.lgn-pearl .lgn-link:focus-visible,#llqa-login.lgn-pearl .lgn-opt:focus-visible{outline:2px solid #EDE6DA;outline-offset:2px}
+#llqa-login.lgn-pearl .lgn-list{position:absolute;z-index:6;left:0;right:0;top:calc(100% + 8px);max-height:300px;overflow:auto;margin:0;padding:6px;list-style:none;border-radius:16px;background:#27201A;border:1px solid #3B322A;box-shadow:0 28px 60px -24px rgba(0,0,0,.8);scrollbar-width:thin;animation:lgnPDrop .18s ease both}
+@keyframes lgnPDrop{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+#llqa-login.lgn-pearl .lgn-opt{display:flex;align-items:center;gap:12px;padding:9px 10px;border-radius:11px;color:#EDE6DA;cursor:pointer}
+#llqa-login.lgn-pearl .lgn-opt[aria-selected="true"]{background:#352B23}
+#llqa-login.lgn-pearl .lgn-opt b{display:block;font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#llqa-login.lgn-pearl .lgn-opt small{display:block;margin-top:2px;color:#A79E92;font-size:12px}
+#llqa-login.lgn-pearl .lgn-opt > div{min-width:0}
+#llqa-login.lgn-pearl .lgn-empty{padding:12px;color:#B9B0A4;font-size:13px;line-height:1.45}
+#llqa-login.lgn-pearl .lgn-pin-top{display:flex;align-items:center;justify-content:space-between;margin:0 0 4px;color:#A79E92;font-size:13px;font-weight:500}
+#llqa-login.lgn-pearl .lgn-pin-top .lgn-eye{width:30px;height:30px}
+#llqa-login.lgn-pearl .lgn-pin{position:relative;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px}
+#llqa-login.lgn-pearl .lgn-pin-box{position:relative;height:56px;display:grid;place-items:center;background:transparent;border:0;border-radius:0;box-shadow:inset 0 -1px 0 #4A4037;color:#F3EEE6;font:600 24px/1 var(--font);transition:box-shadow .2s}
+#llqa-login.lgn-pearl .lgn-pin-box.is-on{box-shadow:inset 0 -2px 0 #CFC6BA}
+#llqa-login.lgn-pearl .lgn-pin-box.is-on span{animation:lgnPPop .22s ease both}
+@keyframes lgnPPop{from{transform:scale(.4);opacity:0}to{transform:none;opacity:1}}
+#llqa-login.lgn-pearl .lgn-pin.is-focus .lgn-pin-box.is-cur{box-shadow:inset 0 -2px 0 #E2CFEE}
+#llqa-login.lgn-pearl .lgn-pin.is-focus .lgn-pin-box.is-cur::after{content:"";width:2px;height:24px;background:#E6D3F0;animation:lgnPBlink 1s steps(1) infinite}
+@keyframes lgnPBlink{50%{opacity:0}}
+#llqa-login.lgn-pearl .lgn-pin input{position:absolute;inset:0;width:100% !important;height:100% !important;margin:0 !important;padding:0 !important;opacity:0 !important;border:0 !important;background:transparent !important;box-shadow:none !important;color:transparent !important;caret-color:transparent;font-size:16px !important;cursor:text}
+#llqa-login.lgn-pearl .lgn-caps{display:flex;align-items:center;gap:6px;margin:-8px 0 0;color:#F0DDAA;font-size:12.5px;font-weight:500}
+#llqa-login.lgn-pearl .lgn-err{display:flex;align-items:flex-start;gap:10px;margin:0;padding:2px 0 2px 12px;border-left:2px solid #F28B82;color:#F6B8B1;font-size:13.5px;line-height:1.5;animation:lgnPDrop .25s ease both}
+#llqa-login.lgn-pearl .lgn-err span:first-child{display:none}
+#llqa-login.lgn-pearl .lgn-ok{padding:2px 0 2px 12px;border-left:2px solid #9ED9C3;color:#BFE8D8;font-size:13.5px;line-height:1.5}
+#llqa-login.lgn-pearl .lgn-go{position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;gap:10px;width:100%;height:58px;margin:8px 0 0;padding:0 22px;border:0;border-radius:999px;cursor:pointer;color:#1C1611;font:600 16px/1 var(--font);letter-spacing:.01em;background:linear-gradient(115deg,#F1ECF6 0%,#D8ECEA 26%,#F2E2EE 50%,#DFE5F7 74%,#F2ECDD 100%);box-shadow:0 16px 36px -18px rgba(214,204,236,.55);transition:transform .25s cubic-bezier(.2,.8,.2,1),box-shadow .3s}
+#llqa-login.lgn-pearl .lgn-go::after{content:"";position:absolute;inset:0;background:linear-gradient(105deg,transparent 30%,rgba(255,255,255,.8) 50%,transparent 70%);transform:translateX(-110%);pointer-events:none}
+#llqa-login.lgn-pearl .lgn-go:hover:not(:disabled)::after{transition:transform .9s cubic-bezier(.2,.8,.2,1);transform:translateX(110%)}
+#llqa-login.lgn-pearl .lgn-go:hover:not(:disabled){transform:translateY(-1px);box-shadow:0 20px 40px -16px rgba(214,204,236,.7)}
+#llqa-login.lgn-pearl .lgn-go:active:not(:disabled){transform:scale(.985)}
+#llqa-login.lgn-pearl .lgn-go:disabled{cursor:progress}
+#llqa-login.lgn-pearl .lgn-go:disabled::after{animation:lgnPSheen 1.3s linear infinite}
+@keyframes lgnPSheen{from{transform:translateX(-110%)}to{transform:translateX(110%)}}
+#llqa-login.lgn-pearl .lgn-go:focus-visible{outline:2px solid #EDE6DA;outline-offset:3px}
+#llqa-login.lgn-pearl .lgn-go svg{display:none}
+#llqa-login.lgn-pearl .lgn-spin{width:18px;height:18px;border-radius:50%;border:2.5px solid rgba(28,22,17,.25);border-top-color:#1C1611;animation:lgnPSpin .8s linear infinite}
+@keyframes lgnPSpin{to{transform:rotate(360deg)}}
+#llqa-login.lgn-pearl .lgn-next{counter-reset:lgnp;display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:24px 0 0;color:#A79E92;font-size:13px}
+#llqa-login.lgn-pearl .lgn-sep{display:none}
+#llqa-login.lgn-pearl .lgn-step{counter-increment:lgnp;display:inline-flex;align-items:center;gap:8px;color:#D9D1C5;font-size:13px}
+#llqa-login.lgn-pearl .lgn-step > *{display:none !important}
+#llqa-login.lgn-pearl .lgn-step::before{content:counter(lgnp);display:grid;place-items:center;width:20px;height:20px;border-radius:50%;border:1px solid #5A4E44;color:#CFC6BA;font-size:11px;font-weight:600}
+#llqa-login.lgn-pearl .lgn-help{margin:18px 0 0;color:#A79E92;font-size:13.5px;line-height:1.55}
+#llqa-login.lgn-pearl .lgn-link{padding:0;border:0;background:none;color:#EDE6DA;font:inherit;font-weight:600;cursor:pointer;text-decoration:underline;text-decoration-color:#6B5F54;text-underline-offset:4px}
+#llqa-login.lgn-pearl .lgn-link:hover{text-decoration-color:#EDE6DA}
+#llqa-login.lgn-pearl .lgn-shake-0{animation:lgnPShakeA .45s cubic-bezier(.36,.07,.19,.97) both}
+#llqa-login.lgn-pearl .lgn-shake-1{animation:lgnPShakeB .45s cubic-bezier(.36,.07,.19,.97) both}
+@keyframes lgnPShakeA{20%,80%{transform:translateX(-2px)}40%,60%{transform:translateX(4px)}50%{transform:translateX(-4px)}}
+@keyframes lgnPShakeB{20%,80%{transform:translateX(-2px)}40%,60%{transform:translateX(4px)}50%{transform:translateX(-4px)}}
+@media (max-width:420px){#llqa-login.lgn-pearl .lgn-tag{max-width:31%}#llqa-login.lgn-pearl .lgn-pin{gap:8px}}
+@media (max-width:900px){
+ #llqa-login .lgn-pwrap{--ph:min(34vh,300px);grid-template-columns:minmax(0,1fr);align-content:start}
+ #llqa-login .lgn-pcol{display:contents}
+ #llqa-login .lgn-pbrand{order:1;padding:20px 20px 0}
+ #llqa-login .lgn-parch{order:2;justify-self:center;align-self:start;margin:20px 0 0}
+ #llqa-login .lgn-pbism{font-size:calc(var(--ph)*.064)}
+ #llqa-login .lgn-pline path{stroke-width:.5}
+ #llqa-login .lgn-pmain{order:3;max-width:none;padding:28px 20px 0}
+ #llqa-login .lgn-pfoot{order:4;max-width:none;padding:28px 20px 26px}
+ #llqa-login.lgn-pearl .lgn-title{font-size:32px}
+}
+@media (max-width:900px) and (max-height:700px){#llqa-login .lgn-pwrap{--ph:26vh}}
+@media (prefers-reduced-motion:reduce){#llqa-login.lgn-pearl *,#llqa-login.lgn-pearl *::before,#llqa-login.lgn-pearl *::after{animation:none !important;transition:none !important}#llqa-login .lgn-pline path{stroke-dashoffset:0}#llqa-login .lgn-pbism{-webkit-mask-image:none;mask-image:none}#llqa-login .lgn-pcanvas{opacity:1}}
+`;
+// the mother-of-pearl: silvery layers, their growth lines, and the thin-film colours that move with the light
+const LLQA_LGN_NACRE_FS = `
+precision mediump float;
+uniform vec2 uRes; uniform float uTime; uniform vec2 uTilt; uniform float uIntro;
+float hash(vec2 p){ p = fract(p*vec2(123.34, 456.21)); p += dot(p, p+45.32); return fract(p.x*p.y); }
+float noise(vec2 p){ vec2 i=floor(p), f=fract(p); vec2 u=f*f*(3.-2.*f);
+  return mix(mix(hash(i),hash(i+vec2(1.,0.)),u.x), mix(hash(i+vec2(0.,1.)),hash(i+vec2(1.,1.)),u.x), u.y); }
+float fbm(vec2 p){ float v=0., a=.5; mat2 m=mat2(1.6,1.2,-1.2,1.6); for(int i=0;i<4;i++){ v+=a*noise(p); p=m*p; a*=.5; } return v; }
+float fbm3(vec2 p){ float v=0., a=.5; mat2 m=mat2(1.6,1.2,-1.2,1.6); for(int i=0;i<3;i++){ v+=a*noise(p); p=m*p; a*=.5; } return v; }
+void main(){
+  vec2 uv = gl_FragCoord.xy / uRes;
+  vec2 p = (gl_FragCoord.xy - .5*uRes) / uRes.y;
+  float t = uTime*.045;
+  vec2 w = vec2(fbm(p*1.2 + vec2(0., t)), fbm(p*1.2 + vec2(4.7, -t)));
+  float layers = p.y*2.8 + p.x*.9 + 2.1*fbm(p*.8 + 1.6*w + t*.5);
+  float growth = sin(layers*24. + fbm3(p*3.5 + w*2.)*7.);
+  float fine = fbm3(p*vec2(8.,3.) + w*2.5);
+  float phase = layers*.4 + growth*.04 + fine*.16 + dot(uTilt, vec2(.42,.26)) + t*.25;
+  vec3 film = .5 + .5*cos(6.28318*(phase + vec3(0., .33, .67)));
+  float depth = smoothstep(.18, .92, fbm(p*1.05 + w*1.3 + t*.2));
+  vec3 base = mix(vec3(.66,.69,.75), vec3(.975,.97,.965), depth);
+  float irid = .22 + .24*smoothstep(.3, .95, depth);
+  vec3 col = mix(base, base*.55 + film*.55, irid);
+  col *= 1. + growth*.022;
+  vec2 lp = vec2(.5 + uTilt.x*.28, .6 + uTilt.y*.22);
+  float sheen = exp(-4.*dot(uv-lp, uv-lp));
+  col = mix(col, col*1.1 + film*.12, sheen*.85);
+  col += sheen*.08;
+  float edge = uv.x + uv.y*.45 - (uIntro*2.4 - .6);
+  col += exp(-60.*edge*edge)*.28;
+  col *= .93 + .07*smoothstep(1.2, .2, length(p));
+  gl_FragColor = vec4(col, 1.);
+}`;
+// the arch's living surface: drawn at 40% of the screen's sharpness (the nacre is soft; fewer still on a computer that
+// draws slowly), every frame while the pointer moves or the page opens, every fourth frame otherwise, resting after
+// half a minute without the pointer, never while the page is hidden; one still frame for those who ask for less motion; the
+// plain pearl gradient behind it where WebGL can't draw
+const LLQALgnNacre = React.memo(() => {
+  const ref = React.useRef(null);
+  React.useEffect(() => {
+    const cv = ref.current;
+    const box = cv && cv.parentNode;
+    if (!cv || !box) return;
+    const off = () => box.classList.add("lgn-pnogl");
+    let gl = null;
+    try {
+      gl = cv.getContext("webgl", { alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: false, preserveDrawingBuffer: false, powerPreference: "low-power" });
+    } catch (e) {}
+    if (!gl) return off();
+    const make = (type, src) => {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      return gl.getShaderParameter(s, gl.COMPILE_STATUS) ? s : null;
+    };
+    const vs = make(gl.VERTEX_SHADER, "attribute vec2 a;void main(){gl_Position=vec4(a,0.,1.);}");
+    const fs = make(gl.FRAGMENT_SHADER, LLQA_LGN_NACRE_FS);
+    if (!vs || !fs) return off();
+    const pr = gl.createProgram();
+    gl.attachShader(pr, vs);
+    gl.attachShader(pr, fs);
+    gl.linkProgram(pr);
+    if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) return off();
+    gl.useProgram(pr);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    const at = gl.getAttribLocation(pr, "a");
+    gl.enableVertexAttribArray(at);
+    gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
+    const U = (n) => gl.getUniformLocation(pr, n);
+    const uRes = U("uRes"), uTime = U("uTime"), uTilt = U("uTilt"), uIntro = U("uIntro");
+    let still = false;
+    try {
+      still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    } catch (e) {}
+    let raf = 0, live = true, w = 0, h = 0, frame = 0, scale = 0.4, cost = 0, costN = 0;
+    const t0 = performance.now();
+    let moved = t0;
+    const tilt = [0, 0], aim = [0, 0];
+    const size = () => {
+      const r = cv.getBoundingClientRect();
+      const s = Math.min(window.devicePixelRatio || 1, 2) * scale;
+      const W = Math.max(2, Math.round(r.width * s)), H = Math.max(2, Math.round(r.height * s));
+      if (W !== w || H !== h) {
+        w = cv.width = W;
+        h = cv.height = H;
+        gl.viewport(0, 0, W, H);
+      }
+    };
+    const draw = (now) => {
+      const a = performance.now();
+      const sec = (now - t0) / 1000;
+      tilt[0] += (aim[0] - tilt[0]) * 0.06;
+      tilt[1] += (aim[1] - tilt[1]) * 0.06;
+      gl.uniform2f(uRes, w, h);
+      gl.uniform1f(uTime, still ? 8 : 8 + sec);
+      gl.uniform2f(uTilt, tilt[0], tilt[1]);
+      gl.uniform1f(uIntro, still ? 1 : Math.min(1, sec / 2.6));
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      if (!frame++) cv.classList.add("is-on");
+      // a computer drawing without a graphics card: fewer pixels until a frame is cheap
+      cost += performance.now() - a;
+      if (++costN === 30) {
+        if (cost / costN > 4 && scale > 0.2) {
+          scale *= 0.75;
+          size();
+        }
+        cost = costN = 0;
+      }
+    };
+    const loop = (now) => {
+      raf = 0;
+      if (!live) return;
+      const idle = now - moved;
+      if (document.hidden || idle > 30000) frame++;
+      else if (idle < 1800 || now - t0 < 3200 || frame % 4 === 0) draw(now);
+      else frame++;
+      raf = requestAnimationFrame(loop);
+    };
+    const onMove = (e) => {
+      aim[0] = (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1;
+      aim[1] = 1 - (e.clientY / Math.max(1, window.innerHeight)) * 2;
+      moved = performance.now();
+    };
+    const lost = (e) => {
+      e.preventDefault();
+      live = false;
+      off();
+    };
+    let ro = null;
+    try {
+      ro = new ResizeObserver(() => {
+        size();
+        if (still && live) draw(performance.now());
+      });
+      ro.observe(cv);
+    } catch (e) {}
+    size();
+    cv.addEventListener("webglcontextlost", lost);
+    if (still) draw(performance.now());
+    else {
+      window.addEventListener("pointermove", onMove, { passive: true });
+      raf = requestAnimationFrame(loop);
+    }
+    return () => {
+      live = false;
+      if (raf) cancelAnimationFrame(raf);
+      if (ro) ro.disconnect();
+      window.removeEventListener("pointermove", onMove);
+      cv.removeEventListener("webglcontextlost", lost);
+      try {
+        const x = gl.getExtension("WEBGL_lose_context");
+        if (x) x.loseContext();
+      } catch (e) {}
+    };
+  }, []);
+  return React.createElement("canvas", { ref, className: "lgn-pcanvas", "aria-hidden": "true" });
+});
+// Pearl's mark: the academy's logo (or its star, in ebony) on a small tile of pearl
+const LLQALgnPearlMark = ({ brand }) =>
+  React.createElement(
+    "span",
+    { className: "lgn-pmark", "aria-hidden": "true" },
+    brand && brand.logoDataUrl
+      ? React.createElement("img", { src: brand.logoDataUrl, alt: "", style: { objectFit: brand.logoFit === "cover" ? "cover" : "contain", background: brand.logoBg || "transparent" } })
+      : React.createElement(
+          "svg",
+          { width: 24, height: 24, viewBox: "0 0 40 40" },
+          React.createElement("polygon", { points: llqaLgnStar(20, 18), fill: "#1C1611" }),
+          React.createElement("circle", { cx: 20, cy: 20, r: 4.2, fill: "#EDE6DA" }),
+        ),
+  );
+// a heading word by word, so a name chosen slides into the greeting
+const llqaLgnWords = (t) => {
+  const out = [];
+  String(t || "")
+    .split(" ")
+    .forEach((x, i) => {
+      if (i) out.push(" ");
+      out.push(React.createElement("span", { key: i + ":" + x }, x));
+    });
+  return out;
+};
+
 const LoginScreen = ({
   onLogin,
   teachers: llqaTeachers0,
@@ -774,6 +1072,18 @@ const LoginScreen = ({
       l.id = "llqa-font-dawn";
       l.rel = "stylesheet";
       l.href = "https://fonts.googleapis.com/css2?family=Fraunces:wght@600&display=swap";
+      document.head.appendChild(l);
+    } catch (e) {}
+  }, [lgnLook]);
+  // Pearl's Kufic (the Bismillah and the greeting): two weights
+  React.useEffect(() => {
+    if (lgnLook !== "pearl") return;
+    try {
+      if (document.getElementById("llqa-font-pearl")) return;
+      const l = document.createElement("link");
+      l.id = "llqa-font-pearl";
+      l.rel = "stylesheet";
+      l.href = "https://fonts.googleapis.com/css2?family=Reem+Kufi:wght@500;600&display=swap";
       document.head.appendChild(l);
     } catch (e) {}
   }, [lgnLook]);
@@ -1289,11 +1599,12 @@ const LoginScreen = ({
       : [React.createElement(LLQALgnPass, { key: "pw", id: "lgn-pass", label: who ? "Password" : "Password or PIN", value: secret, onChange: setSecret, inputRef: lgnSecRef })];
   // v88: the card is the same in both designs; around it, Night (as v87 made it) or Dawn
   const lgnDawn = lgnLook === "dawn";
+  const lgnPearl = lgnLook === "pearl"; // v89
   const lgnCard = React.createElement(
     "div",
-    { ref: lgnCardRef, className: "lgn-card" + (shakeN ? " lgn-shake-" + (shakeN % 2) : ""), onPointerMove: lgnDawn ? undefined : lgnLight },
-    lgnDawn ? null : React.createElement("div", { className: "lgn-badge" }, React.createElement("span", { className: "lgn-dot", "aria-hidden": "true" }), "Secure sign-in"),
-    React.createElement("h1", { className: "lgn-title" }, title),
+    { ref: lgnCardRef, className: "lgn-card" + (shakeN ? " lgn-shake-" + (shakeN % 2) : ""), onPointerMove: lgnDawn || lgnPearl ? undefined : lgnLight },
+    lgnDawn || lgnPearl ? null : React.createElement("div", { className: "lgn-badge" }, React.createElement("span", { className: "lgn-dot", "aria-hidden": "true" }), "Secure sign-in"),
+    React.createElement("h1", { className: "lgn-title" }, lgnPearl ? llqaLgnWords(title) : title),
     React.createElement("p", { className: "lgn-lead" }, lead),
     React.createElement(
       "form",
@@ -1339,6 +1650,31 @@ const LoginScreen = ({
     React.createElement("span", null, React.createElement(LLQALgnIcon, { name: "shield-check", size: 14 }), "Network-bound \u00B7 biometric check \u00B7 audit log"),
     React.createElement("span", null, "\u00A9 2026 Let's Learn Quran Academy"),
   );
+  // Pearl: ebony, with a mother-of-pearl arch standing on the page's lower edge; the sign-in on the ebony beside it
+  if (lgnPearl)
+    return React.createElement(
+      "div",
+      { id: "llqa-login", className: "lgn-pearl" },
+      React.createElement("style", null, LLQA_LGN_PEARL_CSS),
+      React.createElement(
+        "div",
+        { className: "lgn-pwrap" },
+        React.createElement(
+          "div",
+          { className: "lgn-pcol" },
+          React.createElement("header", { className: "lgn-pbrand" }, React.createElement(LLQALgnPearlMark, { brand: appSettings }), React.createElement("span", null, "Let's Learn Quran Academy")),
+          React.createElement("main", { className: "lgn-pmain" }, lgnCard),
+          React.createElement("p", { className: "lgn-pfoot" }, "Protected by the academy's network and face checks, and a record of every action.", React.createElement("br", null), "\u00A9 2026 Let's Learn Quran Academy"),
+        ),
+        React.createElement(
+          "figure",
+          { className: "lgn-parch" },
+          React.createElement(LLQALgnNacre, null),
+          React.createElement("svg", { className: "lgn-pline", viewBox: "0 0 100 160", preserveAspectRatio: "none", "aria-hidden": "true", focusable: "false" }, React.createElement("path", { d: "M6 160V68A64 64 0 0 1 50 7.2 64 64 0 0 1 94 68V160", pathLength: 1 })),
+          React.createElement("p", { className: "lgn-pbism", lang: "ar", dir: "rtl" }, LLQA_LGN_BISM),
+        ),
+      ),
+    );
   if (!lgnDawn)
     return React.createElement(
       "div",
