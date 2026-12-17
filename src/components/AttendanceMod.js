@@ -29,7 +29,7 @@ const AttendanceMod = ({
   const fineSet = () => (LLQAApp.ctx && LLQAApp.ctx.appSettings) || appSettings;
   const who = (user && (user.name || (user.role === "superadmin" ? "Super Admin" : user.role))) || "Admin";
   const dayOf = (t) => {
-    const od = t ? llqaOfficeDay(llqaOffice(t, fineSet()), llqaNowMs()) : null;
+    const od = t ? llqaOfficeDayAt(t, fineSet(), llqaNowMs()).od : null;
     return od ? od.date : today;
   };
   // older months come from the cloud when they are looked at; whether each teacher's CRM is open now is followed
@@ -159,8 +159,8 @@ const AttendanceMod = ({
     const t = teachers.find((x) => x.id === teacherId);
     if (!t) return;
     const set = fineSet();
-    const off = llqaOffice(t, set);
     const day = dayOf(t);
+    const off = llqaOffice(t, set, day);
     if (!llqaCanMarkDay(user, t, (history[teacherId] || []).find((x) => x.date === day))) {
       llqaToast({ text: "Only an admin can change a day that is already marked or signed in." });
       return;
@@ -299,11 +299,13 @@ const AttendanceMod = ({
               fontWeight: 600,
             },
           },
-          new Date().toLocaleDateString("en-US", {
+          // v91: today in Pakistan (the day the CRM works with), not this computer's date
+          new Date(todayPK() + "T12:00:00Z").toLocaleDateString("en-US", {
             weekday: "long",
             month: "long",
             day: "numeric",
             year: "numeric",
+            timeZone: "UTC",
           }),
         ),
         React.createElement(
@@ -752,7 +754,7 @@ const AttendanceMod = ({
                   todo.forEach((t) => {
                     const day = dayOf(t);
                     if ((next[t.id] || []).some((h) => h.date === day)) return;
-                    const off = llqaOffice(t, set);
+                    const off = llqaOffice(t, set, day);
                     const wd = llqaWorkDay(t, day, set);
                     next[t.id] = (next[t.id] || []).concat([
                       llqaWithFine({ date: day, status: "Present", checkIn: "—", checkOut: "—", lateMin: 0, earlyMin: 0, officeStart: off.start, officeEnd: off.end, offDay: wd.ok ? "" : wd.why, device: "Admin Panel", markedBy: who, approved: true }, set, who, "marked Present by " + who),
@@ -3554,7 +3556,7 @@ const AttendanceMod = ({
                     ...(prev || {}),
                     [regForm.teacherId]: ((prev || {})[regForm.teacherId] || []).map((h) => {
                       if (h.date !== regForm.date) return h;
-                      const off = llqaOffice(t, set);
+                      const off = llqaOffice(t, set, h.date);
                       const o = { start: h.officeStart || off.start, end: h.officeEnd || off.end };
                       const inHm = st === "Late" && llqaHm2m(regForm.inTime) != null ? regForm.inTime : h.checkIn;
                       const clear = st === "Present" || st === "On Leave" || st === "Absent";

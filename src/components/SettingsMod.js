@@ -22,10 +22,13 @@ const SettingsMod = ({
     return s || "profile";
   });
   const [liveAudit] = useFirestoreCollection("loginAudit", LOGIN_AUDIT);
-  const auditLog =
+  // v91: older entries carried made-up network names, addresses, locations, photos and fingerprints (a browser can't
+  // see any of them) — only what is real is shown: who, when, device, browser, PIN or password
+  const auditLog = (
     liveAudit && liveAudit.length > 0
       ? [...liveAudit].sort((a, b) => new Date(b.time) - new Date(a.time))
-      : LOGIN_AUDIT;
+      : LOGIN_AUDIT
+  ).map(({ ip, mac, geo, photo, fingerprint, trusted, network, ...rest }) => (rest.user === "Mohsin" && rest.role === "superadmin" ? { ...rest, user: "Super Admin" } : rest));
   const settings = appSettings || DEFAULT_SETTINGS;
   const setSettings = (v) =>
     setAppSettings(typeof v === "function" ? v(settings) : v);
@@ -763,183 +766,8 @@ const SettingsMod = ({
         React.createElement(
           React.Fragment,
           null,
-          React.createElement(
-            SettingCard,
-            {
-              title: "Team Members",
-              icon: Users,
-              color: c.success,
-            },
-            React.createElement(
-              "div",
-              {
-                style: {
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  marginBottom: 12,
-                },
-              },
-              React.createElement(
-                "span",
-                {
-                  style: {
-                    color: c.textSec,
-                    fontSize: 11,
-                  },
-                },
-                users.filter((u) => u.status === "active").length,
-                " active \xB7 ",
-                users.filter((u) => u.status === "invited").length,
-                " pending invites",
-              ),
-              React.createElement(
-                Btn,
-                {
-                  icon: UserPlus,
-                  onClick: () =>
-                    setModal({
-                      type: "inviteUser",
-                    }),
-                },
-                "Invite User",
-              ),
-            ),
-            React.createElement(
-              "div",
-              {
-                style: {
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 8,
-                },
-              },
-              users.map((u) =>
-                React.createElement(
-                  "div",
-                  {
-                    key: u.id,
-                    style: {
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 12,
-                      background: c.bgDeep,
-                      borderRadius: 8,
-                      padding: "10px 14px",
-                    },
-                  },
-                  React.createElement(
-                    "div",
-                    {
-                      style: {
-                        width: 36,
-                        height: 36,
-                        borderRadius: 8,
-                        background:
-                          "linear-gradient(135deg," +
-                          c.accentFill +
-                          "," +
-                          c.purpleFill +
-                          ")",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        color: c.accentText,
-                        fontWeight: 700,
-                      },
-                    },
-                    u.avatar,
-                  ),
-                  React.createElement(
-                    "div",
-                    {
-                      style: {
-                        flex: 1,
-                      },
-                    },
-                    React.createElement(
-                      "div",
-                      {
-                        style: {
-                          color: c.text,
-                          fontSize: 12,
-                          fontWeight: 600,
-                        },
-                      },
-                      u.name,
-                    ),
-                    React.createElement(
-                      "div",
-                      {
-                        style: {
-                          color: c.textSec,
-                          fontSize: 10,
-                        },
-                      },
-                      u.email,
-                    ),
-                  ),
-                  React.createElement(Badge, {
-                    text: u.role,
-                    color: u.role.includes("Super")
-                      ? "danger"
-                      : u.role === "Admin"
-                        ? "purple"
-                        : u.role === "Manager"
-                          ? "accent"
-                          : u.role === "Accountant"
-                            ? "warn"
-                            : "cyan",
-                  }),
-                  React.createElement(
-                    "div",
-                    {
-                      style: {
-                        color: c.textMuted,
-                        fontSize: 10,
-                        minWidth: 80,
-                        textAlign: "right",
-                      },
-                    },
-                    u.lastLogin,
-                  ),
-                  React.createElement(Badge, {
-                    text: u.status,
-                    color: u.status === "active" ? "success" : "warn",
-                  }),
-                  React.createElement(
-                    "button",
-                    {
-                      onClick: () => {
-                        setForm({
-                          id: u.id,
-                          name: u.name,
-                          email: u.email,
-                          role: u.role,
-                          status: u.status,
-                        });
-                        setModal({
-                          type: "editUser",
-                        });
-                      },
-                      style: {
-                        background: "none",
-                        border: "none",
-                        cursor: "pointer",
-                        color: c.textSec,
-                        padding: 6,
-                        borderRadius: 4,
-                      },
-                      title: "Edit user",
-                    },
-                    React.createElement(Edit2, {
-                      size: 14,
-                    }),
-                  ),
-                ),
-              ),
-            ),
-          ),
+          // v91: the real sign-ins (the fixed list of names and "last login" times that stood here is gone)
+          React.createElement(LLQASignInSettings, {}),
           React.createElement(
             SettingCard,
             {
@@ -1174,151 +1002,28 @@ const SettingsMod = ({
               llqaLabel('ℹ Tip: When you remove a team lead, any teachers currently assigned to them will be moved to the "ALL" group automatically. To prevent this, reassign teachers manually first via the Teachers module.'),
             ),
           ),
-          React.createElement(
-            SettingCard,
-            {
-              title: "Active Sessions",
-              icon: Shield,
-              color: c.warn,
-            },
-            React.createElement(
-              "p",
-              {
-                style: {
-                  color: c.textSec,
-                  fontSize: 11,
-                  margin: "0 0 12px",
-                },
-              },
-              "Devices currently logged into your account",
-            ),
-            sessions.map((s, i) =>
+          // v91: this computer, as it really is (the fixed devices and addresses that stood here are gone; signing
+          // other computers out is not something a browser can do — switch a person's sign-in off instead)
+          (() => {
+            const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
+            const me = (LLQAApp.ctx && LLQAApp.ctx.user) || {};
+            return React.createElement(
+              SettingCard,
+              { title: "This computer", icon: llqaIcon("monitor"), color: c.warn },
               React.createElement(
                 "div",
-                {
-                  key: i,
-                  style: {
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 12,
-                    background: c.bgDeep,
-                    borderRadius: 8,
-                    padding: "10px 14px",
-                    marginBottom: 6,
-                    border: s.current
-                      ? "1px solid " + llqaAlpha(c.success, "44")
-                      : "1px solid " + c.border,
-                  },
-                },
+                { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", fontSize: 12 } },
                 React.createElement(
                   "div",
-                  {
-                    style: {
-                      flex: 1,
-                    },
-                  },
-                  React.createElement(
-                    "div",
-                    {
-                      style: {
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 6,
-                      },
-                    },
-                    React.createElement(
-                      "span",
-                      {
-                        style: {
-                          color: c.text,
-                          fontSize: 12,
-                          fontWeight: 600,
-                        },
-                      },
-                      s.device,
-                    ),
-                    s.current &&
-                      React.createElement(Badge, {
-                        text: "Current",
-                        color: "success",
-                      }),
-                  ),
-                  React.createElement(
-                    "div",
-                    {
-                      style: {
-                        color: c.textSec,
-                        fontSize: 10,
-                        marginTop: 2,
-                      },
-                    },
-                    s.location,
-                    " \xB7 ",
-                    s.ip,
-                    " \xB7 ",
-                    s.time,
-                  ),
+                  null,
+                  React.createElement("div", { style: { color: c.text, fontWeight: 600 } }, detectDevice() + " · " + getBrowser()),
+                  React.createElement("div", { style: { color: c.textSec, fontSize: 11, marginTop: 2 } }, "Signed in as " + (me.name || "Super Admin") + (me.checkInTime ? " since " + new Date(me.checkInTime).toLocaleString("en-GB", { timeZone: "Asia/Karachi", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) + " PKT" : "")),
+                  React.createElement("div", { style: { color: c.textMuted, fontSize: 10, marginTop: 4 } }, "To stop someone signing in anywhere, switch their sign-in off above."),
                 ),
-                !s.current &&
-                  React.createElement(
-                    "button",
-                    {
-                      onClick: () => {
-                        if (
-                          confirm(
-                            "Revoke this session? The device will be signed out immediately.",
-                          )
-                        )
-                          notice(
-                            "Session revoked: " +
-                              s.device +
-                              " (" +
-                              s.location +
-                              ")",
-                          );
-                      },
-                      style: {
-                        background: c.dangerBg,
-                        border: "1px solid " + llqaAlpha(c.danger, "44"),
-                        borderRadius: 5,
-                        cursor: "pointer",
-                        padding: "4px 10px",
-                        color: c.danger,
-                        fontSize: 10,
-                        fontWeight: 600,
-                      },
-                    },
-                    "Revoke",
-                  ),
+                React.createElement(Btn, { variant: "danger", onClick: () => typeof llqaSignOutAll === "function" && llqaSignOutAll() }, "Sign out here"),
               ),
-            ),
-            React.createElement(
-              "button",
-              {
-                onClick: () => {
-                  const others = sessions.filter((s) => !s.current).length;
-                  if (others === 0) {
-                    notice("No other devices to sign out.");
-                    return;
-                  }
-                  if (confirm("Sign out " + others + " other device(s)?"))
-                    notice(others + " device(s) signed out successfully.");
-                },
-                style: {
-                  marginTop: 10,
-                  background: c.dangerBg,
-                  border: "1px solid " + llqaAlpha(c.danger, "44"),
-                  borderRadius: 6,
-                  cursor: "pointer",
-                  padding: "8px 14px",
-                  color: c.danger,
-                  fontSize: 11,
-                  fontWeight: 600,
-                },
-              },
-              "Sign out all other devices",
-            ),
-          ),
+            );
+          })(),
         ),
       section === "roles" &&
         React.createElement(
@@ -2690,7 +2395,7 @@ const SettingsMod = ({
                     margin: 0,
                   },
                 },
-                "Every login captured with photo, GPS, network, device fingerprint \xB7 ",
+                "Every sign-in: who, when, the device and browser, PIN or password \xB7 ",
                 auditLog.length,
                 " entries (live)",
               ),
@@ -2923,15 +2628,6 @@ const SettingsMod = ({
                             text: l.location,
                             color: l.location === "WFH" ? "warn" : "cyan",
                           }),
-                        l.trusted
-                          ? React.createElement(Badge, {
-                              text: "\u2713 Trusted",
-                              color: "success",
-                            })
-                          : React.createElement(Badge, {
-                              text: "\u26A0 New",
-                              color: "warn",
-                            }),
                         l.status === "blocked" &&
                           React.createElement(Badge, {
                             text: "BLOCKED",
@@ -2952,7 +2648,8 @@ const SettingsMod = ({
                           month: "short",
                           hour: "2-digit",
                           minute: "2-digit",
-                        }),
+                          timeZone: "Asia/Karachi", // v91: Pakistan time, like the rest of the CRM
+                        }) + " PKT",
                       ),
                     ),
                     React.createElement(
@@ -3060,6 +2757,7 @@ const SettingsMod = ({
                             "\xB0E)",
                           ),
                         ),
+                      (l.fingerprint || l.mac) &&
                       React.createElement(
                         "div",
                         {
@@ -3100,7 +2798,7 @@ const SettingsMod = ({
                               fontWeight: 600,
                             },
                           },
-                          "\u2713 Auto-attendance marked Present",
+                          "\u2713 Sign-in time kept for attendance", // v91: the day's status comes from the time, not "Present"
                         ),
                       l.reason &&
                         React.createElement(
@@ -3123,7 +2821,7 @@ const SettingsMod = ({
           React.createElement(
             SettingCard,
             {
-              title: "Trusted Devices",
+              title: "Devices used to sign in",
               icon: Shield,
               color: c.cyan,
             },
@@ -3136,99 +2834,28 @@ const SettingsMod = ({
                   margin: "0 0 10px",
                 },
               },
-              "Manage registered devices \xB7 ",
-              auditLog.filter((l) => l.trusted).length,
-              " trusted \xB7 ",
-              auditLog.filter((l) => l.trusted === false).length,
-              " flagged for review",
+              "The devices and browsers people signed in from, most recent first",
             ),
-            [].map(([n, d, fp, st]) =>
-              React.createElement(
-                "div",
-                {
-                  key: fp,
-                  style: {
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    padding: "8px 0",
-                    borderBottom: "1px solid " + c.border,
-                  },
-                },
-                React.createElement(
-                  "div",
-                  null,
-                  React.createElement(
-                    "div",
-                    {
-                      style: {
-                        color: c.text,
-                        fontSize: 11,
-                        fontWeight: 600,
-                      },
-                    },
-                    n,
-                  ),
-                  React.createElement(
-                    "div",
-                    {
-                      style: {
-                        color: c.textSec,
-                        fontSize: 9,
-                      },
-                    },
-                    d,
-                    " \xB7 ",
+            // v91: the devices each person really signed in from (this list is the sign-in record above)
+            (() => {
+              const seen = new Map();
+              auditLog.forEach((l) => {
+                const k = (l.user || "?") + "|" + (l.device || "?") + "|" + (l.browser || "?");
+                if (!seen.has(k)) seen.set(k, l);
+              });
+              const list = [...seen.values()].slice(0, 15);
+              return list.length
+                ? list.map((l, i) =>
                     React.createElement(
-                      "span",
-                      {
-                        style: {
-                          fontFamily: "monospace",
-                        },
-                      },
-                      fp,
+                      "div",
+                      { key: i, style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, padding: "7px 0", borderBottom: "1px solid " + c.border, fontSize: 11 } },
+                      React.createElement("span", { style: { color: c.text, fontWeight: 600 } }, l.user || "?"),
+                      React.createElement("span", { style: { color: c.textSec } }, (l.device || "Unknown device") + " · " + (l.browser || "Unknown browser")),
+                      React.createElement("span", { style: { color: c.textMuted, whiteSpace: "nowrap" } }, l.time ? new Date(l.time).toLocaleString("en-GB", { timeZone: "Asia/Karachi", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) + " PKT" : ""),
                     ),
-                  ),
-                ),
-                React.createElement(
-                  "div",
-                  {
-                    style: {
-                      display: "flex",
-                      gap: 6,
-                    },
-                  },
-                  React.createElement(Badge, {
-                    text: st === "trusted" ? "✓ Trusted" : "⚠ Review",
-                    color: st === "trusted" ? "success" : "warn",
-                  }),
-                  React.createElement(
-                    "button",
-                    {
-                      onClick: () => {
-                        if (
-                          confirm(
-                            "Revoke trust for this device? The user will need to re-verify on next login.",
-                          )
-                        )
-                          notice("Device trust revoked.");
-                      },
-                      style: {
-                        background: c.dangerBg,
-                        border: "1px solid " + llqaAlpha(c.danger, "44"),
-                        borderRadius: 4,
-                        cursor: "pointer",
-                        padding: "3px 8px",
-                        color: c.danger,
-                        fontSize: 9,
-                        fontWeight: 600,
-                      },
-                    },
-                    "Revoke",
-                  ),
-                ),
-              ),
-            ),
+                  )
+                : React.createElement("p", { style: { color: c.textMuted, fontSize: 11, margin: 0 } }, "No sign-ins recorded yet.");
+            })(),
           ),
           React.createElement(
             SettingCard,
@@ -3241,7 +2868,7 @@ const SettingsMod = ({
               SettingRow,
               {
                 label: "Two-Factor Authentication (2FA)",
-                desc: "Require verification code on login",
+                desc: "Require verification code on login — saved here, not enforced by the CRM yet",
               },
               React.createElement(Toggle, {
                 value: settings.twoFAEnabled,
@@ -3252,7 +2879,7 @@ const SettingsMod = ({
               SettingRow,
               {
                 label: "Session Timeout",
-                desc: "Auto-logout after inactivity (minutes)",
+                desc: "Auto-logout after inactivity (minutes) — saved here, not enforced by the CRM yet",
               },
               React.createElement("input", {
                 type: "number",
@@ -3274,6 +2901,7 @@ const SettingsMod = ({
               SettingRow,
               {
                 label: "Minimum Password Length",
+                desc: "Saved here, not enforced by the CRM yet (sign-in passwords follow their own rule)",
               },
               React.createElement("input", {
                 type: "number",
@@ -3295,7 +2923,7 @@ const SettingsMod = ({
               SettingRow,
               {
                 label: "Require Special Characters",
-                desc: "Password must contain symbols",
+                desc: "Password must contain symbols — saved here, not enforced by the CRM yet",
               },
               React.createElement(Toggle, {
                 value: settings.passwordRequireSpecial,
@@ -3306,7 +2934,7 @@ const SettingsMod = ({
               SettingRow,
               {
                 label: "IP Whitelist",
-                desc: "Only allow logins from specific IPs",
+                desc: "Only allow logins from specific IPs — saved here, not enforced by the CRM yet",
               },
               React.createElement(Toggle, {
                 value: settings.ipWhitelist,
@@ -3361,7 +2989,7 @@ const SettingsMod = ({
               SettingRow,
               {
                 label: "GDPR Compliance",
-                desc: "Cookie consent, data deletion requests",
+                desc: "Cookie consent, data deletion requests — saved here, not enforced by the CRM yet",
               },
               React.createElement(Toggle, {
                 value: settings.gdprCompliant,
@@ -3372,7 +3000,7 @@ const SettingsMod = ({
               SettingRow,
               {
                 label: "Auto Security Audit",
-                desc: "Weekly vulnerability scan",
+                desc: "Weekly vulnerability scan — saved here, not enforced by the CRM yet",
               },
               React.createElement(Toggle, {
                 value:
@@ -3383,123 +3011,38 @@ const SettingsMod = ({
               }),
             ),
           ),
-          React.createElement(
-            SettingCard,
-            {
-              title: "Security Score",
-              icon: TrendingUp,
-              color: c.accent,
-            },
-            React.createElement(
-              "div",
-              {
-                style: {
-                  textAlign: "center",
-                  padding: "14px 0",
-                },
-              },
+          // v91: checks made from the real records (the old score and its ticks were fixed text)
+          (() => {
+            const acc = ((LLQAApp.ctx && LLQAApp.ctx.accounts) || []).filter((a) => a && a.key);
+            const on = acc.filter((a) => a.active !== false);
+            const temp = on.filter((a) => a.mustChange === true);
+            const admins = on.filter((a) => a.role === "superadmin");
+            const https = typeof location !== "undefined" && (location.protocol === "https:" || /^(localhost|127\.0\.0\.1)$/.test(location.hostname));
+            const rows = [
+              ["Secure connection (HTTPS)", https ? "Yes" : "No", https ? c.success : c.danger],
+              ["Personal sign-ins", on.length + " in use", on.length ? c.success : c.warn],
+              ["Temporary passwords not changed yet", String(temp.length), temp.length ? c.warn : c.success],
+              ["Admin sign-ins", String(admins.length), admins.length > 3 ? c.warn : c.success],
+              ["Two-step codes (2FA)", "Not available yet", c.textMuted],
+              ["IP allow-list", "Not available yet", c.textMuted],
+            ];
+            return React.createElement(
+              SettingCard,
+              { title: "Security check", icon: TrendingUp, color: c.success },
               React.createElement(
                 "div",
-                {
-                  style: {
-                    color: c.success,
-                    fontSize: 42,
-                    fontWeight: 800,
-                  },
-                },
-                "94/100",
-              ),
-              React.createElement(
-                "div",
-                {
-                  style: {
-                    color: c.textSec,
-                    fontSize: 11,
-                    marginTop: 4,
-                  },
-                },
-                "Excellent \u2014 your system is well protected",
-              ),
-              React.createElement(
-                "div",
-                {
-                  style: {
-                    marginTop: 12,
-                    height: 8,
-                    background: c.border,
-                    borderRadius: 4,
-                    overflow: "hidden",
-                  },
-                },
-                React.createElement("div", {
-                  style: {
-                    width: "94%",
-                    height: "100%",
-                    background:
-                      "linear-gradient(90deg," +
-                      c.success +
-                      "," +
-                      c.accent +
-                      ")",
-                  },
-                }),
-              ),
-            ),
-            React.createElement(
-              "div",
-              {
-                style: {
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fit,minmax(140px,1fr))",
-                  gap: 8,
-                },
-              },
-              [
-                ["2FA Enabled", "✓", c.success],
-                ["Strong Passwords", "✓", c.success],
-                ["SSL/HTTPS", "✓", c.success],
-                ["Backup Active", "✓", c.success],
-                ["IP Whitelist", "○", c.warn],
-                ["WAF Protection", "○", c.warn],
-              ].map(([l, v, col]) =>
-                React.createElement(
-                  "div",
-                  {
-                    key: l,
-                    style: {
-                      background: c.bgDeep,
-                      borderRadius: 6,
-                      padding: "8px 10px",
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                    },
-                  },
+                { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(200px,1fr))", gap: 8 } },
+                rows.map(([l, v, col]) =>
                   React.createElement(
-                    "span",
-                    {
-                      style: {
-                        color: c.textSec,
-                        fontSize: 10,
-                      },
-                    },
-                    l,
-                  ),
-                  React.createElement(
-                    "span",
-                    {
-                      style: {
-                        color: col,
-                        fontSize: 16,
-                        fontWeight: 700,
-                      },
-                    },
-                    v,
+                    "div",
+                    { key: l, style: { background: c.bgDeep, borderRadius: 6, padding: "8px 10px", display: "flex", justifyContent: "space-between", gap: 8, fontSize: 11 } },
+                    React.createElement("span", { style: { color: c.textSec } }, l),
+                    React.createElement("span", { style: { color: col, fontWeight: 700, whiteSpace: "nowrap" } }, v),
                   ),
                 ),
               ),
-            ),
-          ),
+            );
+          })(),
         ),
       section === "appearance" &&
         React.createElement(

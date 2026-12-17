@@ -45,11 +45,13 @@ const DashMod = ({ teachers, setPage, students }) => {
               fontSize: 11,
             },
           },
-          new Date().toLocaleDateString("en-US", {
+          // v91: today in Pakistan (the day the CRM works with), not this computer's date
+          new Date(todayPK() + "T12:00:00Z").toLocaleDateString("en-US", {
             weekday: "long",
             month: "long",
             day: "numeric",
             year: "numeric",
+            timeZone: "UTC",
           }),
           " \xB7 Today's overview of the academy",
         ),

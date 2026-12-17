@@ -78,7 +78,7 @@ const TeachMod = ({
       gender: "Male",
       location: "IBA",
       shift: "Night",
-      teamLead: "Qazi Junaid",
+      teamLead: (teamLeads || []).length === 1 ? teamLeads[0].name : "", // v91: no made-up default — the only lead, else chosen
       joinDate: "",
       dob: "",
       salary: "",

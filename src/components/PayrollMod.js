@@ -45,6 +45,7 @@ const PayrollMod = ({
     const pending = recs.filter((t) => t.pay.status === "pending").length;
     const approved = recs.filter((t) => t.pay.status === "approved").length;
     return {
+      count: recs.length, // v91: the teachers on this month's payroll (was every teacher)
       totalGross,
       totalNet,
       totalFines,
@@ -409,7 +410,7 @@ const PayrollMod = ({
         icon: CreditCard,
         label: "Gross Payable",
         value: "Rs " + stats.totalGross.toLocaleString(),
-        sub: teachers.length + " teachers",
+        sub: stats.count + " teacher" + (stats.count === 1 ? "" : "s"),
         color: c.accent,
       }),
       React.createElement(SC, {

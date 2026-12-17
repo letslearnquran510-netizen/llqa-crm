@@ -1,4 +1,5 @@
-const Inp = ({ label, value, onChange, type = "text", placeholder, options }) =>
+// v91: selectStyle (optional) goes to the dropdown — e.g. { minWidth: 0 } in a narrow grid column
+const Inp = ({ label, value, onChange, type = "text", placeholder, options, selectStyle }) =>
   React.createElement(
     "div",
     {
@@ -27,6 +28,7 @@ const Inp = ({ label, value, onChange, type = "text", placeholder, options }) =>
           onChange: onChange,
           options: options,
           placeholder: "Select...",
+          ...(selectStyle ? { style: selectStyle } : {}),
         })
       : React.createElement("input", {
           type: type,

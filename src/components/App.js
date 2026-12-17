@@ -355,7 +355,7 @@ function App() {
         const set = (LLQAApp.ctx && LLQAApp.ctx.appSettings) || appSettings;
         const t = ((LLQAApp.ctx && LLQAApp.ctx.teachers) || teachers || []).find((x) => String(x.id) === uid);
         const nowMs = llqaNowMs();
-        const od = llqaOfficeDay(llqaOffice(t, set), nowMs);
+        const od = llqaOfficeDayAt(t, set, nowMs).od;
         if (!od) return;
         llqaPresenceBeat(uid, od.date, nowMs, llqaFineRules(set).silenceMin);
         if (nowMs >= od.endMs || !llqaAttReady()) return;
@@ -473,8 +473,9 @@ function App() {
           const t = isT ? (teachers || []).find((x) => String(x.id) === uid) : lead;
           const set = appSettings;
           const nowMs = llqaNowMs();
-          const off = llqaOffice(t, set);
-          const od = isT ? llqaOfficeDay(off, nowMs) : { date: llqaPkDate(nowMs), after: 0, len: 0, endMs: nowMs };
+          const at = isT ? llqaOfficeDayAt(t, set, nowMs) : null; // v91: each day's own hours (Weekend shift on a Saturday)
+          const off = at ? at.o : llqaOffice(t, set);
+          const od = isT ? at.od : { date: llqaPkDate(nowMs), after: 0, len: 0, endMs: nowMs };
           const onLeave =
             od &&
             (leaves || []).find(

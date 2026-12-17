@@ -84,7 +84,7 @@ const LLQAScheduleBuilder = ({ pf, setPf, appTeachers, own }) => {
   const conv = (r) => (r && r.day && r.time ? B.toPkt(r.day, r.time, tz) : null);
   const isFreeFor = (name, r) => {
     const pk = conv(r);
-    return !pk || B.slotInfo(findT(name), pk.rowDay, pk.slot, own).state === "free";
+    return !pk || B.slotInfo(findT(name), pk.rowDay, pk.slot, own, pk.pktDay).state === "free";
   };
 
   // Every change goes through commit(): it keeps the old fields the rest of
@@ -200,7 +200,7 @@ const LLQAScheduleBuilder = ({ pf, setPf, appTeachers, own }) => {
     const pk = B.toPkt(day, tm, tz);
     return pk
       ? teachers.filter(
-          (t) => deptOk(t) && B.slotInfo(t, pk.rowDay, pk.slot, own).state === "free",
+          (t) => deptOk(t) && B.slotInfo(t, pk.rowDay, pk.slot, own, pk.pktDay).state === "free",
         ).length
       : 0;
   };
@@ -214,7 +214,7 @@ const LLQAScheduleBuilder = ({ pf, setPf, appTeachers, own }) => {
         return { value: tm, label: label + "  ·  already in row " + (dup + 1), disabled: true };
       const tName = isQuran ? master : r.teacher;
       if (tName) {
-        const info = B.slotInfo(findT(tName), pk.rowDay, pk.slot, own);
+        const info = B.slotInfo(findT(tName), pk.rowDay, pk.slot, own, pk.pktDay);
         if (info.state !== "free")
           return {
             value: tm,
@@ -247,7 +247,7 @@ const LLQAScheduleBuilder = ({ pf, setPf, appTeachers, own }) => {
     if (dup >= 0) return { col: c.danger, text: where + " · ⛔ same as row " + (dup + 1) };
     const tName = isQuran ? master : r.teacher;
     if (!tName) return { col: c.warn, text: where + " · pick a teacher" };
-    const info = B.slotInfo(findT(tName), pk.rowDay, pk.slot, own);
+    const info = B.slotInfo(findT(tName), pk.rowDay, pk.slot, own, pk.pktDay);
     return info.state === "free"
       ? { col: c.success, text: where + " · ✓ free with " + tName }
       : { col: c.danger, text: where + " · ⛔ " + B.reasonText(info) };
@@ -381,16 +381,22 @@ const LLQAScheduleBuilder = ({ pf, setPf, appTeachers, own }) => {
         { key: r.id || i, style: { background: c.bgCard, border: "1px solid " + c.border, borderRadius: 8, padding: "10px 10px 6px", marginBottom: 8 } },
         React.createElement(
           "div",
-          { style: { display: "grid", gridTemplateColumns: isQuran ? "110px 1fr auto" : "110px 1fr 1fr auto", gap: 8, alignItems: "end" } },
-          React.createElement(Inp, { label: "Day", value: r.day, onChange: (v) => setRow(i, { day: v }), options: B.DAYS }),
-          React.createElement(Inp, { label: "Time (student's local time)", value: r.time, onChange: (v) => setRow(i, { time: v }), options: timeOptions(r, i) }),
+          // v91: columns that can shrink, so a long time or teacher name never pushes the row past the window
+          { style: { display: "grid", gridTemplateColumns: isQuran ? "minmax(86px,110px) minmax(0,1fr) auto" : "minmax(86px,110px) minmax(0,1fr) minmax(0,1fr) auto", gap: 8, alignItems: "end" } },
+          React.createElement("div", { style: { minWidth: 0 } }, React.createElement(Inp, { label: "Day", value: r.day, onChange: (v) => setRow(i, { day: v }), options: B.DAYS, selectStyle: { minWidth: 0, width: "100%" } })),
+          React.createElement("div", { style: { minWidth: 0 } }, React.createElement(Inp, { label: "Time (student's local time)", value: r.time, onChange: (v) => setRow(i, { time: v }), options: timeOptions(r, i), selectStyle: { minWidth: 0, width: "100%" } })),
           !isQuran &&
-            React.createElement(Inp, {
-              label: "Teacher",
-              value: r.teacher || "",
-              onChange: (v) => setRow(i, { teacher: v }),
-              options: [{ value: "", label: pk ? "-- Select Teacher --" : "-- Pick a time first --" }, ...rowTeachers],
-            }),
+            React.createElement(
+              "div",
+              { style: { minWidth: 0 } },
+              React.createElement(Inp, {
+                label: "Teacher",
+                value: r.teacher || "",
+                onChange: (v) => setRow(i, { teacher: v }),
+                options: [{ value: "", label: pk ? "-- Select Teacher --" : "-- Pick a time first --" }, ...rowTeachers],
+                selectStyle: { minWidth: 0, width: "100%" },
+              }),
+            ),
           React.createElement(
             "button",
             {
@@ -869,6 +875,8 @@ const StudentFormModal = ({ pf, setPf, sts, appTeachers, onSave, onClose }) =>
             setPf({
               ...pf,
               country: v,
+              // v91: the currency follows the country while it is still the old country's own (or not set)
+              ...(!pf.currency || pf.currency === (LLQA_COUNTRY_CUR[pf.country] || "USD") ? { currency: LLQA_COUNTRY_CUR[v] || pf.currency || "USD" } : {}),
             }),
           options: ["USA", "Canada", "UK", "UAE", "Australia", "Other"],
         }),
@@ -1098,7 +1106,7 @@ const StudentFormModal = ({ pf, setPf, sts, appTeachers, onSave, onClose }) =>
               ...pf,
               currency: v,
             }),
-          options: ["USD", "CAD", "GBP", "EUR", "AED", "PKR"],
+          options: LLQA_FEE_CURRENCIES,
         }),
       ),
       React.createElement(Inp, {
