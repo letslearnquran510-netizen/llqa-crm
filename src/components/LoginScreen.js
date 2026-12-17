@@ -1,3 +1,542 @@
+/* ---------- v87: the sign-in page — one sign-in for everyone ----------
+   Who you are is found from your name (or a teacher's code, or the family's Parent ID) among the CRM's own sign-in
+   names, the same names as before; then your password or PIN. After it, each role's own steps as before: a team lead
+   or a teacher the network check, biometric and attendance; a family their portal. The page itself is a scene of its
+   own (the academy's lapis, gold and jade, as on the dialer's sign-in), the same in Classic and Liquid glass. */
+const LLQA_LGN_LAST = "llqa_signin_last_v1";
+const LLQA_LGN_BISM = "\u0628\u0650\u0633\u0652\u0645\u0650 \u0671\u0644\u0644\u0651\u064E\u0670\u0647\u0650 \u0671\u0644\u0631\u0651\u064E\u062D\u0652\u0645\u064E\u0670\u0646\u0650 \u0671\u0644\u0631\u0651\u064E\u062D\u0650\u064A\u0645\u0650";
+// a Parent ID as the academy makes them (P-XXXXX); typed with or without the dash
+const llqaLgnPid = (s) => {
+  const t = String(s || "").trim().toUpperCase().replace(/\s+/g, "");
+  if (!/^P-?[A-Z0-9]{5}$/.test(t)) return "";
+  return t.charAt(1) === "-" ? t : "P-" + t.slice(1);
+};
+const llqaLgnParent = (pid) => ({ kind: "parent", key: llqaLoginKey("parent", pid), pid, name: pid, tag: "Parent" });
+const llqaLgnOwner = () => ({ kind: "superadmin", key: "owner", name: "Super Admin", tag: "Owner" });
+const llqaLgnPin = (w) => !!w && (w.kind === "teacher" || w.kind === "parent");
+// everyone with a sign-in, from the sign-in directory (readable before signing in, as the lists were)
+const llqaLgnPeople = (dir) => {
+  const d = dir || {};
+  const out = [];
+  const admins = d.admins || [];
+  if (!admins.some((a) => a && a.key === "owner")) out.push(llqaLgnOwner());
+  admins.forEach((a) => a && out.push({ kind: "superadmin", key: a.key, name: a.name || "Super Admin", tag: a.key === "owner" ? "Super Admin \u00B7 owner" : "Super Admin" }));
+  (d.teamLeads || []).forEach((a) => a && out.push({ kind: "teamlead", key: a.key, name: a.name, tag: "Team Lead" }));
+  (d.teachers || []).forEach((a) => a && out.push({ kind: "teacher", key: a.key, name: a.name, id: a.id, code: a.code || "", loc: a.location || "IBA", tag: "Teacher" + (a.code ? " \u00B7 " + a.code : "") }));
+  (d.staff || []).forEach((a) => a && out.push({ kind: "staff", key: a.key, name: a.name, role: a.role || "Staff", tag: a.role || "Staff" }));
+  return out.filter((p) => p.key && p.name);
+};
+const llqaLgnNorm = (s) => String(s == null ? "" : s).toLowerCase().replace(/\s+/g, " ").trim();
+// the names that fit what was typed, best first: the whole name or code, its start, a word's start, anywhere, the role
+const llqaLgnFind = (people, q) => {
+  const t = llqaLgnNorm(q);
+  if (!t) return people.slice();
+  const score = (p) => {
+    const n = llqaLgnNorm(p.name), c = llqaLgnNorm(p.code);
+    if (n === t || (c && c === t)) return 0;
+    if (n.indexOf(t) === 0 || (c && c.indexOf(t) === 0)) return 1;
+    if (n.split(" ").some((w) => w.indexOf(t) === 0)) return 2;
+    if (n.indexOf(t) >= 0 || (c && c.indexOf(t) >= 0)) return 3;
+    if (llqaLgnNorm(p.tag).indexOf(t) >= 0 || (p.kind === "superadmin" && /^(admin|super|owner)/.test(t))) return 4;
+    return 9;
+  };
+  return people
+    .map((p) => [score(p), p])
+    .filter((x) => x[0] < 9)
+    .sort((a, b) => a[0] - b[0] || String(a[1].name).localeCompare(String(b[1].name)))
+    .map((x) => x[1]);
+};
+// what was typed, without picking from the list: one whole name or code, or a Parent ID (when no name fits it)
+const llqaLgnResolve = (people, q) => {
+  const t = llqaLgnNorm(q);
+  if (!t) return null;
+  const exact = people.filter((p) => llqaLgnNorm(p.name) === t || (p.code && llqaLgnNorm(p.code) === t));
+  if (exact.length === 1) return exact[0];
+  const pid = llqaLgnPid(q);
+  if (pid && (q.indexOf("-") >= 0 || !llqaLgnFind(people, q).length)) return llqaLgnParent(pid);
+  return null;
+};
+// this computer remembers who signed in last (the name only, never a password or PIN)
+const llqaLgnLast = {
+  get() {
+    try {
+      const o = JSON.parse(localStorage.getItem(LLQA_LGN_LAST) || "null");
+      return o && o.kind && o.key && o.name ? o : null;
+    } catch (e) {
+      return null;
+    }
+  },
+  set(w) {
+    try {
+      if (w && w.key) localStorage.setItem(LLQA_LGN_LAST, JSON.stringify({ kind: w.kind, key: w.key, name: w.name, tag: w.tag, id: w.id, code: w.code, loc: w.loc, role: w.role, pid: w.pid }));
+    } catch (e) {}
+  },
+};
+const llqaLgnStart = () => {
+  const pid = llqaLinkParent();
+  if (pid) return llqaLgnParent(llqaLgnPid(pid) || pid);
+  return llqaLgnLast.get();
+};
+const llqaLgnTone = (name) => {
+  let h = 0;
+  const s = String(name || "");
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+  return "lgn-t" + (Math.abs(h) % 6);
+};
+const llqaLgnInitials = (name) =>
+  String(name || "?")
+    .replace(/[^\p{L}\p{N} ]/gu, " ")
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((w) => w.charAt(0).toUpperCase())
+    .join("") || "?";
+// an 8-pointed star (two squares), as on the dialer's sign-in
+const llqaLgnStar = (c, R) => {
+  const r = (R * Math.cos(Math.PI / 4)) / Math.cos(Math.PI / 8);
+  const pts = [];
+  for (let i = 0; i < 16; i++) {
+    const a = -Math.PI / 2 + (i * Math.PI) / 8, rad = i % 2 ? r : R;
+    pts.push((c + rad * Math.cos(a)).toFixed(2) + "," + (c + rad * Math.sin(a)).toFixed(2));
+  }
+  return pts.join(" ");
+};
+// the night sky's stars: the same every time (a seeded list), drawn as one element's shadows
+const llqaLgnSky = (n, seed) => {
+  let s = seed;
+  const r = () => (s = (s * 9301 + 49297) % 233280) / 233280;
+  const a = [];
+  for (let i = 0; i < n; i++) a.push((r() * 100).toFixed(2) + "vw " + (r() * 100).toFixed(2) + "vh 0 " + (r() < 0.14 ? "1px" : "0") + " rgba(255,255,255," + (0.3 + r() * 0.6).toFixed(2) + ")");
+  return a.join(",");
+};
+const LLQA_LGN_ICON = {
+  "eye-off": ["M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49", "M14.084 14.158a3 3 0 0 1-4.242-4.242", "M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143", "m2 2 20 20"],
+  "arrow-right": ["M5 12h14", "m12 5 7 7-7 7"],
+  "scan-face": ["M3 7V5a2 2 0 0 1 2-2h2", "M17 3h2a2 2 0 0 1 2 2v2", "M21 17v2a2 2 0 0 1-2 2h-2", "M7 21H5a2 2 0 0 1-2-2v-2", "M8 14s1.5 2 4 2 4-2 4-2", "M9 9h.01", "M15 9h.01"],
+  "arrow-big-up": ["M9 18v-6H5l7-7 7 7h-4v6H9z"],
+};
+const LLQALgnIcon = ({ name, size }) =>
+  LLQA_LGN_ICON[name]
+    ? React.createElement(
+        "svg",
+        { width: size || 18, height: size || 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" },
+        LLQA_LGN_ICON[name].map((d, i) => React.createElement("path", { key: i, d })),
+      )
+    : React.createElement(llqaIcon(name), { size: size || 18, "aria-hidden": "true" });
+const LLQA_LGN_CSS = `
+#llqa-login{position:relative;min-height:100vh;min-height:100dvh;overflow:hidden;isolation:isolate;color:#EEF1FB;background:#070B1F;font-family:var(--font);-webkit-font-smoothing:antialiased}
+#llqa-login *,#llqa-login *::before,#llqa-login *::after{box-sizing:border-box}
+#llqa-login .lgn-bg{position:fixed;inset:0;z-index:-1;overflow:hidden;pointer-events:none;background:radial-gradient(120% 90% at 12% 0%,#1C2566 0%,#0E1436 46%,#070B1F 100%)}
+#llqa-login .lgn-aurora i{position:absolute;display:block;border-radius:50%;will-change:transform}
+#llqa-login .lgn-a1{width:64vmax;height:64vmax;left:-20vmax;top:-24vmax;background:radial-gradient(circle,rgba(54,199,156,.40),rgba(54,199,156,0) 62%);animation:lgnDriftA 26s ease-in-out infinite alternate}
+#llqa-login .lgn-a2{width:72vmax;height:72vmax;right:-28vmax;bottom:-36vmax;background:radial-gradient(circle,rgba(59,104,236,.55),rgba(59,104,236,0) 62%);animation:lgnDriftB 32s ease-in-out infinite alternate}
+#llqa-login .lgn-a3{width:46vmax;height:46vmax;right:6vmax;top:-14vmax;background:radial-gradient(circle,rgba(131,82,236,.34),rgba(131,82,236,0) 64%);animation:lgnDriftC 28s ease-in-out infinite alternate}
+#llqa-login .lgn-a4{width:32vmax;height:32vmax;left:28vmax;bottom:-12vmax;background:radial-gradient(circle,rgba(229,190,98,.22),rgba(229,190,98,0) 66%);animation:lgnDriftA 36s ease-in-out infinite alternate-reverse}
+@keyframes lgnDriftA{from{transform:translate3d(0,0,0) scale(1)}to{transform:translate3d(8vmax,6vmax,0) scale(1.12)}}
+@keyframes lgnDriftB{from{transform:translate3d(0,0,0) scale(1.05)}to{transform:translate3d(-10vmax,-6vmax,0) scale(.92)}}
+@keyframes lgnDriftC{from{transform:translate3d(0,0,0) rotate(0deg)}to{transform:translate3d(-6vmax,8vmax,0) rotate(25deg)}}
+#llqa-login .lgn-lattice{position:absolute;inset:0;width:100%;height:100%;opacity:.13;-webkit-mask-image:radial-gradient(85% 75% at 18% 32%,#000 0%,transparent 72%);mask-image:radial-gradient(85% 75% at 18% 32%,#000 0%,transparent 72%)}
+#llqa-login .lgn-lattice polygon,#llqa-login .lgn-lattice path{fill:none;stroke:#E5BE62;stroke-width:.7}
+#llqa-login .lgn-lattice circle{fill:#E5BE62}
+#llqa-login .lgn-sky{position:absolute;left:0;top:0;width:1.5px;height:1.5px;border-radius:50%;animation:lgnTwinkle 5s ease-in-out infinite alternate}
+#llqa-login .lgn-sky.lgn-s2{animation-duration:7s;animation-delay:-3s}
+@keyframes lgnTwinkle{from{opacity:.25}to{opacity:.95}}
+#llqa-login .lgn-grain{position:absolute;inset:0;opacity:.06;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
+#llqa-login .lgn-wrap{position:relative;min-height:100vh;min-height:100dvh;max-width:1240px;margin:0 auto;display:grid;grid-template-columns:minmax(0,1fr);align-content:center;align-items:center;gap:22px;padding:30px 16px 22px}
+@media (min-width:980px){#llqa-login .lgn-wrap{grid-template-columns:minmax(0,1.08fr) minmax(400px,452px);gap:64px;padding:48px 56px}}
+#llqa-login .lgn-story{position:relative;min-width:0;animation:lgnIn .9s cubic-bezier(.2,.8,.2,1) both}
+#llqa-login .lgn-side{position:relative;display:flex;flex-direction:column;align-items:center;gap:16px;min-width:0;animation:lgnIn .9s .12s cubic-bezier(.2,.8,.2,1) both}
+@keyframes lgnIn{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
+#llqa-login .lgn-bism{font-family:"Amiri Quran","Amiri","Scheherazade New","Noto Naskh Arabic","Traditional Arabic",serif;font-size:clamp(23px,2.5vw,31px);line-height:1.7;margin:0 0 16px;width:max-content;max-width:100%;background:linear-gradient(90deg,#D8A93C,#F1D592 30%,#FFF6DC 50%,#F1D592 70%,#D8A93C);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:lgnSheen 9s linear infinite}
+@keyframes lgnSheen{from{background-position:200% 0}to{background-position:0 0}}
+#llqa-login .lgn-brand{display:flex;align-items:center;gap:14px}
+#llqa-login .lgn-mark{flex:none;width:58px;height:58px;border-radius:18px;display:grid;place-items:center;overflow:hidden;background:linear-gradient(150deg,rgba(255,255,255,.18),rgba(255,255,255,.04));border:1px solid rgba(255,255,255,.22);box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 14px 30px -14px rgba(229,190,98,.65)}
+#llqa-login .lgn-mark img{max-width:100%;max-height:100%;object-fit:contain}
+#llqa-login .lgn-brand b{display:block;font-size:17px;font-weight:700;letter-spacing:.1px;color:#F5F7FF}
+#llqa-login .lgn-brand small{display:block;margin-top:4px;color:#A9B3D6;font-size:12px;font-weight:600;letter-spacing:.14em;text-transform:uppercase}
+#llqa-login .lgn-head{margin:36px 0 0;max-width:640px;color:#F5F7FF;font-size:clamp(36px,4.4vw,62px);line-height:1.04;font-weight:800;letter-spacing:-.035em}
+#llqa-login .lgn-head em{display:inline-block;padding-bottom:.06em}
+#llqa-login .lgn-head em{font-style:normal;background:linear-gradient(100deg,#F1D592 0%,#E5BE62 42%,#7FE3C4 100%);-webkit-background-clip:text;background-clip:text;color:transparent}
+#llqa-login .lgn-sub{margin:18px 0 0;max-width:500px;color:#B7C0E0;font-size:16px;line-height:1.6}
+#llqa-login .lgn-points{list-style:none;display:flex;flex-wrap:wrap;gap:10px;margin:30px 0 0;padding:0}
+#llqa-login .lgn-points li{display:flex;align-items:center;gap:9px;padding:8px 14px 8px 9px;border-radius:999px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);color:#DDE3F7;font-size:13px;font-weight:500}
+#llqa-login .lgn-points li span{display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:rgba(54,199,156,.16);color:#7FE3C4}
+#llqa-login .lgn-orbit{position:absolute;left:50%;top:46%;width:780px;height:780px;transform:translate(-50%,-50%);pointer-events:none;z-index:-1;opacity:.9;-webkit-mask-image:radial-gradient(circle at 50% 50%,transparent 0,transparent 30%,#000 44%);mask-image:radial-gradient(circle at 50% 50%,transparent 0,transparent 30%,#000 44%)}
+#llqa-login .lgn-orbit polygon{fill:none;stroke-linejoin:round;transform-box:view-box;transform-origin:320px 320px}
+#llqa-login .lgn-o1{stroke:rgba(229,190,98,.2);stroke-width:1;animation:lgnSpin 120s linear infinite}
+#llqa-login .lgn-o2{stroke:rgba(54,199,156,.45);stroke-width:1.3;animation:lgnSpin 90s linear infinite reverse}
+#llqa-login .lgn-o3{stroke:rgba(229,190,98,.75);stroke-width:1.5;animation:lgnSpin 150s linear infinite}
+#llqa-login .lgn-o4{stroke:rgba(229,190,98,.32);stroke-width:1}
+#llqa-login .lgn-orbit .lgn-ring{transform-box:view-box;transform-origin:320px 320px;animation:lgnSpin 26s linear infinite}
+#llqa-login .lgn-orbit circle{fill:#E5BE62}
+@keyframes lgnSpin{to{transform:rotate(360deg)}}
+@media (max-width:979px){
+ #llqa-login .lgn-story{text-align:center;display:flex;flex-direction:column;align-items:center}
+ #llqa-login .lgn-bism{margin:0 auto 10px;font-size:22px}
+ #llqa-login .lgn-head{margin-top:18px;font-size:clamp(25px,7vw,34px);max-width:420px}
+ #llqa-login .lgn-sub,#llqa-login .lgn-points{display:none}
+ #llqa-login .lgn-orbit{width:560px;height:560px;top:44%;opacity:.6}
+}
+@media (max-width:979px) and (max-height:760px){#llqa-login .lgn-head{display:none}}
+#llqa-login .lgn-card{position:relative;width:100%;max-width:452px;padding:34px 32px 28px;border-radius:30px;background:radial-gradient(440px circle at var(--mx,50%) var(--my,-10%),rgba(255,255,255,.1),transparent 62%),linear-gradient(160deg,rgba(255,255,255,.1),rgba(255,255,255,0) 42%),linear-gradient(160deg,rgba(34,43,102,.8),rgba(14,20,54,.86));border:1px solid rgba(255,255,255,.16);box-shadow:inset 0 1px 0 rgba(255,255,255,.26),0 44px 90px -30px rgba(2,6,24,.9);-webkit-backdrop-filter:blur(26px) saturate(150%);backdrop-filter:blur(26px) saturate(150%)}
+#llqa-login .lgn-card::before{content:"";position:absolute;inset:-1px;border-radius:inherit;padding:1px;background:linear-gradient(140deg,rgba(255,255,255,.55),rgba(255,255,255,.05) 34%,rgba(255,255,255,0) 60%,rgba(229,190,98,.55));-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;pointer-events:none}
+#llqa-login .lgn-shake-0{animation:lgnShakeA .45s cubic-bezier(.36,.07,.19,.97) both}
+#llqa-login .lgn-shake-1{animation:lgnShakeB .45s cubic-bezier(.36,.07,.19,.97) both}
+@keyframes lgnShakeA{10%,90%{transform:translateX(-1px)}20%,80%{transform:translateX(2px)}30%,50%,70%{transform:translateX(-5px)}40%,60%{transform:translateX(5px)}}
+@keyframes lgnShakeB{10%,90%{transform:translateX(-1px)}20%,80%{transform:translateX(2px)}30%,50%,70%{transform:translateX(-5px)}40%,60%{transform:translateX(5px)}}
+@media (max-width:480px){#llqa-login .lgn-card{padding:26px 18px 22px;border-radius:26px}}
+#llqa-login .lgn-badge{display:inline-flex;align-items:center;gap:8px;padding:6px 12px 6px 10px;border-radius:999px;background:rgba(54,199,156,.12);border:1px solid rgba(54,199,156,.32);color:#8CF0CF;font-size:12px;font-weight:600;letter-spacing:.2px}
+#llqa-login .lgn-dot{width:7px;height:7px;border-radius:50%;background:#36C79C;animation:lgnPulse 2.2s ease-out infinite}
+@keyframes lgnPulse{0%{box-shadow:0 0 0 0 rgba(54,199,156,.6)}80%,100%{box-shadow:0 0 0 8px rgba(54,199,156,0)}}
+#llqa-login .lgn-title{margin:18px 0 6px;color:#F7F8FF;font-size:30px;line-height:1.15;font-weight:800;letter-spacing:-.02em;overflow-wrap:anywhere}
+#llqa-login .lgn-lead{margin:0 0 22px;color:#B7C0E0;font-size:14.5px;line-height:1.55}
+#llqa-login .lgn-form{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;margin:0}
+#llqa-login .lgn-who{position:relative}
+#llqa-login .lgn-field{position:relative;display:flex;align-items:center;gap:10px;height:58px;padding:0 12px 0 14px;border-radius:16px;background:rgba(6,10,34,.5);border:1px solid rgba(255,255,255,.15);transition:border-color .2s,box-shadow .25s,background-color .2s;cursor:text}
+#llqa-login .lgn-field:hover{border-color:rgba(255,255,255,.26)}
+#llqa-login .lgn-field:focus-within{border-color:rgba(229,190,98,.8);background:rgba(6,10,34,.64);box-shadow:0 0 0 4px rgba(229,190,98,.15),0 12px 30px -16px rgba(229,190,98,.6)}
+#llqa-login .lgn-field.is-bad{border-color:rgba(248,113,113,.7)}
+#llqa-login .lgn-ic{flex:none;display:grid;place-items:center;width:22px;color:#8D97BE;transition:color .2s}
+#llqa-login .lgn-field:focus-within .lgn-ic{color:#E5BE62}
+#llqa-login .lgn-field input{flex:1 1 0;width:0 !important;min-width:0;height:100% !important;margin:0 !important;padding:21px 0 5px !important;border:0 !important;border-radius:0 !important;outline:0 !important;background:transparent !important;background-color:transparent !important;box-shadow:none !important;color:#F4F6FF !important;-webkit-text-fill-color:#F4F6FF;caret-color:#E5BE62;font:500 15.5px/1.2 var(--font) !important;letter-spacing:.1px;text-overflow:ellipsis;transition:none !important}
+@media (max-width:420px){#llqa-login .lgn-tag{max-width:31%}}
+#llqa-login .lgn-field input:-webkit-autofill{-webkit-box-shadow:0 0 0 40px #0B1030 inset !important;-webkit-text-fill-color:#F4F6FF}
+#llqa-login .lgn-field label{position:absolute;left:46px;top:50%;transform:translateY(-50%);color:#A3ACCE;font-size:15px;font-weight:500;pointer-events:none;white-space:nowrap;transition:top .18s ease,font-size .18s ease,color .18s ease,letter-spacing .18s ease}
+#llqa-login .lgn-field.is-up label,#llqa-login .lgn-field:focus-within label{top:15px;font-size:11.5px;letter-spacing:.3px;color:#C9B27A}
+#llqa-login .lgn-field:focus-within label{color:#F1D592}
+#llqa-login .lgn-ava{flex:none;display:grid;place-items:center;width:30px;height:30px;border-radius:50%;color:#0B1030;font-size:12px;font-weight:800;letter-spacing:.3px}
+#llqa-login .lgn-t0{background:#7FE3C4}#llqa-login .lgn-t1{background:#A9C1FF}#llqa-login .lgn-t2{background:#F1D592}#llqa-login .lgn-t3{background:#CDB3FF}#llqa-login .lgn-t4{background:#FFB9AE}#llqa-login .lgn-t5{background:#A8E9F5}
+#llqa-login .lgn-tag{flex:none;max-width:38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:5px 10px;border-radius:999px;background:rgba(229,190,98,.14);border:1px solid rgba(229,190,98,.34);color:#F1D592;font-size:11.5px;font-weight:600}
+#llqa-login .lgn-x,#llqa-login .lgn-eye{flex:none;display:grid;place-items:center;width:34px;height:34px;padding:0;border:0;border-radius:50%;background:transparent;color:#AEB7D9;cursor:pointer;transition:background-color .2s,color .2s}
+#llqa-login .lgn-x:hover,#llqa-login .lgn-eye:hover{background:rgba(255,255,255,.08);color:#FFFFFF}
+#llqa-login .lgn-x:focus-visible,#llqa-login .lgn-eye:focus-visible,#llqa-login .lgn-link:focus-visible,#llqa-login .lgn-opt:focus-visible{outline:2px solid #F1D592;outline-offset:2px}
+#llqa-login .lgn-list{position:absolute;z-index:6;left:0;right:0;top:calc(100% + 8px);max-height:300px;overflow:auto;margin:0;padding:6px;list-style:none;border-radius:18px;background:linear-gradient(160deg,rgba(30,38,92,.97),rgba(14,20,54,.98));border:1px solid rgba(255,255,255,.14);box-shadow:0 30px 60px -20px rgba(0,0,0,.75);scrollbar-width:thin;animation:lgnDrop .18s ease both}
+@keyframes lgnDrop{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+#llqa-login .lgn-opt{display:flex;align-items:center;gap:12px;padding:9px 10px;border-radius:12px;color:#E9EDFB;cursor:pointer}
+#llqa-login .lgn-opt[aria-selected="true"]{background:rgba(255,255,255,.1)}
+#llqa-login .lgn-opt b{display:block;font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#llqa-login .lgn-opt small{display:block;margin-top:2px;color:#A3ACCE;font-size:12px}
+#llqa-login .lgn-opt > div{min-width:0}
+#llqa-login .lgn-empty{padding:12px 12px;color:#B7C0E0;font-size:13px;line-height:1.45}
+#llqa-login .lgn-pin-top{display:flex;align-items:center;justify-content:space-between;margin:0 2px 8px;color:#C5CDEA;font-size:12.5px;font-weight:600;letter-spacing:.3px}
+#llqa-login .lgn-pin-top .lgn-eye{width:30px;height:30px}
+#llqa-login .lgn-pin{position:relative;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px}
+#llqa-login .lgn-pin-box{height:58px;border-radius:14px;display:grid;place-items:center;background:rgba(6,10,34,.5);border:1px solid rgba(255,255,255,.15);color:#F4F6FF;font:700 22px/1 var(--font);transition:border-color .2s,box-shadow .2s}
+#llqa-login .lgn-pin-box.is-on{border-color:rgba(229,190,98,.5)}
+#llqa-login .lgn-pin-box.is-on span{animation:lgnPop .22s ease both}
+@keyframes lgnPop{from{transform:scale(.4);opacity:0}to{transform:none;opacity:1}}
+#llqa-login .lgn-pin.is-focus .lgn-pin-box.is-cur{border-color:rgba(229,190,98,.9);box-shadow:0 0 0 4px rgba(229,190,98,.15)}
+#llqa-login .lgn-pin.is-focus .lgn-pin-box.is-cur::after{content:"";width:2px;height:24px;background:#E5BE62;animation:lgnBlink 1s steps(1) infinite}
+@keyframes lgnBlink{50%{opacity:0}}
+#llqa-login .lgn-pin input{position:absolute;inset:0;width:100% !important;height:100% !important;margin:0 !important;padding:0 !important;opacity:0 !important;border:0 !important;background:transparent !important;box-shadow:none !important;color:transparent !important;caret-color:transparent;font-size:16px !important;cursor:text}
+@media (max-width:400px){#llqa-login .lgn-pin{gap:7px}#llqa-login .lgn-pin-box{height:52px}}
+#llqa-login .lgn-caps{display:flex;align-items:center;gap:6px;margin:-6px 2px 0;color:#F1D592;font-size:12.5px;font-weight:600}
+#llqa-login .lgn-err{display:flex;align-items:flex-start;gap:10px;padding:11px 13px;border-radius:14px;background:rgba(239,68,68,.13);border:1px solid rgba(248,113,113,.38);color:#FFD2D2;font-size:13.5px;line-height:1.45;animation:lgnDrop .25s ease both}
+#llqa-login .lgn-err span:first-child{flex:none;margin-top:1px;color:#FCA5A5}
+#llqa-login .lgn-ok{padding:11px 13px;border-radius:14px;background:rgba(54,199,156,.13);border:1px solid rgba(54,199,156,.38);color:#BFF5E2;font-size:13.5px;line-height:1.45}
+#llqa-login .lgn-go{position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;gap:10px;width:100%;height:56px;margin:4px 0 0;padding:0 18px;border:0;border-radius:16px;cursor:pointer;color:#1A1405;font:700 16px/1 var(--font);letter-spacing:.2px;background:linear-gradient(180deg,#F5DFA3 0%,#E8C46D 46%,#D6A73A 100%);box-shadow:inset 0 1px 0 rgba(255,255,255,.65),inset 0 -2px 6px rgba(120,80,0,.25),0 14px 34px -14px rgba(229,190,98,.8);transition:transform .22s cubic-bezier(.2,.8,.2,1),box-shadow .25s,filter .2s}
+#llqa-login .lgn-go::after{content:"";position:absolute;inset:0;background:linear-gradient(105deg,transparent 35%,rgba(255,255,255,.6) 50%,transparent 65%);transform:translateX(-120%);transition:transform .85s cubic-bezier(.2,.8,.2,1);pointer-events:none}
+#llqa-login .lgn-go:hover:not(:disabled){transform:translateY(-1px);box-shadow:inset 0 1px 0 rgba(255,255,255,.7),inset 0 -2px 6px rgba(120,80,0,.25),0 20px 40px -14px rgba(229,190,98,.9)}
+#llqa-login .lgn-go:hover:not(:disabled)::after{transform:translateX(120%)}
+#llqa-login .lgn-go:active:not(:disabled){transform:scale(.985)}
+#llqa-login .lgn-go:disabled{cursor:progress;filter:saturate(.75) brightness(.95)}
+#llqa-login .lgn-go:focus-visible{outline:2px solid #FFFFFF;outline-offset:3px}
+#llqa-login .lgn-go svg{transition:transform .25s}
+#llqa-login .lgn-go:hover:not(:disabled) svg{transform:translateX(3px)}
+#llqa-login .lgn-spin{width:18px;height:18px;border-radius:50%;border:2.5px solid rgba(26,20,5,.25);border-top-color:#1A1405;animation:lgnSpin .8s linear infinite}
+#llqa-login .lgn-next{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:16px 0 0;color:#B7C0E0;font-size:12.5px}
+#llqa-login .lgn-step{display:inline-flex;align-items:center;gap:5px;padding:5px 9px;font-size:12px;border-radius:999px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.11);color:#DDE3F7}
+#llqa-login .lgn-step svg{color:#7FE3C4}
+#llqa-login .lgn-sep{color:#B7C0E0}
+#llqa-login .lgn-help{margin:16px 0 0;color:#AEB7D9;font-size:13px;line-height:1.5}
+#llqa-login .lgn-link{padding:0;border:0;background:none;color:#F1D592;font:inherit;font-weight:600;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+#llqa-login .lgn-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px 10px;margin:0;color:#A3ACCE;font-size:12px;text-align:center}
+#llqa-login .lgn-foot span{display:inline-flex;align-items:center;gap:6px}
+#llqa-login .lgn-foot svg{color:#7FE3C4}
+#llqa-login .lgn-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+@media (prefers-reduced-motion:reduce){#llqa-login *,#llqa-login *::before,#llqa-login *::after{animation:none !important;transition:none !important}}
+`;
+// the night behind the page: aurora, the academy's star lattice, the stars and a little grain
+const LLQA_LGN_SKY1 = llqaLgnSky(70, 7);
+const LLQA_LGN_SKY2 = llqaLgnSky(40, 101);
+const LLQALgnBackdrop = React.memo(() =>
+  React.createElement(
+    "div",
+    { className: "lgn-bg", "aria-hidden": "true" },
+    React.createElement("div", { className: "lgn-aurora" }, ["lgn-a1", "lgn-a2", "lgn-a3", "lgn-a4"].map((k) => React.createElement("i", { key: k, className: k }))),
+    React.createElement(
+      "svg",
+      { className: "lgn-lattice" },
+      React.createElement(
+        "defs",
+        null,
+        React.createElement(
+          "pattern",
+          { id: "lgn-pat", width: 96, height: 96, patternUnits: "userSpaceOnUse" },
+          React.createElement("polygon", { points: llqaLgnStar(48, 26) }),
+          React.createElement("path", { d: "M48 0V22M48 74V96M0 48H22M74 48H96" }),
+          React.createElement("circle", { cx: 0, cy: 0, r: 1.6 }),
+          React.createElement("circle", { cx: 96, cy: 0, r: 1.6 }),
+          React.createElement("circle", { cx: 0, cy: 96, r: 1.6 }),
+          React.createElement("circle", { cx: 96, cy: 96, r: 1.6 }),
+        ),
+      ),
+      React.createElement("rect", { width: "100%", height: "100%", fill: "url(#lgn-pat)" }),
+    ),
+    React.createElement("div", { className: "lgn-sky", style: { boxShadow: LLQA_LGN_SKY1 } }),
+    React.createElement("div", { className: "lgn-sky lgn-s2", style: { boxShadow: LLQA_LGN_SKY2 } }),
+    React.createElement("div", { className: "lgn-grain" }),
+  ),
+);
+// the academy's mark: its own logo (from the sign-in directory), or the gold eight-pointed star
+const LLQALgnMark = ({ brand }) =>
+  React.createElement(
+    "div",
+    { className: "lgn-mark" },
+    brand && brand.logoDataUrl
+      ? React.createElement("img", { src: brand.logoDataUrl, alt: "", style: { width: brand.logoFit === "stretch" ? "100%" : "auto", height: brand.logoFit === "stretch" ? "100%" : "auto", objectFit: brand.logoFit === "cover" ? "cover" : brand.logoFit === "stretch" ? "fill" : "contain", background: brand.logoBg || "transparent" } })
+      : React.createElement(
+          "svg",
+          { width: 40, height: 40, viewBox: "0 0 40 40", "aria-hidden": "true" },
+          React.createElement(
+            "defs",
+            null,
+            React.createElement("linearGradient", { id: "lgn-gold", x1: 0, y1: 0, x2: 1, y2: 1 }, React.createElement("stop", { offset: "0", stopColor: "#F5DFA3" }), React.createElement("stop", { offset: "1", stopColor: "#C9952B" })),
+          ),
+          React.createElement("polygon", { points: llqaLgnStar(20, 18), fill: "url(#lgn-gold)" }),
+          React.createElement("polygon", { points: llqaLgnStar(20, 11.5), fill: "none", stroke: "#0E1436", strokeWidth: 1.4, strokeLinejoin: "round" }),
+          React.createElement("circle", { cx: 20, cy: 20, r: 3.2, fill: "#0E1436" }),
+        ),
+  );
+// the story beside the sign-in: the Bismillah, the academy, what the CRM holds and how it is kept safe
+const LLQALgnStory = React.memo(({ brand }) =>
+  React.createElement(
+    "section",
+    { className: "lgn-story", "aria-label": "Let's Learn Quran Academy" },
+    React.createElement("div", { className: "lgn-bism", lang: "ar", dir: "rtl" }, LLQA_LGN_BISM),
+    React.createElement(
+      "div",
+      { className: "lgn-brand" },
+      React.createElement(LLQALgnMark, { brand }),
+      React.createElement("div", { style: { textAlign: "left" } }, React.createElement("b", null, "Let's Learn Quran Academy"), React.createElement("small", null, "Academy CRM")),
+    ),
+    React.createElement("h2", { className: "lgn-head" }, "Your academy,", React.createElement("br", null), React.createElement("em", null, "in perfect order.")),
+    React.createElement("p", { className: "lgn-sub" }, "Students, classes, attendance, fees, payroll and the parents' portal \u2014 together in one secure place."),
+    React.createElement(
+      "ul",
+      { className: "lgn-points" },
+      [
+        ["wifi", "Network-bound sign-in"],
+        ["scan-face", "Face check & attendance"],
+        ["shield-check", "Every action audited"],
+      ].map(([ic, t]) => React.createElement("li", { key: t }, React.createElement("span", null, React.createElement(LLQALgnIcon, { name: ic, size: 15 })), t)),
+    ),
+  ),
+);
+// the academy's star, turning slowly behind the sign-in card (seen through its frosted glass)
+const LLQALgnOrbit = React.memo(() =>
+  React.createElement(
+    "svg",
+    { className: "lgn-orbit", viewBox: "0 0 640 640", "aria-hidden": "true" },
+    React.createElement("polygon", { className: "lgn-o1", points: llqaLgnStar(320, 300) }),
+    React.createElement("polygon", { className: "lgn-o2", points: llqaLgnStar(320, 232) }),
+    React.createElement("polygon", { className: "lgn-o3", points: llqaLgnStar(320, 164) }),
+    React.createElement("polygon", { className: "lgn-o4", points: llqaLgnStar(320, 98) }),
+    React.createElement("g", { className: "lgn-ring" }, React.createElement("circle", { cx: 320, cy: 88, r: 4 })),
+    React.createElement("circle", { cx: 320, cy: 320, r: 5 }),
+  ),
+);
+// who is signing in: a name from the list (or a teacher's code), or a family's Parent ID
+const LLQALgnWho = ({ people, text, who, loading, onText, onPick, onClear, inputRef, bad }) => {
+  const [open, setOpen] = React.useState(false);
+  const [hi, setHi] = React.useState(0);
+  const blurT = React.useRef(0);
+  const list = React.useMemo(() => (who ? [] : llqaLgnFind(people, text).slice(0, 50)), [people, text, who]);
+  const pid = !who ? llqaLgnPid(text) : "";
+  const shown = open && !who && (list.length > 0 || pid || loading || String(text || "").trim());
+  React.useEffect(() => setHi(0), [text]);
+  const pick = (p) => {
+    onPick(p);
+    setOpen(false);
+  };
+  const keyDown = (e) => {
+    if (who) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setOpen(true);
+      setHi((i) => Math.min(i + 1, Math.max(0, list.length - 1)));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setHi((i) => Math.max(0, i - 1));
+    } else if (e.key === "Enter" && open && list[hi]) {
+      e.preventDefault();
+      pick(list[hi]);
+    } else if (e.key === "Escape") setOpen(false);
+  };
+  const up = !!who || !!String(text || "").length;
+  return React.createElement(
+    "div",
+    { className: "lgn-who" },
+    React.createElement(
+      "div",
+      { className: "lgn-field" + (up ? " is-up" : "") + (bad ? " is-bad" : ""), onClick: () => inputRef.current && inputRef.current.focus() },
+      who ? React.createElement("span", { className: "lgn-ava " + llqaLgnTone(who.name), "aria-hidden": "true" }, who.kind === "parent" ? React.createElement(LLQALgnIcon, { name: "users", size: 15 }) : llqaLgnInitials(who.name)) : React.createElement("span", { className: "lgn-ic" }, React.createElement(LLQALgnIcon, { name: "user-round" })),
+      React.createElement("input", {
+        id: "lgn-who",
+        ref: inputRef,
+        type: "text",
+        value: who ? who.name : text,
+        autoComplete: "username",
+        autoCapitalize: "words",
+        spellCheck: false,
+        role: "combobox",
+        "aria-expanded": shown ? "true" : "false",
+        "aria-controls": "lgn-who-list",
+        "aria-autocomplete": "list",
+        "aria-activedescendant": shown && list[hi] ? "lgn-opt-" + hi : undefined,
+        "aria-describedby": who ? "lgn-who-tag" : undefined,
+        onChange: (e) => {
+          onText(e.target.value);
+          setOpen(true);
+        },
+        onFocus: () => {
+          clearTimeout(blurT.current);
+          setOpen(true);
+        },
+        onBlur: () => {
+          blurT.current = setTimeout(() => setOpen(false), 120); // a click on the list lands first
+        },
+        onKeyDown: keyDown,
+      }),
+      React.createElement("label", { htmlFor: "lgn-who" }, "Name or Parent ID"),
+      who ? React.createElement("span", { className: "lgn-tag", id: "lgn-who-tag" }, who.tag) : null,
+      who
+        ? React.createElement(
+            "button",
+            { type: "button", className: "lgn-x", "data-llqa-plain": "", "aria-label": "Not " + who.name + "? Choose someone else", title: "Not you?", onClick: (e) => { e.stopPropagation(); onClear(); } },
+            React.createElement(LLQALgnIcon, { name: "x", size: 16 }),
+          )
+        : null,
+    ),
+    shown
+      ? React.createElement(
+          "ul",
+          { className: "lgn-list", id: "lgn-who-list", role: "listbox", "aria-label": "People with a sign-in" },
+          list.map((p, i) =>
+            React.createElement(
+              "li",
+              { key: p.key, id: "lgn-opt-" + i, role: "option", "aria-selected": i === hi ? "true" : "false", className: "lgn-opt", onMouseDown: (e) => { e.preventDefault(); pick(p); }, onMouseEnter: () => setHi(i) },
+              React.createElement("span", { className: "lgn-ava " + llqaLgnTone(p.name), "aria-hidden": "true" }, llqaLgnInitials(p.name)),
+              React.createElement("div", null, React.createElement("b", null, p.name), React.createElement("small", null, p.tag + (p.kind === "teacher" ? (p.loc === "WFH" ? " \u00B7 works from home" : " \u00B7 on-site") : ""))),
+            ),
+          ),
+          !list.length && pid
+            ? React.createElement(
+                "li",
+                { key: "pid", id: "lgn-opt-0", role: "option", "aria-selected": "true", className: "lgn-opt", onMouseDown: (e) => { e.preventDefault(); pick(llqaLgnParent(pid)); } },
+                React.createElement("span", { className: "lgn-ava lgn-t5", "aria-hidden": "true" }, React.createElement(LLQALgnIcon, { name: "users", size: 15 })),
+                React.createElement("div", null, React.createElement("b", null, pid), React.createElement("small", null, "Parent ID \u00B7 the parents' portal")),
+              )
+            : null,
+          !list.length && !pid ? React.createElement("li", { key: "none", className: "lgn-empty", role: "presentation" }, loading ? "Loading names\u2026" : "No sign-in with that name. Families: type the Parent ID the academy sent you (P-\u2026).") : null,
+        )
+      : null,
+  );
+};
+// a password, with show / hide and a word about Caps Lock
+const LLQALgnPass = ({ id, label, value, onChange, autoComplete, inputRef, bad }) => {
+  const [see, setSee] = React.useState(false);
+  const [caps, setCaps] = React.useState(false);
+  const key = (e) => {
+    try {
+      setCaps(!!(e.getModifierState && e.getModifierState("CapsLock")));
+    } catch (x) {}
+  };
+  return React.createElement(
+    React.Fragment,
+    null,
+    React.createElement(
+      "div",
+      { className: "lgn-field" + (value ? " is-up" : "") + (bad ? " is-bad" : "") },
+      React.createElement("span", { className: "lgn-ic" }, React.createElement(LLQALgnIcon, { name: "lock" })),
+      React.createElement("input", { id, ref: inputRef, type: see ? "text" : "password", value, autoComplete: autoComplete || "current-password", spellCheck: false, onChange: (e) => onChange(e.target.value), onKeyDown: key, onKeyUp: key, onBlur: () => setCaps(false) }),
+      React.createElement("label", { htmlFor: id }, label),
+      React.createElement(
+        "button",
+        { type: "button", className: "lgn-eye", "data-llqa-plain": "", "aria-label": see ? "Hide " + label.toLowerCase() : "Show " + label.toLowerCase(), "aria-pressed": see ? "true" : "false", onClick: () => setSee((s) => !s) },
+        React.createElement(LLQALgnIcon, { name: see ? "eye-off" : "eye", size: 18 }),
+      ),
+    ),
+    caps ? React.createElement("div", { className: "lgn-caps", role: "status" }, React.createElement(LLQALgnIcon, { name: "arrow-big-up", size: 15 }), "Caps Lock is on") : null,
+  );
+};
+// a 6-digit PIN: six boxes over one real field (numbers only)
+const LLQALgnPinField = ({ value, onChange, inputRef }) => {
+  const [see, setSee] = React.useState(false);
+  const [focus, setFocus] = React.useState(false);
+  const v = String(value || "").replace(/\D/g, "").slice(0, 6);
+  return React.createElement(
+    "div",
+    null,
+    React.createElement(
+      "div",
+      { className: "lgn-pin-top" },
+      React.createElement("label", { htmlFor: "lgn-pin" }, "6-digit PIN"),
+      React.createElement(
+        "button",
+        { type: "button", className: "lgn-eye", "data-llqa-plain": "", "aria-label": see ? "Hide the PIN" : "Show the PIN", "aria-pressed": see ? "true" : "false", onClick: () => setSee((s) => !s) },
+        React.createElement(LLQALgnIcon, { name: see ? "eye-off" : "eye", size: 17 }),
+      ),
+    ),
+    React.createElement(
+      "div",
+      { className: "lgn-pin" + (focus ? " is-focus" : "") },
+      [0, 1, 2, 3, 4, 5].map((i) =>
+        React.createElement(
+          "div",
+          { key: i, className: "lgn-pin-box" + (i < v.length ? " is-on" : "") + (i === Math.min(v.length, 5) ? " is-cur" : ""), "aria-hidden": "true" },
+          i < v.length ? React.createElement("span", null, see ? v.charAt(i) : "\u2022") : null,
+        ),
+      ),
+      React.createElement("input", {
+        id: "lgn-pin",
+        ref: inputRef,
+        type: see ? "text" : "password",
+        inputMode: "numeric",
+        pattern: "[0-9]*",
+        maxLength: 6,
+        autoComplete: "current-password",
+        value: v,
+        onChange: (e) => onChange(String(e.target.value || "").replace(/\D/g, "").slice(0, 6)),
+        onFocus: () => setFocus(true),
+        onBlur: () => setFocus(false),
+      }),
+    ),
+  );
+};
+// what comes after the sign-in for this person
+const LLQALgnNext = ({ who }) => {
+  if (!who) return null;
+  let steps = null, lead = "Next:";
+  if (who.kind === "teamlead") steps = [["wifi", "Network check"], ["scan-face", "Biometric"], ["check", "Attendance"]];
+  else if (who.kind === "teacher")
+    steps = who.loc === "WFH" ? [["home", "Home Wi-Fi or data + code"], ["map-pin", "Location"], ["camera", "Photo"]] : [["wifi", "Academy Wi-Fi"], ["scan-face", "Face check"], ["check", "Attendance"]];
+  else if (who.kind === "parent") {
+    lead = "You'll see:";
+    steps = [["book-open", "Progress"], ["calendar", "Attendance"], ["receipt", "Invoices"]];
+  }
+  if (!steps) return null;
+  return React.createElement(
+    "div",
+    { className: "lgn-next" },
+    React.createElement("span", null, lead),
+    steps.map(([ic, t], i) => [
+      i ? React.createElement("span", { key: "s" + i, className: "lgn-sep", "aria-hidden": "true" }, "\u2192") : null,
+      React.createElement("span", { key: t, className: "lgn-step" }, React.createElement(LLQALgnIcon, { name: ic, size: 14 }), t),
+    ]),
+  );
+};
+
 const LoginScreen = ({
   onLogin,
   teachers: llqaTeachers0,
@@ -26,11 +565,63 @@ const LoginScreen = ({
     customRolesList[0] ? customRolesList[0].name : "",
   );
   const [customUserName, setCustomUserName] = useState("");
-  const [step, setStep] = useState(() => (llqaLinkParent() ? "parent" : "role"));
+  const [step, setStep] = useState("login"); // v87: one sign-in page
   const [pwd, setPwd] = useState("");
   const [tlName, setTlName] = useState("Qazi Junaid");
   const [teacherId, setTeacherId] = useState("");
   const [error, setError] = useState("");
+  // v87: one sign-in page — who (a name from the list, a teacher's code or a Parent ID), then the password or PIN
+  const [who, setWho] = useState(llqaLgnStart);
+  const [whoText, setWhoText] = useState("");
+  const [secret, setSecret] = useState("");
+  const [lgnNote, setLgnNote] = useState("");
+  const [shakeN, setShakeN] = useState(0);
+  const lgnWhoRef = React.useRef(null);
+  const lgnSecRef = React.useRef(null);
+  const lgnCardRef = React.useRef(null);
+  const lgnRaf = React.useRef(0);
+  React.useEffect(() => {
+    if (!error) return;
+    setShakeN((n) => n + 1);
+    if (llqaLgnPin(who)) setSecret(""); // a wrong PIN is typed again from the start
+  }, [error]);
+  // the Bismillah in its own script (only its letters are loaded)
+  React.useEffect(() => {
+    try {
+      if (document.getElementById("llqa-font-quran")) return;
+      const l = document.createElement("link");
+      l.id = "llqa-font-quran";
+      l.rel = "stylesheet";
+      l.href = "https://fonts.googleapis.com/css2?family=Amiri+Quran&display=swap&text=" + encodeURIComponent(LLQA_LGN_BISM);
+      document.head.appendChild(l);
+    } catch (e) {}
+  }, []);
+  // the chosen person's sign-in name is looked up ahead (Sign in then waits only for the password check); the owner's
+  // sign-in is checked (set up yet, or the first password to choose)
+  React.useEffect(() => {
+    if (!who) return;
+    try {
+      llqaLoginSoon(who.key);
+      llqaWarm();
+    } catch (e) {}
+    if (who.kind !== "superadmin" || who.key !== "owner") return;
+    let live = true;
+    llqaOwnerSoon().then((x) => {
+      if (!live) return;
+      if (x === null) {
+        if (!llqaOwnerKnown()) v81Set({ owner: "unknown" });
+      } else v81Set({ owner: x });
+    });
+    return () => {
+      live = false;
+    };
+  }, [who && who.key]);
+  // a name remembered on this computer: as it is on the list now (a teacher's code or place may have changed)
+  React.useEffect(() => {
+    if (!who || who.kind === "parent" || !dir) return;
+    const p = llqaLgnPeople(dir).find((x) => x.key === who.key);
+    if (p && (p.name !== who.name || p.tag !== who.tag || p.loc !== who.loc)) setWho(p);
+  }, [dir]);
   // v81.2: the chosen person's sign-in name is looked up ahead, so Sign In waits only for the password check
   React.useEffect(() => {
     const role = { superadmin: "superadmin", teamlead: "teamlead", teacher: "teacher", parent: "parent" }[step];
@@ -54,7 +645,7 @@ const LoginScreen = ({
       const m = sessionStorage.getItem("llqa_signin_msg");
       if (m) {
         sessionStorage.removeItem("llqa_signin_msg");
-        setStep("superadmin");
+        setWho((w) => w || llqaLgnOwner()); // v87
         setError(m);
       }
     } catch (e) {}
@@ -145,10 +736,10 @@ const LoginScreen = ({
     onLogin(u);
   }, [students]);
   // v81: the sign-in with the person's own password or PIN; then the steps that followed before
-  const v81Login = async (role) => {
+  const v81Login = async (role, over) => {
     if (v81.busy) return;
     setError("");
-    const p = llqaLoginPlan(role, { v81, dir, tlName, teacherId, parentIdInput, customRoleName, pwd });
+    const p = llqaLoginPlan(role, { v81, dir, tlName, teacherId, parentIdInput, customRoleName, pwd, ...(over || {}) }); // v87: the sign-in page says who
     if (p.error) return setError(p.error);
     v81Set({ busy: true });
     const net = llqaSignIn(p.key, p.secret, p.what);
@@ -159,6 +750,7 @@ const LoginScreen = ({
       if (c) {
         LLQAQuick.begin(c, net);
         v81Set({ busy: false, secret: "" });
+        if (over && over.who) llqaLgnLast.set(over.who); // v87
         return v81Go(role, c.u);
       }
       LLQAQuick.keep(p.key, p.secret); // none yet (or it did not open): locked with this password once the sign-in is in
@@ -172,6 +764,7 @@ const LoginScreen = ({
     llqaSignMark("person");
     v81Set({ busy: false, secret: "" });
     if (!u) return setError("This sign-in isn't linked to anyone in the CRM yet — ask the office.");
+    if (over && over.who) llqaLgnLast.set(over.who); // v87: this computer remembers who signed in (the name only)
     if (r.acct.mustChange) return v81Set({ change: { role, u, old: p.secret } });
     v81Go(role, u);
   };
@@ -190,6 +783,7 @@ const LoginScreen = ({
     const r = await llqaOwnerSetup(v81.secret, v81.email);
     v81Set({ busy: false, secret: "", secret2: "" });
     if (!r.ok) return setError(r.error);
+    llqaLgnLast.set(llqaLgnPeople(dir).find((x) => x.key === "owner") || llqaLgnOwner()); // v87
     v81Go("superadmin", await llqaUserFromAcct(r.acct));
   };
   const v81Change = async () => {
@@ -353,7 +947,7 @@ const LoginScreen = ({
   const restart = () => {
     // v81: going back after a sign-in signs out first (the page starts again)
     if (LLQAAuth.get().status === "in") return llqaSignOutAll();
-    setStep("role");
+    setStep("login");
     setPendingUser(null);
     setNetwork(null);
     setBioMethod(null);
@@ -390,1021 +984,177 @@ const LoginScreen = ({
       trusted: Math.random() > 0.15,
       onContinue: onComplete,
     });
-  return React.createElement(
-    "div",
-    {
-      style: {
-        minHeight: "100vh",
-        background: c.bg,
-        fontFamily: "var(--font)",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        padding: 20,
-      },
-    },
-    React.createElement(
-      "style",
-      null,
-      "@keyframes spin{to{transform:rotate(360deg)}}",
-    ),
-    React.createElement(
-      "div",
-      {
-        style: {
-          width: "100%",
-          maxWidth: 480,
-        },
-      },
-      React.createElement(
-        "div",
-        {
-          style: {
-            textAlign: "center",
-            marginBottom: 30,
-          },
-        },
+  // v87: the sign-in page — one sign-in for everyone (it replaced the role cards and their forms)
+  const lgnPeople = llqaLgnPeople(dir);
+  const isOwner = !!who && who.kind === "superadmin" && who.key === "owner";
+  const setup = isOwner && v81.owner === false;
+  const pinKind = llqaLgnPin(who);
+  const lgnFocus = (ref) =>
+    setTimeout(() => {
+      try {
+        if (ref.current) ref.current.focus();
+      } catch (e) {}
+    }, 40);
+  const lgnPick = (p) => {
+    setWho(p);
+    setWhoText("");
+    setSecret("");
+    setError("");
+    setLgnNote("");
+    lgnFocus(lgnSecRef);
+  };
+  const lgnClear = () => {
+    setWho(null);
+    setWhoText("");
+    setSecret("");
+    setError("");
+    setLgnNote("");
+    lgnFocus(lgnWhoRef);
+  };
+  const lgnSubmit = () => {
+    if (v81.busy) return;
+    setError("");
+    setLgnNote("");
+    let w = who;
+    if (!w) {
+      w = llqaLgnResolve(lgnPeople, whoText);
+      if (!w) return setError(String(whoText || "").trim() ? "Choose your name from the list \u2014 or type the whole Parent ID (P-\u2026)." : "Type your name or Parent ID.");
+      setWho(w);
+      setWhoText("");
+    }
+    if (w.kind === "superadmin" && w.key === "owner" && v81.owner === false) return v81SetUp();
+    if (!secret) return setError(llqaLgnPin(w) ? "Enter your 6-digit PIN." : "Enter your password.");
+    const over = { who: w };
+    if (w.kind === "superadmin") return v81Login("superadmin", { ...over, pwd: secret, v81: { ...v81, who: w.key } });
+    if (w.kind === "teamlead") return v81Login("teamlead", { ...over, tlName: w.name, v81: { ...v81, secret } });
+    if (w.kind === "teacher") return v81Login("teacher", { ...over, teacherId: w.id, v81: { ...v81, secret } });
+    if (w.kind === "parent") return v81Login("parent", { ...over, parentIdInput: w.pid, v81: { ...v81, secret } });
+    return v81Login("custom", { ...over, customRoleName: w.role, v81: { ...v81, stKey: w.key, secret } });
+  };
+  const lgnLight = (e) => {
+    const el = lgnCardRef.current;
+    if (!el || lgnRaf.current) return;
+    const x = e.clientX, y = e.clientY;
+    lgnRaf.current = requestAnimationFrame(() => {
+      lgnRaf.current = 0;
+      const r = el.getBoundingClientRect();
+      el.style.setProperty("--mx", Math.round(x - r.left) + "px");
+      el.style.setProperty("--my", Math.round(y - r.top) + "px");
+    });
+  };
+  const lgnForgot = async () => {
+    setError("");
+    const r = await llqaOwnerReset();
+    if (r.ok) setLgnNote("A link to choose a new password was sent to " + r.email + ".");
+    else setError(r.error);
+  };
+  const lgnRetry = () => {
+    v81Set({ owner: null });
+    llqaOwnerSoon(true).then((x) => {
+      if (x === null) {
+        if (!llqaOwnerKnown()) v81Set({ owner: "unknown" });
+      } else v81Set({ owner: x });
+    });
+  };
+  const first = who && who.kind !== "parent" && !(who.key === "owner" && who.name === "Super Admin") ? String(who.name).trim().split(/\s+/)[0] : "";
+  const title = setup ? "Set up the Super Admin" : "Welcome back" + (first ? ", " + first : "");
+  const lead = !who
+    ? "Sign in with your name or Parent ID \u2014 the CRM opens what your role needs."
+    : setup
+      ? "Choose the Super Admin's password. Add your own email too, to reset it if it's ever forgotten."
+      : pinKind
+        ? "Enter the 6-digit PIN the academy gave you."
+        : "Enter your password to continue.";
+  const go = setup ? "Set the password and sign in" : who && (who.kind === "teamlead" || who.kind === "teacher") ? "Continue" : "Sign in";
+  const help = !who
+    ? React.createElement("p", { className: "lgn-help" }, "No sign-in yet? The academy makes every sign-in \u2014 ask the office.")
+    : isOwner && v81.owner === "unknown"
+      ? React.createElement("p", { className: "lgn-help" }, "The sign-in service can't be reached right now. ", React.createElement("button", { type: "button", className: "lgn-link", "data-llqa-plain": "", onClick: lgnRetry }, "Try again"))
+      : isOwner && v81.owner === true
+        ? React.createElement("p", { className: "lgn-help" }, React.createElement("button", { type: "button", className: "lgn-link", "data-llqa-plain": "", onClick: lgnForgot }, "Forgot the password?"))
+        : isOwner
+          ? null
+          : React.createElement("p", { className: "lgn-help" }, pinKind ? "Forgot your PIN? The office can send it to you again." : "Forgot your password? The Super Admin can give you a new one.");
+  const fields = setup
+    ? [
+        React.createElement(LLQALgnPass, { key: "n1", id: "lgn-new1", label: "New password", value: v81.secret, onChange: (v) => v81Set({ secret: v }), autoComplete: "new-password", inputRef: lgnSecRef }),
+        React.createElement(LLQALgnPass, { key: "n2", id: "lgn-new2", label: "The same password again", value: v81.secret2, onChange: (v) => v81Set({ secret2: v }), autoComplete: "new-password" }),
         React.createElement(
           "div",
-          {
-            style: {
-              width: 64,
-              height: 64,
-              borderRadius: 16,
-              background:
-                "linear-gradient(135deg," + c.accentFill + "," + c.purpleFill + ")", // v68
-              boxShadow: "0 10px 30px -10px " + llqaAlpha(c.accentFill, "b3"),
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              margin: "0 auto 14px",
-            },
-          },
-          appSettings && appSettings.logoDataUrl
-            ? React.createElement(
-                "div",
-                {
-                  style: {
-                    width: "100%",
-                    height: "100%",
-                    borderRadius: 11,
-                    background: appSettings.logoBg || "transparent",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    overflow: "hidden",
-                  },
-                },
-                React.createElement("img", {
-                  src: appSettings.logoDataUrl,
-                  alt: "Logo",
-                  style: {
-                    maxWidth: "100%",
-                    maxHeight: "100%",
-                    width: appSettings.logoFit === "stretch" ? "100%" : "auto",
-                    height: appSettings.logoFit === "stretch" ? "100%" : "auto",
-                    objectFit:
-                      appSettings.logoFit === "cover"
-                        ? "cover"
-                        : appSettings.logoFit === "stretch"
-                          ? "fill"
-                          : "contain",
-                  },
-                }),
-              )
-            : React.createElement(BookOpen, {
-                size: 32,
-                color: "#fff",
-              }),
+          { key: "em", className: "lgn-field" + (v81.email ? " is-up" : "") },
+          React.createElement("span", { className: "lgn-ic" }, React.createElement(LLQALgnIcon, { name: "mail" })),
+          React.createElement("input", { id: "lgn-mail", type: "email", value: v81.email, autoComplete: "email", spellCheck: false, onChange: (e) => v81Set({ email: e.target.value }) }),
+          React.createElement("label", { htmlFor: "lgn-mail" }, "Recovery email (optional)"),
         ),
+      ]
+    : pinKind
+      ? [React.createElement(LLQALgnPinField, { key: "pin", value: secret, onChange: setSecret, inputRef: lgnSecRef })]
+      : [React.createElement(LLQALgnPass, { key: "pw", id: "lgn-pass", label: who ? "Password" : "Password or PIN", value: secret, onChange: setSecret, inputRef: lgnSecRef })];
+  return React.createElement(
+    "div",
+    { id: "llqa-login" },
+    React.createElement("style", null, LLQA_LGN_CSS),
+    React.createElement(LLQALgnBackdrop, null),
+    React.createElement(
+      "div",
+      { className: "lgn-wrap" },
+      React.createElement(LLQALgnStory, { brand: appSettings }),
+      React.createElement(
+        "main",
+        { className: "lgn-side" },
+        React.createElement(LLQALgnOrbit, null),
         React.createElement(
-          "h1",
-          {
-            style: {
-              color: c.text,
-              fontSize: 24,
-              margin: "0 0 4px",
-              fontWeight: 800,
+          "div",
+          { ref: lgnCardRef, className: "lgn-card" + (shakeN ? " lgn-shake-" + (shakeN % 2) : ""), onPointerMove: lgnLight },
+          React.createElement("div", { className: "lgn-badge" }, React.createElement("span", { className: "lgn-dot", "aria-hidden": "true" }), "Secure sign-in"),
+          React.createElement("h1", { className: "lgn-title" }, title),
+          React.createElement("p", { className: "lgn-lead" }, lead),
+          React.createElement(
+            "form",
+            {
+              className: "lgn-form",
+              noValidate: true,
+              onSubmit: (e) => {
+                e.preventDefault();
+                lgnSubmit();
+              },
             },
-          },
-          "Let's Learn Quran Academy",
+            React.createElement(LLQALgnWho, {
+              people: lgnPeople,
+              text: whoText,
+              who,
+              loading: dir === null,
+              inputRef: lgnWhoRef,
+              bad: !!error && !who,
+              onText: (t) => {
+                setWhoText(t);
+                if (who) setWho(null);
+                const pid = llqaLgnPid(t);
+                if (pid && t.indexOf("-") >= 0 && !llqaLgnFind(lgnPeople, t).length) lgnPick(llqaLgnParent(pid));
+              },
+              onPick: lgnPick,
+              onClear: lgnClear,
+            }),
+            fields,
+            error ? React.createElement("div", { className: "lgn-err", role: "alert" }, React.createElement("span", null, React.createElement(LLQALgnIcon, { name: "circle-alert", size: 17 })), React.createElement("span", null, error)) : null,
+            lgnNote ? React.createElement("div", { className: "lgn-ok", role: "status" }, lgnNote) : null,
+            React.createElement(
+              "button",
+              { type: "submit", className: "lgn-go", "data-llqa-plain": "", disabled: !!v81.busy },
+              v81.busy ? [React.createElement("span", { key: "s", className: "lgn-spin", "aria-hidden": "true" }), "Signing in\u2026"] : [go, React.createElement(LLQALgnIcon, { key: "a", name: "arrow-right", size: 19 })],
+            ),
+          ),
+          React.createElement(LLQALgnNext, { who }),
+          help,
         ),
         React.createElement(
           "p",
-          {
-            style: {
-              color: c.textSec,
-              fontSize: 12,
-              margin: 0,
-            },
-          },
-          "Secure CRM Portal \xB7 Multi-factor authentication",
+          { className: "lgn-foot" },
+          React.createElement("span", null, React.createElement(LLQALgnIcon, { name: "shield-check", size: 14 }), "Network-bound \u00B7 biometric check \u00B7 audit log"),
+          React.createElement("span", null, "\u00A9 2026 Let's Learn Quran Academy"),
         ),
-      ),
-      step === "role" &&
-        React.createElement(
-          "div",
-          {
-            style: {
-              background: c.bgCard,
-              backdropFilter: "blur(16px)",
-              boxShadow: c.shadow3d,
-              border: "1px solid " + c.border,
-              borderRadius: 14,
-              padding: 24,
-            },
-          },
-          React.createElement(
-            "div",
-            {
-              style: {
-                background: c.successBg,
-                border: "1px solid " + llqaAlpha(c.success, "44"),
-                borderRadius: 8,
-                padding: "8px 12px",
-                marginBottom: 14,
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-              },
-            },
-            React.createElement(Shield, {
-              size: 14,
-              color: c.success,
-            }),
-            React.createElement(
-              "span",
-              {
-                style: {
-                  color: c.success,
-                  fontSize: 10,
-                  fontWeight: 600,
-                },
-              },
-              "Protected by Network Gate + Biometric Verification + Audit Log",
-            ),
-          ),
-          React.createElement(
-            "h3",
-            {
-              style: {
-                color: c.text,
-                fontSize: 14,
-                margin: "0 0 14px",
-                fontWeight: 600,
-              },
-            },
-            "Select Your Role",
-          ),
-          [
-            {
-              id: "superadmin",
-              title: "Super Admin",
-              desc: "Full access · Single password · No restrictions",
-              icon: Shield,
-              col: c.purple,
-            },
-            {
-              id: "teamlead",
-              title: "Team Lead Portal",
-              desc: "Network + Biometric required · Auto-attendance",
-              icon: Users,
-              col: c.accent,
-            },
-            {
-              id: "teacher",
-              title: "Teacher Portal",
-              desc: "Network + Biometric required · Auto-attendance",
-              icon: GraduationCap,
-              col: c.success,
-            },
-            {
-              id: "parent",
-              title: "Parent Portal",
-              desc: "Log in with the Parent ID provided by the academy",
-              icon: Users,
-              col: c.cyan,
-            },
-            ...customRolesList.map((cr) => {
-              const permSummary = cr.people ? cr.people.length + " sign-in" + (cr.people.length === 1 ? "" : "s") + " · password" : "Sign in with your password"; // v81
-              return {
-                id: "custom:" + cr.name,
-                title: cr.name + " (Custom)",
-                desc: permSummary,
-                icon: Users,
-                col: c.warn,
-                _isCustom: true,
-              };
-            }),
-          ].map((r) =>
-            React.createElement(
-              "button",
-              {
-                key: r.id,
-                onClick: () => {
-                  if (r._isCustom) {
-                    setCustomRoleName(r.id.substring(7));
-                    setStep("custom-prompt");
-                  } else {
-                    setStep(r.id);
-                  }
-                },
-                style: {
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 14,
-                  width: "100%",
-                  padding: "14px 16px",
-                  background: c.bgDeep,
-                  border: "1px solid " + c.border,
-                  borderRadius: 10,
-                  cursor: "pointer",
-                  marginBottom: 8,
-                  textAlign: "left",
-                  transition: "all .2s",
-                },
-                onMouseEnter: (e) => {
-                  e.currentTarget.style.borderColor = r.col;
-                  e.currentTarget.style.background = llqaAlpha(r.col, "11");
-                },
-                onMouseLeave: (e) => {
-                  e.currentTarget.style.borderColor = c.border;
-                  e.currentTarget.style.background = c.bgDeep;
-                },
-              },
-              React.createElement(
-                "div",
-                {
-                  style: {
-                    width: 42,
-                    height: 42,
-                    borderRadius: 10,
-                    background: llqaAlpha(r.col, "22"),
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    flexShrink: 0,
-                  },
-                },
-                React.createElement(r.icon, {
-                  size: 20,
-                  color: r.col,
-                }),
-              ),
-              React.createElement(
-                "div",
-                {
-                  style: {
-                    flex: 1,
-                  },
-                },
-                React.createElement(
-                  "div",
-                  {
-                    style: {
-                      color: c.text,
-                      fontSize: 13,
-                      fontWeight: 600,
-                    },
-                  },
-                  r.title,
-                ),
-                React.createElement(
-                  "div",
-                  {
-                    style: {
-                      color: c.textSec,
-                      fontSize: 10,
-                      marginTop: 2,
-                    },
-                  },
-                  r.desc,
-                ),
-              ),
-              React.createElement(ChevronRight, {
-                size: 16,
-                color: c.textMuted,
-              }),
-            ),
-          ),
-        ),
-      step === "superadmin" &&
-        React.createElement(
-          "div",
-          {
-            style: {
-              background: c.bgCard,
-              border: "1px solid " + llqaAlpha(c.purple, "66"),
-              borderRadius: 14,
-              padding: 24,
-            },
-          },
-          React.createElement(
-            "div",
-            {
-              style: {
-                display: "flex",
-                alignItems: "center",
-                gap: 10,
-                marginBottom: 14,
-              },
-            },
-            React.createElement(
-              "button",
-              {
-                onClick: restart,
-                style: {
-                  background: "none",
-                  border: "none",
-                  cursor: "pointer",
-                  color: c.textSec,
-                },
-              },
-              React.createElement(ChevronLeft, {
-                size: 18,
-              }),
-            ),
-            React.createElement(Shield, {
-              size: 18,
-              color: c.purple,
-            }),
-            React.createElement(
-              "h3",
-              {
-                style: {
-                  color: c.text,
-                  fontSize: 15,
-                  margin: 0,
-                  fontWeight: 700,
-                },
-              },
-              "Super Admin Login",
-            ),
-          ),
-          React.createElement(
-            "div",
-            {
-              style: {
-                background: c.purpleBg,
-                borderRadius: 8,
-                padding: "8px 12px",
-                marginBottom: 12,
-                color: c.purple,
-                fontSize: 10,
-              },
-            },
-            llqaOwnerHint(v81),
-          ),
-          React.createElement(LLQAOwnerFields, { v81, v81Set, dir, pwd, setPwd, onEnter: () => (v81.owner === false ? v81SetUp() : tryLogin("superadmin")) }),
-          error &&
-            React.createElement(
-              "div",
-              {
-                style: {
-                  color: c.danger,
-                  fontSize: 11,
-                  marginBottom: 10,
-                },
-              },
-              error,
-            ),
-          React.createElement(
-            Btn,
-            {
-              onClick: () => (v81.owner === false ? v81SetUp() : tryLogin("superadmin")),
-              icon: Shield,
-            },
-            v81.busy ? "Signing in…" : v81.owner === false ? "Set the password and sign in" : "Sign In as Super Admin",
-          ),
-          React.createElement(LLQAOwnerForgot, { v81, setError }),
-        ),
-      step === "teamlead" &&
-        React.createElement(
-          "div",
-          {
-            style: {
-              background: c.bgCard,
-              border: "1px solid " + llqaAlpha(c.accent, "66"),
-              borderRadius: 14,
-              padding: 24,
-            },
-          },
-          React.createElement(
-            "div",
-            {
-              style: {
-                display: "flex",
-                alignItems: "center",
-                gap: 10,
-                marginBottom: 14,
-              },
-            },
-            React.createElement(
-              "button",
-              {
-                onClick: restart,
-                style: {
-                  background: "none",
-                  border: "none",
-                  cursor: "pointer",
-                  color: c.textSec,
-                },
-              },
-              React.createElement(ChevronLeft, {
-                size: 18,
-              }),
-            ),
-            React.createElement(Users, {
-              size: 18,
-              color: c.accent,
-            }),
-            React.createElement(
-              "h3",
-              {
-                style: {
-                  color: c.text,
-                  fontSize: 15,
-                  margin: 0,
-                  fontWeight: 700,
-                },
-              },
-              "Team Lead Portal",
-            ),
-          ),
-          teamLeads.length
-            ? React.createElement(Inp, {
-                label: "Select Team Lead",
-                value: tlName,
-                onChange: setTlName,
-                options: teamLeads,
-              })
-            : llqaNoSignIns("team lead"),
-          React.createElement(LLQASecretField, { label: "Password", value: v81.secret, onChange: (v) => v81Set({ secret: v }), onEnter: () => tryLogin("teamlead") }),
-          error && React.createElement("div", { style: { color: c.danger, fontSize: 11, marginBottom: 10 } }, error),
-          React.createElement(
-            "div",
-            {
-              style: {
-                background: c.accentBg,
-                borderRadius: 8,
-                padding: "8px 12px",
-                marginBottom: 12,
-                color: c.accent,
-                fontSize: 10,
-              },
-            },
-            "Next: Network check \u2192 Biometric \u2192 Auto-attendance",
-          ),
-          React.createElement(
-            Btn,
-            {
-              onClick: () => tryLogin("teamlead"),
-              icon: Users,
-            },
-            "Continue \xB7 Verify Identity",
-          ),
-        ),
-      step === "teacher" &&
-        (() => {
-          const t = teachers.find((x) => String(x.id) === String(teacherId));
-          return React.createElement(
-            "div",
-            {
-              style: {
-                background: c.bgCard,
-                border: "1px solid " + llqaAlpha(c.success, "66"),
-                borderRadius: 14,
-                padding: 24,
-              },
-            },
-            React.createElement(
-              "div",
-              {
-                style: {
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 10,
-                  marginBottom: 14,
-                },
-              },
-              React.createElement(
-                "button",
-                {
-                  onClick: restart,
-                  style: {
-                    background: "none",
-                    border: "none",
-                    cursor: "pointer",
-                    color: c.textSec,
-                  },
-                },
-                React.createElement(ChevronLeft, {
-                  size: 18,
-                }),
-              ),
-              React.createElement(GraduationCap, {
-                size: 18,
-                color: c.success,
-              }),
-              React.createElement(
-                "h3",
-                {
-                  style: {
-                    color: c.text,
-                    fontSize: 15,
-                    margin: 0,
-                    fontWeight: 700,
-                  },
-                },
-                "Teacher Portal",
-              ),
-            ),
-            React.createElement(
-              "div",
-              {
-                style: {
-                  marginBottom: 10,
-                },
-              },
-              React.createElement(
-                "div",
-                {
-                  style: {
-                    color: c.textSec,
-                    fontSize: 10,
-                    marginBottom: 4,
-                    fontWeight: 500,
-                  },
-                },
-                "Select Your Profile",
-              ),
-              React.createElement(
-                LLQASelect, // v70: the CRM's own list
-                {
-                  value: teacherId,
-                  title: "Your name", // v81
-                  placeholder: teachers.length ? "Choose your name" : "No teacher sign-ins yet",
-                  onChange: (e) => setTeacherId(e.target.value),
-                  style: {
-                    width: "100%",
-                    padding: "9px 12px",
-                    background: c.bgInput,
-                    border: "1px solid " + c.border,
-                    borderRadius: 7,
-                    color: c.text,
-                    fontSize: 12,
-                    outline: "none",
-                    boxSizing: "border-box",
-                  },
-                },
-                teachers.map((t) =>
-                  React.createElement(
-                    "option",
-                    {
-                      key: t.id,
-                      value: t.id,
-                    },
-                    t.name,
-                    " (",
-                    t.code,
-                    ") \u2014 ",
-                    t.location,
-                  ),
-                ),
-              ),
-            ),
-            t &&
-              React.createElement(
-                "div",
-                {
-                  style: {
-                    background: t.location === "WFH" ? c.warnBg : c.successBg,
-                    border:
-                      "1px solid " +
-                      llqaAlpha((t.location === "WFH" ? c.warn : c.success), "44"),
-                    borderRadius: 8,
-                    padding: "10px 12px",
-                    marginBottom: 12,
-                  },
-                },
-                React.createElement(
-                  "div",
-                  {
-                    style: {
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 8,
-                      marginBottom: 4,
-                    },
-                  },
-                  React.createElement(Badge, {
-                    text:
-                      t.location === "WFH"
-                        ? "🏠 Work From Home"
-                        : "🏢 On-site (IBA)",
-                    color: t.location === "WFH" ? "warn" : "success",
-                  }),
-                  React.createElement(
-                    "span",
-                    {
-                      style: {
-                        color: c.text,
-                        fontSize: 11,
-                        fontWeight: 600,
-                      },
-                    },
-                    t.name,
-                  ),
-                ),
-                React.createElement(
-                  "div",
-                  {
-                    style: {
-                      color: c.textSec,
-                      fontSize: 10,
-                      lineHeight: 1.5,
-                    },
-                  },
-                  t.location === "WFH"
-                    ? "Security: Academy WiFi OR Home WiFi/Mobile Data with OTP verification + GPS lock + photo capture"
-                    : "Security: Strict — Must be on academy WiFi (LLQA 5G/2G/IBA) + biometric + photo capture",
-                ),
-              ),
-            React.createElement(
-              "div",
-              {
-                style: {
-                  background: c.successBg,
-                  borderRadius: 8,
-                  padding: "8px 12px",
-                  marginBottom: 12,
-                  color: c.success,
-                  fontSize: 10,
-                },
-              },
-              "4 steps: Network \u2192 Biometric (silent photo) \u2192 Audit \u2192 Auto-attendance",
-            ),
-            React.createElement(LLQASecretField, { label: "PIN", pin: true, value: v81.secret, onChange: (v) => v81Set({ secret: v }), onEnter: () => tryLogin("teacher") }),
-            error &&
-              React.createElement(
-                "div",
-                {
-                  style: {
-                    color: c.danger,
-                    fontSize: 11,
-                    marginBottom: 10,
-                  },
-                },
-                error,
-              ),
-            React.createElement(
-              Btn,
-              {
-                onClick: () => tryLogin("teacher"),
-                icon: GraduationCap,
-              },
-              "Continue \xB7 Verify Identity",
-            ),
-          );
-        })(),
-      step === "parent" &&
-        React.createElement(
-          "div",
-          {
-            style: {
-              background: c.bgCard,
-              border: "1px solid " + llqaAlpha(c.cyan, "66"),
-              borderRadius: 14,
-              padding: 24,
-            },
-          },
-          React.createElement(
-            "div",
-            {
-              style: {
-                display: "flex",
-                alignItems: "center",
-                gap: 10,
-                marginBottom: 14,
-              },
-            },
-            React.createElement(
-              "button",
-              {
-                onClick: restart,
-                style: {
-                  background: "none",
-                  border: "none",
-                  cursor: "pointer",
-                  color: c.textSec,
-                },
-              },
-              React.createElement(ChevronLeft, {
-                size: 18,
-              }),
-            ),
-            React.createElement(Users, {
-              size: 18,
-              color: c.cyan,
-            }),
-            React.createElement(
-              "h3",
-              {
-                style: {
-                  color: c.text,
-                  fontSize: 14,
-                  margin: 0,
-                  fontWeight: 600,
-                },
-              },
-              "Parent Portal Login",
-            ),
-          ),
-          React.createElement(
-            "div",
-            {
-              style: {
-                background: c.bgDeep,
-                border: "1px solid " + c.border,
-                borderRadius: 8,
-                padding: "10px 12px",
-                marginBottom: 14,
-                color: c.textSec,
-                fontSize: 11,
-                lineHeight: 1.5,
-              },
-            },
-            "Enter the unique Parent ID provided by the academy. You will see your child\u0027s progress, attendance, invoices, and can send notes to teachers.",
-          ),
-          React.createElement(
-            "label",
-            {
-              style: {
-                display: "block",
-                color: c.textSec,
-                fontSize: 10,
-                marginBottom: 6,
-                fontWeight: 600,
-                textTransform: "uppercase",
-                letterSpacing: 0.5,
-              },
-            },
-            "Parent ID",
-          ),
-          React.createElement("input", {
-            value: parentIdInput,
-            onChange: (e) => setParentIdInput(e.target.value.toUpperCase()),
-            placeholder: "e.g. P-A3F8K",
-            style: {
-              width: "100%",
-              padding: "12px 14px",
-              background: c.bgInput,
-              border: "1px solid " + c.border,
-              borderRadius: 6,
-              color: c.text,
-              fontSize: 14,
-              fontFamily: "monospace",
-              letterSpacing: 1,
-              outline: "none",
-              boxSizing: "border-box",
-              marginBottom: 14,
-              textTransform: "uppercase",
-            },
-            onKeyDown: (e) => {
-              if (e.key === "Enter") v81Login("parent"); // v81
-            },
-          }),
-          React.createElement(LLQASecretField, { label: "PIN", pin: true, value: v81.secret, onChange: (v) => v81Set({ secret: v }), onEnter: () => v81Login("parent") }),
-          React.createElement(
-            "button",
-            {
-              onClick: () => v81Login("parent"), // v81: Parent ID and PIN
-              style: {
-                width: "100%",
-                padding: "12px",
-                background: c.cyanFill,
-                border: "none",
-                borderRadius: 8,
-                color: c.cyanText,
-                fontSize: 13,
-                fontWeight: 600,
-                cursor: "pointer",
-              },
-            },
-            v81.busy ? "Signing in…" : "Enter Parent Portal",
-          ),
-          error
-            ? React.createElement(
-                "div",
-                {
-                  style: {
-                    color: c.danger,
-                    fontSize: 11,
-                    marginTop: 10,
-                    textAlign: "center",
-                  },
-                },
-                error,
-              )
-            : null,
-        ),
-      step === "custom-prompt" &&
-        (() => {
-          const roleRec = customRolesList.find(
-            (r) => r.name === customRoleName,
-          );
-          if (!roleRec) {
-            return React.createElement(
-              "div",
-              {
-                style: {
-                  background: c.bgCard,
-                  border: "1px solid " + llqaAlpha(c.danger, "66"),
-                  borderRadius: 14,
-                  padding: 24,
-                },
-              },
-              React.createElement(
-                "div",
-                {
-                  style: {
-                    color: c.danger,
-                    fontSize: 13,
-                  },
-                },
-                "Role not found.",
-              ),
-              React.createElement(
-                "button",
-                {
-                  onClick: () => setStep("role"),
-                  style: {
-                    marginTop: 10,
-                    background: c.bgDeep,
-                    border: "1px solid " + c.border,
-                    borderRadius: 6,
-                    padding: "6px 12px",
-                    color: c.text,
-                    fontSize: 11,
-                    cursor: "pointer",
-                  },
-                },
-                "Back",
-              ),
-            );
-          }
-          const permList = ["sign-in"]; // v81: what the role opens shows after the sign-in
-          return React.createElement(
-            "div",
-            {
-              style: {
-                background: c.bgCard,
-                border: "1px solid " + llqaAlpha(c.warn, "66"),
-                borderRadius: 14,
-                padding: 24,
-              },
-            },
-            React.createElement(
-              "div",
-              {
-                style: {
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 10,
-                  marginBottom: 14,
-                },
-              },
-              React.createElement(
-                "button",
-                {
-                  onClick: restart,
-                  style: {
-                    background: "none",
-                    border: "none",
-                    cursor: "pointer",
-                    color: c.textSec,
-                  },
-                },
-                React.createElement(ChevronLeft, {
-                  size: 18,
-                }),
-              ),
-              React.createElement(Users, {
-                size: 18,
-                color: c.warn,
-              }),
-              React.createElement(
-                "h3",
-                {
-                  style: {
-                    color: c.text,
-                    fontSize: 14,
-                    margin: 0,
-                    fontWeight: 600,
-                  },
-                },
-                customRoleName + " (Custom Role)",
-              ),
-            ),
-            roleRec.desc
-              ? React.createElement(
-                  "div",
-                  {
-                    style: {
-                      color: c.textSec,
-                      fontSize: 11,
-                      marginBottom: 12,
-                      padding: "8px 10px",
-                      background: c.bgDeep,
-                      borderRadius: 6,
-                      border: "1px solid " + c.border,
-                    },
-                  },
-                  roleRec.desc,
-                )
-              : null,
-            React.createElement(LLQAStaffPick, { role: roleRec, value: v81.stKey, onChange: (k) => v81Set({ stKey: k }) }),
-            React.createElement(LLQASecretField, { label: "Password", value: v81.secret, onChange: (v) => v81Set({ secret: v }), onEnter: () => v81Login("custom") }),
-            false &&             React.createElement(
-              "label",
-              {
-                style: {
-                  display: "block",
-                  color: c.textSec,
-                  fontSize: 10,
-                  marginBottom: 6,
-                  fontWeight: 600,
-                  textTransform: "uppercase",
-                  letterSpacing: 0.5,
-                },
-              },
-              "Your Name",
-            ),
-            false && React.createElement("input", {
-              value: customUserName,
-              onChange: (e) => setCustomUserName(e.target.value),
-              placeholder: "e.g. Ahmed Khan",
-              style: {
-                width: "100%",
-                padding: "10px 12px",
-                background: c.bgInput,
-                border: "1px solid " + c.border,
-                borderRadius: 6,
-                color: c.text,
-                fontSize: 12,
-                outline: "none",
-                boxSizing: "border-box",
-                marginBottom: 14,
-              },
-            }),
-            React.createElement(
-              "button",
-              {
-                disabled: permList.length === 0,
-                onClick: () => v81Login("custom"), // v81
-                style: {
-                  width: "100%",
-                  padding: "12px",
-                  background: permList.length === 0 ? c.bgDeep : c.warnFill,
-                  border: "none",
-                  borderRadius: 8,
-                  color: permList.length === 0 ? c.textMuted : c.warnText,
-                  fontSize: 13,
-                  fontWeight: 600,
-                  cursor: permList.length === 0 ? "not-allowed" : "pointer",
-                  opacity: permList.length === 0 ? 0.5 : 1,
-                },
-              },
-              v81.busy ? "Signing in…" : "Enter Portal",
-            ),
-            error
-              ? React.createElement(
-                  "div",
-                  {
-                    style: {
-                      color: c.danger,
-                      fontSize: 11,
-                      marginTop: 10,
-                      textAlign: "center",
-                    },
-                  },
-                  error,
-                )
-              : null,
-          );
-        })(),
-      React.createElement(
-        "p",
-        {
-          style: {
-            textAlign: "center",
-            color: c.textMuted,
-            fontSize: 9,
-            marginTop: 20,
-          },
-        },
-        "\xA9 2026 LLQA Academy \xB7 Secure CRM v2 \xB7 Network-bound \xB7 Biometric-protected",
       ),
     ),
   );
 };
+
