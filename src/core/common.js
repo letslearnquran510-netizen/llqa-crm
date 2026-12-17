@@ -2815,6 +2815,80 @@ const LLQADesignPick = ({ gl, update, mode }) => {
   );
 };
 
+// v88: Settings > Appearance > Sign-in page — Night, Dawn, or a new one each time the page opens. Saved for everyone;
+// every computer learns it from the sign-in directory (this one at once)
+const LLQA_SIGNIN_LOOKS = [
+  ["night", "Night", "moon", "The academy's night sky: a slow aurora, the gold star and the Bismillah."],
+  ["dawn", "Dawn", "sun", "Light and calm: a soft morning sky and one clean card."],
+  ["rotate", "A new one each time", "repeat", "Every time the page opens, the next one: Night, then Dawn."],
+];
+const llqaSigninOf = (v) => (v === "dawn" || v === "rotate" ? v : "night");
+// a small picture of each: the night with its story and card, the morning with its sun and one card, or the two
+const llqaSigninThumb = (k) => {
+  const box = (key, st) => React.createElement("div", { key, style: { position: "absolute", ...st } });
+  const NIGHT = "radial-gradient(120% 95% at 10% 0%, #1C2566 0%, #0E1436 50%, #070B1F 100%)";
+  const DAWN = "linear-gradient(180deg, #F9F5EE 0%, #EFF4F1 50%, #E5ECF8 100%)";
+  const card = (dark, w, top) => [
+    box("c", { left: "50%", top, bottom: dark ? 9 : 6, width: w, marginLeft: -w / 2, borderRadius: 7, background: dark ? "linear-gradient(160deg, rgba(34,43,102,.92), rgba(14,20,54,.96))" : "#FFFFFF", border: "1px solid " + (dark ? "rgba(255,255,255,.18)" : "#E1E7EF"), boxShadow: dark ? "none" : "0 6px 12px -8px rgba(31,52,89,.5)" }),
+    [0, 1].map((i) => box("f" + i, { left: "50%", top: top + 6 + i * 9, width: w - 12, marginLeft: -(w - 12) / 2, height: 6, borderRadius: 3, background: dark ? "rgba(6,10,34,.65)" : "#EEF2F7", border: "1px solid " + (dark ? "rgba(255,255,255,.14)" : "#D6DEE8") })),
+    box("g", { left: "50%", top: top + 25, width: w - 12, marginLeft: -(w - 12) / 2, height: 8, borderRadius: 3, background: dark ? "linear-gradient(180deg, #F5DFA3, #D6A73A)" : "linear-gradient(180deg, #118A71, #0A5C4C)" }),
+  ];
+  const night = (story) => [
+    box("a1", { left: -16, top: -20, width: 64, height: 64, borderRadius: "50%", background: "radial-gradient(circle, rgba(54,199,156,.45), rgba(54,199,156,0) 65%)" }),
+    box("a2", { right: -22, bottom: -28, width: 76, height: 76, borderRadius: "50%", background: "radial-gradient(circle, rgba(59,104,236,.6), rgba(59,104,236,0) 65%)" }),
+    story ? [box("b", { left: 10, top: 14, width: 18, height: 3, borderRadius: 2, background: "#E5BE62" }), box("h1", { left: 10, top: 23, width: 36, height: 5, borderRadius: 2, background: "#F5F7FF" }), box("h2", { left: 10, top: 31, width: 27, height: 5, borderRadius: 2, background: "linear-gradient(90deg, #F1D592, #7FE3C4)" })] : null,
+  ];
+  const dawn = () => [
+    box("s", { left: "50%", top: -30, width: 100, height: 100, marginLeft: -50, borderRadius: "50%", background: "radial-gradient(circle, rgba(255,214,150,.95), rgba(255,206,150,.4) 40%, rgba(255,196,150,0) 68%)" }),
+    box("m", { left: "50%", top: 5, width: 9, height: 9, marginLeft: -4.5, borderRadius: "50%", background: "#FFFFFF", boxShadow: "0 0 0 1.5px #0E7C66" }),
+  ];
+  const frame = (kids) => React.createElement("div", { style: { position: "relative", height: 64, borderRadius: 8, overflow: "hidden", border: "1px solid " + c.border } }, kids);
+  const half = (key, side, bg, kids) => React.createElement("div", { key, style: { position: "absolute", top: 0, bottom: 0, [side]: 0, width: "50%", overflow: "hidden", background: bg } }, kids);
+  if (k === "night")
+    return frame(React.createElement("div", { style: { position: "absolute", inset: 0, background: NIGHT } }, night(true), React.createElement("div", { style: { position: "absolute", top: 0, bottom: 0, right: 0, width: "52%" } }, card(true, 50, 9))));
+  if (k === "dawn") return frame(React.createElement("div", { style: { position: "absolute", inset: 0, background: DAWN } }, dawn(), card(false, 54, 18)));
+  return frame([
+    half("n", "left", NIGHT, [night(false), card(true, 40, 12)]),
+    half("d", "right", DAWN, [dawn(), card(false, 40, 18)]),
+    box("line", { left: "50%", top: 0, bottom: 0, width: 1, marginLeft: -0.5, background: "rgba(255,255,255,.7)" }),
+    React.createElement(
+      "div",
+      { key: "r", style: { position: "absolute", left: "50%", top: "50%", width: 22, height: 22, margin: "-11px 0 0 -11px", borderRadius: 11, display: "flex", alignItems: "center", justifyContent: "center", background: "#FFFFFF", color: "#0F1A2E", boxShadow: "0 2px 6px rgba(10,20,35,.35)" } },
+      React.createElement(llqaIcon("repeat"), { size: 12, color: "#0F1A2E" }),
+    ),
+  ]);
+};
+const LLQASigninPick = ({ value, update }) => {
+  const cur = llqaSigninOf(value);
+  const pick = (k) => () => {
+    if (k === cur) return;
+    update("signin", k);
+    // this computer's sign-in page follows at once (the others when the sign-in directory says so, in a few seconds)
+    try {
+      if (typeof llqaLgnLookLearn === "function") {
+        const o = llqaLgnLookGet();
+        llqaLgnLookLearn(k, o.mode === "rotate" ? o.last : o.mode);
+      }
+    } catch (e) {}
+    try {
+      llqaDirSoon(1500);
+    } catch (e) {}
+  };
+  const name = (I, t) => React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 6, marginTop: 8, fontSize: 12, fontWeight: 700, color: c.text } }, React.createElement(I, { size: 13, color: c.textSec }), t);
+  const note = (t) => React.createElement("div", { style: { fontSize: 10.5, color: c.textSec, marginTop: 2, lineHeight: 1.4, paddingRight: 22 } }, t);
+  const on = LLQA_SIGNIN_LOOKS.find((x) => x[0] === cur);
+  return React.createElement(
+    "div",
+    null,
+    React.createElement(
+      "div",
+      { style: { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(190px, 100%), 1fr))", gap: 10 } },
+      LLQA_SIGNIN_LOOKS.map(([k, l, ic, h]) => llqaChoice(k, cur === k, pick(k), [React.createElement("div", { key: "t" }, llqaSigninThumb(k)), React.createElement("div", { key: "l" }, name(llqaIcon(ic), l)), React.createElement("div", { key: "h" }, note(h))])),
+    ),
+    React.createElement("div", { "aria-live": "polite", style: { fontSize: 10.5, color: c.textSec, marginTop: 8 } }, cur === "rotate" ? "A new one each time, for everyone: Night, then Dawn, then Night\u2026" : on[1] + " is on for everyone."),
+  );
+};
+
 const LLQAAppearance = ({ settings, update, setTheme }) => {
   const s = settings || {};
   const theme = s.theme || "dark";
@@ -2853,6 +2927,13 @@ const LLQAAppearance = ({ settings, update, setTheme }) => {
       "Design",
       "For everyone: how the whole CRM looks, on every screen and every computer. Saved and applied as soon as you choose.",
       React.createElement(LLQADesignPick, { gl, update, mode: used }),
+    ),
+    // v88: the sign-in page — Night, Dawn, or a new one each time it opens
+    row(
+      "signin",
+      "Sign-in page",
+      "For everyone: the page people sign in on, on every computer (there, the next time it opens).",
+      React.createElement(LLQASigninPick, { value: s.signin, update }),
     ),
     row(
       "mode",
@@ -11941,6 +12022,9 @@ const llqaSignIn = async (key, secret, what) => {
 // sign out: what is waiting is sent first (a few seconds at most), this person's copy goes, the page starts again
 const llqaSignOutAll = async () => {
   try {
+    window.__llqaLeaving = true; // v88
+  } catch (e) {}
+  try {
     await Promise.race([LLQAQuick.save(), new Promise((r) => setTimeout(r, 1500))]); // v82: the locked copy brought up to date
   } catch (e) {}
   try {
@@ -12604,9 +12688,10 @@ const llqaDirectoryOf = (accounts, ctx) => {
   const set = (ctx && ctx.appSettings) || {};
   const logo = String(set.logoDataUrl || "");
   out.brand = logo && logo.length < 300000 ? { logoDataUrl: logo, logoBg: set.logoBg || "", logoFit: set.logoFit || "" } : null;
+  out.signin = ["night", "dawn", "rotate"].indexOf(set.signin) >= 0 ? set.signin : null; // v88: the sign-in page's design
   return out;
 };
-const LLQA_DIR_KEYS = ["admins", "teamLeads", "teachers", "staff", "brand"];
+const LLQA_DIR_KEYS = ["admins", "teamLeads", "teachers", "staff", "brand", "signin"];
 // the sign-in names again soon after a sign-in is made or switched off/on, and while the lists are still loading after
 // a sign-in — not only at the next 10-second round (a person made just before the office signs out is on the list)
 let llqaDirTimer = null;
