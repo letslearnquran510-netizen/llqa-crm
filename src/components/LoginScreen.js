@@ -537,6 +537,185 @@ const LLQALgnNext = ({ who }) => {
   );
 };
 
+/* ---------- v88: a second sign-in page, Dawn — and the academy's choice between them ----------
+   Night (v87) stays as it is. Dawn is its opposite: light and calm, one centred column — the academy's name in a
+   serif, one clean card on a soft morning sky with the sun rising behind it. The academy chooses in Settings →
+   Appearance → Sign-in page: Night, Dawn, or a new one each time the page opens; the choice reaches every computer
+   through the sign-in directory (readable before a sign-in), and each computer remembers it so the page opens
+   straight in the chosen design. */
+const LLQA_LGN_LOOKS = ["night", "dawn"];
+const LLQA_LGN_LOOK_KEY = "llqa_signin_look_v1";
+const llqaLgnLookGet = () => {
+  try {
+    const o = JSON.parse(localStorage.getItem(LLQA_LGN_LOOK_KEY) || "{}") || {};
+    return { mode: o.mode === "rotate" || LLQA_LGN_LOOKS.indexOf(o.mode) >= 0 ? o.mode : "night", last: LLQA_LGN_LOOKS.indexOf(o.last) >= 0 ? o.last : "" };
+  } catch (e) {
+    return { mode: "night", last: "" };
+  }
+};
+const llqaLgnLookPut = (mode, last) => {
+  try {
+    localStorage.setItem(LLQA_LGN_LOOK_KEY, JSON.stringify({ mode, last }));
+  } catch (e) {}
+};
+// the design this page opens in: the chosen one, or (a new one each time) the one after the last shown here
+const llqaLgnLookStart = () => {
+  const o = llqaLgnLookGet();
+  if (o.mode !== "rotate") return o.mode;
+  // signing out: the page is about to start again, and that opening is the one that gets the next design
+  if (window.__llqaLeaving) return o.last || "night";
+  const next = LLQA_LGN_LOOKS[(LLQA_LGN_LOOKS.indexOf(o.last) + 1) % LLQA_LGN_LOOKS.length];
+  llqaLgnLookPut("rotate", next);
+  return next;
+};
+// the academy's choice, as the sign-in directory says (or as Settings just saved it): remembered on this computer; the
+// page shown now changes only to a chosen design (a new one each time starts from the next opening)
+const llqaLgnLookLearn = (mode, shown) => {
+  if (mode !== "rotate" && LLQA_LGN_LOOKS.indexOf(mode) < 0) return shown;
+  const o = llqaLgnLookGet();
+  if (mode === "rotate") {
+    if (o.mode !== "rotate") llqaLgnLookPut("rotate", shown || "night");
+    return shown;
+  }
+  if (o.mode !== mode || o.last !== mode) llqaLgnLookPut(mode, mode);
+  return mode;
+};
+const LLQA_LGN_DAWN_CSS = `
+#llqa-login.lgn-dawn{position:relative;min-height:100vh;min-height:100dvh;overflow:hidden;isolation:isolate;color:#0F1A2E;background:#F4F1EA;font-family:var(--font);-webkit-font-smoothing:antialiased}
+#llqa-login.lgn-dawn *,#llqa-login.lgn-dawn *::before,#llqa-login.lgn-dawn *::after{box-sizing:border-box}
+#llqa-login .lgn-dbg{position:fixed;inset:0;z-index:-1;overflow:hidden;pointer-events:none;background:linear-gradient(180deg,#F9F5EE 0%,#EFF4F1 50%,#E5ECF8 100%)}
+#llqa-login .lgn-dbg i{position:absolute;display:block;border-radius:50%}
+#llqa-login .lgn-d1{width:70vmax;height:70vmax;right:-24vmax;top:-30vmax;background:radial-gradient(circle,rgba(250,200,140,.55),rgba(250,200,140,0) 62%);animation:lgnDawnA 30s ease-in-out infinite alternate}
+#llqa-login .lgn-d2{width:64vmax;height:64vmax;left:-26vmax;top:8vmax;background:radial-gradient(circle,rgba(110,214,184,.42),rgba(110,214,184,0) 62%);animation:lgnDawnB 34s ease-in-out infinite alternate}
+#llqa-login .lgn-d3{width:72vmax;height:72vmax;right:-20vmax;bottom:-40vmax;background:radial-gradient(circle,rgba(132,172,245,.42),rgba(132,172,245,0) 62%);animation:lgnDawnA 38s ease-in-out infinite alternate-reverse}
+#llqa-login .lgn-d4{width:36vmax;height:36vmax;left:22vmax;bottom:-16vmax;background:radial-gradient(circle,rgba(200,180,245,.34),rgba(200,180,245,0) 64%);animation:lgnDawnB 28s ease-in-out infinite alternate-reverse}
+@keyframes lgnDawnA{from{transform:translate3d(0,0,0) scale(1)}to{transform:translate3d(-7vmax,5vmax,0) scale(1.1)}}
+@keyframes lgnDawnB{from{transform:translate3d(0,0,0) scale(1.06)}to{transform:translate3d(6vmax,-5vmax,0) scale(.94)}}
+#llqa-login .lgn-dwrap{position:relative;min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;padding:36px 16px 24px}
+#llqa-login .lgn-dsunw{position:absolute;left:50%;top:37px;width:0;height:0;pointer-events:none;z-index:-1;animation:lgnSunrise 2.2s cubic-bezier(.2,.8,.2,1) both}
+#llqa-login .lgn-dsun{position:absolute;left:-310px;top:-310px;width:620px;height:620px;border-radius:50%;background:radial-gradient(circle at 50% 50%,rgba(255,226,170,.95) 0%,rgba(255,206,150,.55) 26%,rgba(255,196,150,.18) 48%,rgba(255,196,150,0) 66%);animation:lgnSunFloat 12s ease-in-out infinite alternate}
+@keyframes lgnSunrise{from{transform:translateY(140px) scale(.85);opacity:0}to{transform:none;opacity:1}}
+@keyframes lgnSunFloat{from{transform:translateY(0)}to{transform:translateY(-14px)}}
+#llqa-login .lgn-drings{position:absolute;left:50%;top:37px;width:0;height:0;pointer-events:none;z-index:-1}
+#llqa-login .lgn-drings b{position:absolute;left:-320px;top:-320px;width:640px;height:640px;border-radius:50%;border:1px solid rgba(201,149,43,.32);opacity:0;animation:lgnRipple 9s cubic-bezier(.2,.6,.3,1) infinite}
+#llqa-login .lgn-drings b:nth-child(2){animation-delay:3s}
+#llqa-login .lgn-drings b:nth-child(3){animation-delay:6s}
+@keyframes lgnRipple{0%{transform:scale(.55);opacity:0}18%{opacity:.9}100%{transform:scale(1.55);opacity:0}}
+#llqa-login .lgn-dbism{position:relative;z-index:1;font-family:"Amiri Quran","Amiri","Scheherazade New","Noto Naskh Arabic","Traditional Arabic",serif;font-size:21px;line-height:1.6;color:#7A5518;animation:lgnDUp .9s cubic-bezier(.2,.8,.2,1) both}
+#llqa-login .lgn-dbrand{position:relative;display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center;animation:lgnDUp .9s .06s cubic-bezier(.2,.8,.2,1) both}
+#llqa-login .lgn-dmark{position:relative;width:74px;height:74px;border-radius:50%;display:grid;place-items:center}
+#llqa-login .lgn-dmark::before{content:"";position:absolute;inset:0;border-radius:50%;background:conic-gradient(from 0deg,#0E7C66,#E5BE62,#7FD8BE,#8EB8F5,#0E7C66);animation:lgnSpinD 8s linear infinite}
+#llqa-login .lgn-dmark::after{content:"";position:absolute;inset:3px;border-radius:50%;background:#FFFFFF;box-shadow:0 10px 24px -10px rgba(31,52,89,.45)}
+#llqa-login .lgn-dmark > *{position:relative;z-index:1;max-width:46px;max-height:46px}
+#llqa-login .lgn-dmark img{border-radius:10px}
+@keyframes lgnSpinD{to{transform:rotate(360deg)}}
+#llqa-login .lgn-dname{font-family:"Fraunces",Georgia,"Times New Roman",serif;font-size:23px;font-weight:600;letter-spacing:-.01em;color:#0F1A2E;line-height:1.15}
+#llqa-login .lgn-dsmall{margin-top:4px;color:#4A5873;font-size:11.5px;font-weight:600;letter-spacing:.2em;text-transform:uppercase}
+#llqa-login .lgn-dside{width:100%;display:flex;flex-direction:column;align-items:center;gap:16px;animation:lgnDUp 1s .14s cubic-bezier(.16,1,.3,1) both}
+@keyframes lgnDUp{from{opacity:0;transform:translateY(22px) scale(.985)}to{opacity:1;transform:none}}
+#llqa-login.lgn-dawn .lgn-card{position:relative;width:100%;max-width:440px;padding:36px 34px 30px;border-radius:28px;background:rgba(255,255,255,.78);border:1px solid rgba(255,255,255,.95);box-shadow:inset 0 1px 0 #FFFFFF,0 34px 70px -34px rgba(31,52,89,.42),0 10px 26px -14px rgba(31,52,89,.16);-webkit-backdrop-filter:blur(22px) saturate(160%);backdrop-filter:blur(22px) saturate(160%)}
+#llqa-login.lgn-dawn .lgn-card::before{content:"";position:absolute;left:34px;right:34px;top:0;height:2px;border-radius:0 0 2px 2px;background:linear-gradient(90deg,transparent,#E5BE62 25%,#0E7C66 75%,transparent);opacity:.75}
+#llqa-login.lgn-dawn .lgn-card > .lgn-title,#llqa-login.lgn-dawn .lgn-card > .lgn-lead,#llqa-login.lgn-dawn .lgn-card > .lgn-form{animation:lgnDUp .8s .26s cubic-bezier(.16,1,.3,1) both}
+#llqa-login.lgn-dawn .lgn-card > .lgn-lead{animation-delay:.34s}
+#llqa-login.lgn-dawn .lgn-card > .lgn-form{animation-delay:.42s}
+#llqa-login.lgn-dawn .lgn-shake-0{animation:lgnShakeA .45s cubic-bezier(.36,.07,.19,.97) both}
+#llqa-login.lgn-dawn .lgn-shake-1{animation:lgnShakeB .45s cubic-bezier(.36,.07,.19,.97) both}
+@keyframes lgnShakeA{10%,90%{transform:translateX(-1px)}20%,80%{transform:translateX(2px)}30%,50%,70%{transform:translateX(-5px)}40%,60%{transform:translateX(5px)}}
+@keyframes lgnShakeB{10%,90%{transform:translateX(-1px)}20%,80%{transform:translateX(2px)}30%,50%,70%{transform:translateX(-5px)}40%,60%{transform:translateX(5px)}}
+#llqa-login.lgn-dawn .lgn-title{margin:0 0 6px;font-family:"Fraunces",Georgia,"Times New Roman",serif;font-size:34px;line-height:1.12;font-weight:600;letter-spacing:-.015em;color:#0F1A2E;overflow-wrap:anywhere}
+#llqa-login.lgn-dawn .lgn-lead{margin:0 0 24px;color:#4A5873;font-size:15px;line-height:1.55}
+#llqa-login.lgn-dawn .lgn-form{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;margin:0}
+#llqa-login.lgn-dawn .lgn-who{position:relative}
+#llqa-login.lgn-dawn .lgn-field{position:relative;display:flex;align-items:center;gap:10px;height:58px;padding:0 12px 0 14px;border-radius:16px;background:#FFFFFF;border:1px solid #D6DEE8;box-shadow:0 1px 2px rgba(31,52,89,.05);transition:border-color .2s,box-shadow .25s;cursor:text}
+#llqa-login.lgn-dawn .lgn-field:hover{border-color:#B9C6D6}
+#llqa-login.lgn-dawn .lgn-field:focus-within{border-color:#0E7C66;box-shadow:0 0 0 4px rgba(14,124,102,.14),0 8px 22px -14px rgba(14,124,102,.55)}
+#llqa-login.lgn-dawn .lgn-field.is-bad{border-color:#E11D48}
+#llqa-login.lgn-dawn .lgn-ic{flex:none;display:grid;place-items:center;width:22px;color:#7A869C;transition:color .2s}
+#llqa-login.lgn-dawn .lgn-field:focus-within .lgn-ic{color:#0E7C66}
+#llqa-login.lgn-dawn .lgn-field input{flex:1 1 0;width:0 !important;min-width:0;height:100% !important;margin:0 !important;padding:21px 0 5px !important;border:0 !important;border-radius:0 !important;outline:0 !important;background:transparent !important;background-color:transparent !important;box-shadow:none !important;color:#0F1A2E !important;-webkit-text-fill-color:#0F1A2E;caret-color:#0E7C66;font:500 15.5px/1.2 var(--font) !important;text-overflow:ellipsis;transition:none !important}
+#llqa-login.lgn-dawn .lgn-field input:-webkit-autofill{-webkit-box-shadow:0 0 0 40px #FFFFFF inset !important;-webkit-text-fill-color:#0F1A2E}
+#llqa-login.lgn-dawn .lgn-field label{position:absolute;left:46px;top:50%;transform:translateY(-50%);color:#5B6880;font-size:15px;font-weight:500;pointer-events:none;white-space:nowrap;transition:top .18s ease,font-size .18s ease,color .18s ease}
+#llqa-login.lgn-dawn .lgn-field.is-up label,#llqa-login.lgn-dawn .lgn-field:focus-within label{top:15px;font-size:11.5px;letter-spacing:.3px;color:#5B6880}
+#llqa-login.lgn-dawn .lgn-field:focus-within label{color:#0B6A57}
+#llqa-login.lgn-dawn .lgn-ava{flex:none;display:grid;place-items:center;width:30px;height:30px;border-radius:50%;color:#0F1A2E;font-size:12px;font-weight:800}
+#llqa-login.lgn-dawn .lgn-t0{background:#BFEBDD}#llqa-login.lgn-dawn .lgn-t1{background:#CFDCFB}#llqa-login.lgn-dawn .lgn-t2{background:#F6E2B4}#llqa-login.lgn-dawn .lgn-t3{background:#E2D6FA}#llqa-login.lgn-dawn .lgn-t4{background:#FBD5CF}#llqa-login.lgn-dawn .lgn-t5{background:#CDEFF6}
+#llqa-login.lgn-dawn .lgn-tag{flex:none;max-width:38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:5px 10px;border-radius:999px;background:rgba(14,124,102,.09);border:1px solid rgba(14,124,102,.26);color:#0B5F4F;font-size:11.5px;font-weight:600}
+@media (max-width:420px){#llqa-login.lgn-dawn .lgn-tag{max-width:31%}}
+#llqa-login.lgn-dawn .lgn-x,#llqa-login.lgn-dawn .lgn-eye{flex:none;display:grid;place-items:center;width:34px;height:34px;padding:0;border:0;border-radius:50%;background:transparent;color:#5B6880;cursor:pointer;transition:background-color .2s,color .2s}
+#llqa-login.lgn-dawn .lgn-x:hover,#llqa-login.lgn-dawn .lgn-eye:hover{background:#EEF2F7;color:#0F1A2E}
+#llqa-login.lgn-dawn .lgn-x:focus-visible,#llqa-login.lgn-dawn .lgn-eye:focus-visible,#llqa-login.lgn-dawn .lgn-link:focus-visible{outline:2px solid #0E7C66;outline-offset:2px}
+#llqa-login.lgn-dawn .lgn-list{position:absolute;z-index:6;left:0;right:0;top:calc(100% + 8px);max-height:300px;overflow:auto;margin:0;padding:6px;list-style:none;border-radius:18px;background:#FFFFFF;border:1px solid #E1E7EF;box-shadow:0 26px 50px -22px rgba(31,52,89,.42);scrollbar-width:thin;animation:lgnDDrop .18s ease both}
+@keyframes lgnDDrop{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+#llqa-login.lgn-dawn .lgn-opt{display:flex;align-items:center;gap:12px;padding:9px 10px;border-radius:12px;color:#0F1A2E;cursor:pointer}
+#llqa-login.lgn-dawn .lgn-opt[aria-selected="true"]{background:#F0F4F8}
+#llqa-login.lgn-dawn .lgn-opt b{display:block;font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#llqa-login.lgn-dawn .lgn-opt small{display:block;margin-top:2px;color:#5B6880;font-size:12px}
+#llqa-login.lgn-dawn .lgn-opt > div{min-width:0}
+#llqa-login.lgn-dawn .lgn-empty{padding:12px;color:#4A5873;font-size:13px;line-height:1.45}
+#llqa-login.lgn-dawn .lgn-pin-top{display:flex;align-items:center;justify-content:space-between;margin:0 2px 8px;color:#334155;font-size:12.5px;font-weight:600;letter-spacing:.3px}
+#llqa-login.lgn-dawn .lgn-pin-top .lgn-eye{width:30px;height:30px}
+#llqa-login.lgn-dawn .lgn-pin{position:relative;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px}
+#llqa-login.lgn-dawn .lgn-pin-box{height:58px;border-radius:14px;display:grid;place-items:center;background:#FFFFFF;border:1px solid #D6DEE8;color:#0F1A2E;font:700 22px/1 var(--font);transition:border-color .2s,box-shadow .2s,transform .2s}
+#llqa-login.lgn-dawn .lgn-pin-box.is-on{border-color:rgba(14,124,102,.55);transform:translateY(-1px)}
+#llqa-login.lgn-dawn .lgn-pin-box.is-on span{animation:lgnDPop .22s ease both}
+@keyframes lgnDPop{from{transform:scale(.4);opacity:0}to{transform:none;opacity:1}}
+#llqa-login.lgn-dawn .lgn-pin.is-focus .lgn-pin-box.is-cur{border-color:#0E7C66;box-shadow:0 0 0 4px rgba(14,124,102,.14)}
+#llqa-login.lgn-dawn .lgn-pin.is-focus .lgn-pin-box.is-cur::after{content:"";width:2px;height:24px;background:#0E7C66;animation:lgnDBlink 1s steps(1) infinite}
+@keyframes lgnDBlink{50%{opacity:0}}
+#llqa-login.lgn-dawn .lgn-pin input{position:absolute;inset:0;width:100% !important;height:100% !important;margin:0 !important;padding:0 !important;opacity:0 !important;border:0 !important;background:transparent !important;box-shadow:none !important;color:transparent !important;caret-color:transparent;font-size:16px !important;cursor:text}
+@media (max-width:400px){#llqa-login.lgn-dawn .lgn-pin{gap:7px}#llqa-login.lgn-dawn .lgn-pin-box{height:52px}}
+#llqa-login.lgn-dawn .lgn-caps{display:flex;align-items:center;gap:6px;margin:-6px 2px 0;color:#8A6420;font-size:12.5px;font-weight:600}
+#llqa-login.lgn-dawn .lgn-err{display:flex;align-items:flex-start;gap:10px;padding:11px 13px;border-radius:14px;background:#FEF2F2;border:1px solid #FECACA;color:#9F1239;font-size:13.5px;line-height:1.45;animation:lgnDDrop .25s ease both}
+#llqa-login.lgn-dawn .lgn-err span:first-child{flex:none;margin-top:1px;color:#E11D48}
+#llqa-login.lgn-dawn .lgn-ok{padding:11px 13px;border-radius:14px;background:#ECFDF5;border:1px solid #A7F3D0;color:#065F46;font-size:13.5px;line-height:1.45}
+#llqa-login.lgn-dawn .lgn-go{position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;gap:10px;width:100%;height:56px;margin:4px 0 0;padding:0 18px;border:0;border-radius:16px;cursor:pointer;color:#FFFFFF;font:700 16px/1 var(--font);letter-spacing:.2px;background:linear-gradient(180deg,#118A71 0%,#0D6E5B 55%,#0A5C4C 100%);box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 14px 30px -14px rgba(13,110,91,.8);transition:transform .22s cubic-bezier(.2,.8,.2,1),box-shadow .25s,filter .2s}
+#llqa-login.lgn-dawn .lgn-go::after{content:"";position:absolute;inset:0;background:linear-gradient(105deg,transparent 35%,rgba(255,255,255,.32) 50%,transparent 65%);transform:translateX(-120%);transition:transform .85s cubic-bezier(.2,.8,.2,1);pointer-events:none}
+#llqa-login.lgn-dawn .lgn-go:hover:not(:disabled){transform:translateY(-1px);box-shadow:inset 0 1px 0 rgba(255,255,255,.3),0 20px 36px -14px rgba(13,110,91,.85)}
+#llqa-login.lgn-dawn .lgn-go:hover:not(:disabled)::after{transform:translateX(120%)}
+#llqa-login.lgn-dawn .lgn-go:active:not(:disabled){transform:scale(.985)}
+#llqa-login.lgn-dawn .lgn-go:disabled{cursor:progress;filter:saturate(.75)}
+#llqa-login.lgn-dawn .lgn-go:focus-visible{outline:2px solid #0F1A2E;outline-offset:3px}
+#llqa-login.lgn-dawn .lgn-go svg{transition:transform .25s}
+#llqa-login.lgn-dawn .lgn-go:hover:not(:disabled) svg{transform:translateX(3px)}
+#llqa-login.lgn-dawn .lgn-spin{width:18px;height:18px;border-radius:50%;border:2.5px solid rgba(255,255,255,.35);border-top-color:#FFFFFF;animation:lgnSpinD .8s linear infinite}
+#llqa-login.lgn-dawn .lgn-next{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:16px 0 0;color:#4A5873;font-size:12.5px}
+#llqa-login.lgn-dawn .lgn-step{display:inline-flex;align-items:center;gap:5px;padding:5px 9px;border-radius:999px;background:#F1F5F9;border:1px solid #E2E8F0;color:#334155;font-size:12px}
+#llqa-login.lgn-dawn .lgn-step svg{color:#0E7C66}
+#llqa-login.lgn-dawn .lgn-sep{color:#475569}
+#llqa-login.lgn-dawn .lgn-help{margin:16px 0 0;color:#4A5873;font-size:13px;line-height:1.5}
+#llqa-login.lgn-dawn .lgn-link{padding:0;border:0;background:none;color:#0B6A57;font:inherit;font-weight:600;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+#llqa-login.lgn-dawn .lgn-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px 12px;margin:0;color:#334155;font-size:12px;text-align:center}
+#llqa-login.lgn-dawn .lgn-foot span{display:inline-flex;align-items:center;gap:6px}
+#llqa-login.lgn-dawn .lgn-foot svg{color:#0E7C66}
+@media (max-width:480px){#llqa-login.lgn-dawn .lgn-card{padding:28px 20px 22px;border-radius:24px}#llqa-login.lgn-dawn .lgn-title{font-size:30px}#llqa-login .lgn-dname{font-size:21px}#llqa-login .lgn-dsun{left:-230px;top:-230px;width:460px;height:460px}#llqa-login .lgn-drings b{left:-240px;top:-240px;width:480px;height:480px}}
+@media (max-height:780px){#llqa-login .lgn-dwrap{gap:14px;padding:22px 16px 18px}#llqa-login .lgn-dsunw,#llqa-login .lgn-drings{top:50%}#llqa-login .lgn-dbrand{flex-direction:row;gap:12px;text-align:left}#llqa-login .lgn-dmark{width:52px;height:52px}#llqa-login .lgn-dmark > *{max-width:32px;max-height:32px}#llqa-login .lgn-dname{font-size:20px}#llqa-login .lgn-dbism{font-size:19px;line-height:1.4}#llqa-login.lgn-dawn .lgn-card{padding-top:28px;padding-bottom:24px}#llqa-login.lgn-dawn .lgn-lead{margin-bottom:18px}}
+@media (prefers-reduced-motion:reduce){#llqa-login.lgn-dawn *,#llqa-login.lgn-dawn *::before,#llqa-login.lgn-dawn *::after{animation:none !important;transition:none !important}}
+`;
+// Dawn's sky: four soft lights drifting (the sun rises behind the academy's mark, its light spreading in rings)
+const LLQALgnDawnSky = React.memo(() =>
+  React.createElement(
+    "div",
+    { className: "lgn-dbg", "aria-hidden": "true" },
+    ["lgn-d1", "lgn-d2", "lgn-d3", "lgn-d4"].map((k) => React.createElement("i", { key: k, className: k })),
+  ),
+);
+// Dawn's mark: the academy's logo (or the gold star) in a white disc, a ring of the academy's colors turning around it
+const LLQALgnDawnMark = ({ brand }) =>
+  React.createElement(
+    "div",
+    { className: "lgn-dmark" },
+    brand && brand.logoDataUrl
+      ? React.createElement("img", { src: brand.logoDataUrl, alt: "", style: { objectFit: brand.logoFit === "cover" ? "cover" : "contain", background: brand.logoBg || "transparent" } })
+      : React.createElement(
+          "svg",
+          { width: 40, height: 40, viewBox: "0 0 40 40", "aria-hidden": "true" },
+          React.createElement("defs", null, React.createElement("linearGradient", { id: "lgn-dgold", x1: 0, y1: 0, x2: 1, y2: 1 }, React.createElement("stop", { offset: "0", stopColor: "#E8C46D" }), React.createElement("stop", { offset: "1", stopColor: "#A97A1F" }))),
+          React.createElement("polygon", { points: llqaLgnStar(20, 18), fill: "url(#lgn-dgold)" }),
+          React.createElement("polygon", { points: llqaLgnStar(20, 11.5), fill: "none", stroke: "#FFFFFF", strokeWidth: 1.4, strokeLinejoin: "round" }),
+          React.createElement("circle", { cx: 20, cy: 20, r: 3.2, fill: "#0E7C66" }),
+        ),
+  );
+
 const LoginScreen = ({
   onLogin,
   teachers: llqaTeachers0,
@@ -580,6 +759,24 @@ const LoginScreen = ({
   const lgnSecRef = React.useRef(null);
   const lgnCardRef = React.useRef(null);
   const lgnRaf = React.useRef(0);
+  // v88: the page's design — Night or Dawn — as this computer remembers the academy's choice (a new one each time: the
+  // one after the last shown here), then as the sign-in directory says
+  const [lgnLook, setLgnLook] = useState(llqaLgnLookStart);
+  React.useEffect(() => {
+    if (dir && dir.signin) setLgnLook((cur) => llqaLgnLookLearn(dir.signin, cur));
+  }, [dir && dir.signin]);
+  // Dawn's serif: only the one weight it uses
+  React.useEffect(() => {
+    if (lgnLook !== "dawn") return;
+    try {
+      if (document.getElementById("llqa-font-dawn")) return;
+      const l = document.createElement("link");
+      l.id = "llqa-font-dawn";
+      l.rel = "stylesheet";
+      l.href = "https://fonts.googleapis.com/css2?family=Fraunces:wght@600&display=swap";
+      document.head.appendChild(l);
+    } catch (e) {}
+  }, [lgnLook]);
   React.useEffect(() => {
     if (!error) return;
     setShakeN((n) => n + 1);
@@ -1090,71 +1287,92 @@ const LoginScreen = ({
     : pinKind
       ? [React.createElement(LLQALgnPinField, { key: "pin", value: secret, onChange: setSecret, inputRef: lgnSecRef })]
       : [React.createElement(LLQALgnPass, { key: "pw", id: "lgn-pass", label: who ? "Password" : "Password or PIN", value: secret, onChange: setSecret, inputRef: lgnSecRef })];
+  // v88: the card is the same in both designs; around it, Night (as v87 made it) or Dawn
+  const lgnDawn = lgnLook === "dawn";
+  const lgnCard = React.createElement(
+    "div",
+    { ref: lgnCardRef, className: "lgn-card" + (shakeN ? " lgn-shake-" + (shakeN % 2) : ""), onPointerMove: lgnDawn ? undefined : lgnLight },
+    lgnDawn ? null : React.createElement("div", { className: "lgn-badge" }, React.createElement("span", { className: "lgn-dot", "aria-hidden": "true" }), "Secure sign-in"),
+    React.createElement("h1", { className: "lgn-title" }, title),
+    React.createElement("p", { className: "lgn-lead" }, lead),
+    React.createElement(
+      "form",
+      {
+        className: "lgn-form",
+        noValidate: true,
+        onSubmit: (e) => {
+          e.preventDefault();
+          lgnSubmit();
+        },
+      },
+      React.createElement(LLQALgnWho, {
+        people: lgnPeople,
+        text: whoText,
+        who,
+        loading: dir === null,
+        inputRef: lgnWhoRef,
+        bad: !!error && !who,
+        onText: (t) => {
+          setWhoText(t);
+          if (who) setWho(null);
+          const pid = llqaLgnPid(t);
+          if (pid && t.indexOf("-") >= 0 && !llqaLgnFind(lgnPeople, t).length) lgnPick(llqaLgnParent(pid));
+        },
+        onPick: lgnPick,
+        onClear: lgnClear,
+      }),
+      fields,
+      error ? React.createElement("div", { className: "lgn-err", role: "alert" }, React.createElement("span", null, React.createElement(LLQALgnIcon, { name: "circle-alert", size: 17 })), React.createElement("span", null, error)) : null,
+      lgnNote ? React.createElement("div", { className: "lgn-ok", role: "status" }, lgnNote) : null,
+      React.createElement(
+        "button",
+        { type: "submit", className: "lgn-go", "data-llqa-plain": "", disabled: !!v81.busy },
+        v81.busy ? [React.createElement("span", { key: "s", className: "lgn-spin", "aria-hidden": "true" }), "Signing in\u2026"] : [go, React.createElement(LLQALgnIcon, { key: "a", name: "arrow-right", size: 19 })],
+      ),
+    ),
+    React.createElement(LLQALgnNext, { who }),
+    help,
+  );
+  const lgnFoot = React.createElement(
+    "p",
+    { className: "lgn-foot" },
+    React.createElement("span", null, React.createElement(LLQALgnIcon, { name: "shield-check", size: 14 }), "Network-bound \u00B7 biometric check \u00B7 audit log"),
+    React.createElement("span", null, "\u00A9 2026 Let's Learn Quran Academy"),
+  );
+  if (!lgnDawn)
+    return React.createElement(
+      "div",
+      { id: "llqa-login" },
+      React.createElement("style", null, LLQA_LGN_CSS),
+      React.createElement(LLQALgnBackdrop, null),
+      React.createElement(
+        "div",
+        { className: "lgn-wrap" },
+        React.createElement(LLQALgnStory, { brand: appSettings }),
+        React.createElement("main", { className: "lgn-side" }, React.createElement(LLQALgnOrbit, null), lgnCard, lgnFoot),
+      ),
+    );
+  // Dawn: one centred column on a morning sky — the Bismillah, the academy (the sun rising behind its mark), the card
   return React.createElement(
     "div",
-    { id: "llqa-login" },
-    React.createElement("style", null, LLQA_LGN_CSS),
-    React.createElement(LLQALgnBackdrop, null),
+    { id: "llqa-login", className: "lgn-dawn" },
+    React.createElement("style", null, LLQA_LGN_DAWN_CSS),
+    React.createElement(LLQALgnDawnSky, null),
     React.createElement(
       "div",
-      { className: "lgn-wrap" },
-      React.createElement(LLQALgnStory, { brand: appSettings }),
+      { className: "lgn-dwrap" },
+      React.createElement("div", { className: "lgn-dbism", lang: "ar", dir: "rtl" }, LLQA_LGN_BISM),
       React.createElement(
-        "main",
-        { className: "lgn-side" },
-        React.createElement(LLQALgnOrbit, null),
-        React.createElement(
-          "div",
-          { ref: lgnCardRef, className: "lgn-card" + (shakeN ? " lgn-shake-" + (shakeN % 2) : ""), onPointerMove: lgnLight },
-          React.createElement("div", { className: "lgn-badge" }, React.createElement("span", { className: "lgn-dot", "aria-hidden": "true" }), "Secure sign-in"),
-          React.createElement("h1", { className: "lgn-title" }, title),
-          React.createElement("p", { className: "lgn-lead" }, lead),
-          React.createElement(
-            "form",
-            {
-              className: "lgn-form",
-              noValidate: true,
-              onSubmit: (e) => {
-                e.preventDefault();
-                lgnSubmit();
-              },
-            },
-            React.createElement(LLQALgnWho, {
-              people: lgnPeople,
-              text: whoText,
-              who,
-              loading: dir === null,
-              inputRef: lgnWhoRef,
-              bad: !!error && !who,
-              onText: (t) => {
-                setWhoText(t);
-                if (who) setWho(null);
-                const pid = llqaLgnPid(t);
-                if (pid && t.indexOf("-") >= 0 && !llqaLgnFind(lgnPeople, t).length) lgnPick(llqaLgnParent(pid));
-              },
-              onPick: lgnPick,
-              onClear: lgnClear,
-            }),
-            fields,
-            error ? React.createElement("div", { className: "lgn-err", role: "alert" }, React.createElement("span", null, React.createElement(LLQALgnIcon, { name: "circle-alert", size: 17 })), React.createElement("span", null, error)) : null,
-            lgnNote ? React.createElement("div", { className: "lgn-ok", role: "status" }, lgnNote) : null,
-            React.createElement(
-              "button",
-              { type: "submit", className: "lgn-go", "data-llqa-plain": "", disabled: !!v81.busy },
-              v81.busy ? [React.createElement("span", { key: "s", className: "lgn-spin", "aria-hidden": "true" }), "Signing in\u2026"] : [go, React.createElement(LLQALgnIcon, { key: "a", name: "arrow-right", size: 19 })],
-            ),
-          ),
-          React.createElement(LLQALgnNext, { who }),
-          help,
-        ),
-        React.createElement(
-          "p",
-          { className: "lgn-foot" },
-          React.createElement("span", null, React.createElement(LLQALgnIcon, { name: "shield-check", size: 14 }), "Network-bound \u00B7 biometric check \u00B7 audit log"),
-          React.createElement("span", null, "\u00A9 2026 Let's Learn Quran Academy"),
-        ),
+        "header",
+        { className: "lgn-dbrand" },
+        React.createElement("div", { className: "lgn-dsunw", "aria-hidden": "true" }, React.createElement("i", { className: "lgn-dsun" })), // rising, then floating (one movement each: both drawn without the page)
+        React.createElement("div", { className: "lgn-drings", "aria-hidden": "true" }, React.createElement("b", null), React.createElement("b", null), React.createElement("b", null)),
+        React.createElement(LLQALgnDawnMark, { brand: appSettings }),
+        React.createElement("div", null, React.createElement("div", { className: "lgn-dname" }, "Let's Learn Quran Academy"), React.createElement("div", { className: "lgn-dsmall" }, "Academy CRM")),
       ),
+      React.createElement("main", { className: "lgn-dside" }, lgnCard, lgnFoot),
     ),
   );
 };
+
 
