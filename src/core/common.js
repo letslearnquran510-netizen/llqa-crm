@@ -1839,8 +1839,12 @@ const llqaGlassInks = (mode, tone) => {
   return (LLQA_GLASS_INK[k] = out);
 };
 // the letters on each kind of colored glass button (the main color, green, red) in this theme: white or near-black,
-// whichever reads better on the glass at its color strength (or the ones chosen in Settings, Design) — as in the dialer
-const llqaGlassLetters = (g, mode, fill, onFill) => {
+// whichever reads better on the glass at its color strength (or the ones chosen in Settings, Design) — as in the dialer.
+// v86: and the color of each colored glass (amber, purple and teal ones too, with their own letters), deepened — or,
+// under dark letters, lightened — only as far as needed for its letters to read at 4.5:1 on the glass as drawn. The
+// light drawn on the glass makes it a little lighter than worked out here, so this aims at 5.4.
+const LLQA_GLASS_AIM = 5.4;
+const llqaGlassLetters = (g, mode, fill, onFill, vars) => {
   const K = llqaColor;
   const W = [255, 255, 255];
   const a = g.gfill === "see" ? 0.622 : g.gfill === "solid" ? 0.972 : 0.854;
@@ -1851,9 +1855,16 @@ const llqaGlassLetters = (g, mode, fill, onFill) => {
   const dp = LLQA_GLASS_DEEP[g.tone] || LLQA_GLASS_DEEP.navy;
   const deep = { main: dp, green: ["#04140F", [4, 20, 15]], red: dp };
   const need = { light: 3.15, dark: 4.2 };
+  const glassOf = (c) => llqaMixRgb(llqaMixRgb(c, W, 0.074), bg, 1 - a);
+  // the color of the glass for these letters ("" when its own color is already clear enough)
+  const fitFor = (c, letters) => {
+    const ok = (x) => K.contrast(letters, glassOf(x)) >= LLQA_GLASS_AIM;
+    if (ok(c)) return "";
+    return K.toHex(K.fit(c, K.contrast(letters, [0, 0, 0]) > K.contrast(letters, W) ? -1 : 1, ok)); // light letters: a deeper glass
+  };
   const v = {};
   Object.keys(cols).forEach((k) => {
-    const glass = llqaMixRgb(llqaMixRgb(cols[k], W, 0.074), bg, 1 - a);
+    const glass = glassOf(cols[k]);
     const score = (ink) => K.contrast(ink === "light" ? W : deep[k][1], glass) / need[ink];
     let ink = g.gink === "light" || g.gink === "dark" ? g.gink : usual[k];
     if (g.gink === "auto" && score(ink) < 1) {
@@ -1862,6 +1873,11 @@ const llqaGlassLetters = (g, mode, fill, onFill) => {
     }
     v["--lq-gi-" + k] = ink === "light" ? "#FFFFFF" : deep[k][0];
     v["--lq-gi-" + k + "-sh"] = ink === "light" ? "rgba(0,0,0,.42)" : "rgba(255,255,255,.55)";
+    v["--lq-gc-" + k] = fitFor(cols[k], ink === "light" ? W : deep[k][1]);
+  });
+  ["warn", "purple", "cyan"].forEach((k) => {
+    const c = vars && K.hex(vars[k + "Fill"]), letters = vars && K.hex(vars[k + "Text"]);
+    v["--lq-gc-" + k] = c && letters ? fitFor(c, letters) : "";
   });
   return v;
 };
@@ -1879,6 +1895,7 @@ function llqaPaintGlass(g, mode, vars) {
       root.style.removeProperty("--lq-gi-" + k);
       root.style.removeProperty("--lq-gi-" + k + "-sh");
     });
+    ["main", "green", "red", "warn", "purple", "cyan"].forEach((k) => root.style.removeProperty("--lq-gc-" + k)); // v86
     LLQAGlass.set(false);
     return;
   }
@@ -1888,7 +1905,7 @@ function llqaPaintGlass(g, mode, vars) {
   set("data-gink", g.gink);
   set("data-gshade", g.gshade);
   set("data-ink", String((vars && vars.accentText) || "").toLowerCase() === "#ffffff" ? "light" : "dark");
-  Object.entries(llqaGlassLetters(g, mode === "light" ? "light" : "dark", vars && vars.accentFill, vars && vars.accentText)).forEach(([k, v]) => root.style.setProperty(k, v));
+  Object.entries(llqaGlassLetters(g, mode === "light" ? "light" : "dark", vars && vars.accentFill, vars && vars.accentText, vars)).forEach(([k, v]) => root.style.setProperty(k, v));
   LLQAGlass.set(true);
 }
 // ---- what the stylesheet cannot do by itself. The light under your pointer moves across the glass buttons, a drop of
@@ -2051,6 +2068,89 @@ const LLQAGlass = (() => {
     if (n.tagName === "BUTTON") drop(n);
     else if (n.firstElementChild) n.querySelectorAll("button").forEach(drop);
   };
+  // v86: the CRM draws many small things with a plain fill of color: an icon's tinted square, a person's initial in a
+  // circle, a tag, a progress bar, a tinted note, a bar of a chart. Each is measured as it is drawn and becomes glass of
+  // its kind over its own color (data-g: tile, chip, bar or box; drawn by index.html). Lines and dots stay as they are.
+  const FILLED = ":is(div, span, li, label, p, i, b, small, strong, em, section, a):is([style*='background: color-mix('], [style*='background: var(--'], [style*='background: linear-gradient('], [style*='background: radial-gradient('], [style*='background: rgb'], [style*='background: #'], [style*='background-color: '])";
+  const NOT_FILLED = ":is(div, section, aside, form, li, article)[style*='var(--bgCard)'], :has(> input, > textarea, > select), [style*='background: var(--bg);'], [style*='position: fixed'], [style*='background: rgba(0, 0, 0'], [style*='linear-gradient(135deg,var(--accentFill),var(--purpleFill))'], div[style*='background: var(--bgDeep);'][style*='border-radius:'], [data-llqa-float], [data-llqa-float] *, .lq-rail, .lq-nav, .llqa-top, .llqa-main, .llqa-chip, .llqa-switch, .llqa-switch *, .llqa-choice *, .lq-seg, .lq-nav-lens, .lq-seg-lens, .lq-g-ripple";
+  const kindOf = (w, h) => {
+    const lo = Math.min(w, h), hi = Math.max(w, h);
+    if (lo < 4 || hi < 14) return null; // a line, a dot
+    if (Math.abs(w - h) <= 3 && hi <= 96) return "tile";
+    if (lo <= 12) return "bar";
+    if (h <= 34 && w <= 360) return "chip";
+    return "box";
+  };
+  const flatRo = typeof ResizeObserver === "function"
+    ? new ResizeObserver((list) => {
+        for (const en of list) {
+          const b = en.borderBoxSize && en.borderBoxSize[0], el = en.target;
+          const w = b ? b.inlineSize : el.offsetWidth, h = b ? b.blockSize : el.offsetHeight;
+          if (!w && !h && INLINE_TAGS[el.tagName]) {
+            // on a line of text (or hidden): measured where it is drawn, below
+            inl.add(el);
+            if (!inlRaf) inlRaf = requestAnimationFrame(measureInline);
+            continue;
+          }
+          const k = kindOf(w, h);
+          if (k) {
+            if (el.getAttribute("data-g") !== k) el.setAttribute("data-g", k);
+          } else if (el.hasAttribute("data-g")) el.removeAttribute("data-g");
+        }
+      })
+    : null;
+  const flat = new Set();
+  // a tag drawn on a line of text (a span with no display of its own) has no box of its own for the ResizeObserver (it
+  // sees 0 x 0 and says nothing): it is measured once drawn, in the next frame, all at once (every size read first, then
+  // marked); on a line it can only be a tag or a little square
+  const inl = new Set();
+  let inlRaf = 0;
+  const INLINE_TAGS = { SPAN: 1, A: 1, B: 1, I: 1, EM: 1, STRONG: 1, SMALL: 1, LABEL: 1 };
+  const measureInline = () => {
+    inlRaf = 0;
+    const els = [];
+    inl.forEach((el) => {
+      if (el.isConnected && flat.has(el)) els.push(el);
+    });
+    inl.clear();
+    const ks = els.map((el) => (getComputedStyle(el).display === "inline" ? kindOf(el.offsetWidth, el.offsetHeight) : undefined));
+    els.forEach((el, i) => {
+      if (ks[i] === undefined) return; // not on a line: the ResizeObserver measures it
+      const k = ks[i] === "chip" || ks[i] === "tile" ? ks[i] : null;
+      if (k) {
+        if (el.getAttribute("data-g") !== k) el.setAttribute("data-g", k);
+      } else if (el.hasAttribute("data-g")) el.removeAttribute("data-g");
+    });
+  };
+  const fillOne = (el) => {
+    if (!flatRo || !el || el.nodeType !== 1) return;
+    const is = el.matches(FILLED) && !el.matches(NOT_FILLED);
+    if (is && !flat.has(el)) {
+      flat.add(el);
+      flatRo.observe(el);
+      if (INLINE_TAGS[el.tagName]) {
+        inl.add(el);
+        if (!inlRaf) inlRaf = requestAnimationFrame(measureInline);
+      }
+    } else if (!is && flat.has(el)) {
+      flat.delete(el);
+      flatRo.unobserve(el);
+      el.removeAttribute("data-g");
+    }
+  };
+  const fill = (n) => {
+    if (!flatRo || !n || n.nodeType !== 1) return;
+    fillOne(n);
+    if (n.firstElementChild) n.querySelectorAll(FILLED).forEach(fillOne);
+  };
+  const unfill = (n) => {
+    if (!flatRo || !n || n.nodeType !== 1) return;
+    const drop = (el) => {
+      if (flat.delete(el)) flatRo.unobserve(el);
+    };
+    drop(n);
+    if (n.firstElementChild) n.querySelectorAll(FILLED).forEach(drop);
+  };
   // a glass lens sits under the chosen item and glides to the next one: the menu's page, a choice's option.
   const LENSES = [
     [".lq-nav", ':scope > .lq-nav-item[aria-current="page"]', "lq-nav-lens", "y"],
@@ -2137,15 +2237,20 @@ const LLQAGlass = (() => {
     let again = false;
     for (const m of muts) {
       if (m.type === "attributes") {
-        again = true;
+        if (m.attributeName === "style") fillOne(m.target); // its fill may have come or gone
+        else again = true;
         continue;
       }
       m.addedNodes.forEach((n) => {
         if (n.nodeType !== 1 || n.classList.contains("lq-g-ripple")) return;
         measure(n);
+        fill(n);
         if (!again && (n.matches(".lq-nav, .lq-seg, .lq-nav > *, .lq-seg > *") || (n.firstElementChild && n.querySelector(".lq-nav, .lq-seg")))) again = true;
       });
-      m.removedNodes.forEach(forget);
+      m.removedNodes.forEach((n) => {
+        forget(n);
+        unfill(n);
+      });
     }
     if (again) lensSoon();
   };
@@ -2205,8 +2310,9 @@ const LLQAGlass = (() => {
     root.addEventListener("pointerleave", leave);
     window.addEventListener("resize", lensSoon);
     obs = new MutationObserver(watch);
-    obs.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-current", "aria-pressed"] });
+    obs.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-current", "aria-pressed", "style"] });
     measure(document.body);
+    fill(document.body);
     lensSoon();
     probe();
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(lensSoon, () => {});
@@ -2237,6 +2343,12 @@ const LLQAGlass = (() => {
       b.removeAttribute("data-g-tall");
     });
     sizing.clear();
+    if (flatRo) flatRo.disconnect();
+    if (inlRaf) cancelAnimationFrame(inlRaf);
+    inlRaf = 0;
+    inl.clear();
+    flat.forEach((el) => el.removeAttribute("data-g"));
+    flat.clear();
     document.querySelectorAll(".lq-nav-lens, .lq-seg-lens, .lq-g-ripple").forEach((n) => n.remove());
     document.querySelectorAll("[data-lens]").forEach((n) => n.removeAttribute("data-lens"));
     root.removeAttribute("data-glass-lite");
