@@ -1016,14 +1016,20 @@ const llqaLgnWords = (t) => {
 
 /* ---------- v90: a fourth sign-in page, Meridian ----------
    No ornament: the academy's day as a live world clock. Its classes cross time zones — teachers in Rawalpindi,
-   families in London and New York — so the hero is an instrument: a 24-hour ring that turns with the real time, day
-   and night on it, the three cities on its edge, a dot running round once a minute. It spins to the present once as
-   the page opens; after that it moves only as time does (one turn a day). Everything that moves is a transform, so
-   the graphics card does it. Point at a city to read its hour. Beside it, the sign-in on clean white. */
+   families in the UK, the US and Canada — so the hero is an instrument: a 24-hour ring that turns with the real time,
+   day and night on it, the cities on its edge (the academy on the left, then westward round the top and down the
+   right), a hand that tours them one by one, a dot running round once a minute. Its panel's colour keeps changing —
+   teal, cobalt, violet, berry, crimson and back — at one perceived lightness, so the white on it reads the same
+   throughout; the button and the mark change with it. It spins to the present once as the page opens; after that it
+   moves only as time does. Everything that moves is a transform, so the graphics card does it. Point at a city to
+   hold it. Beside it, the sign-in on clean white. */
 const LLQA_LGN_CITIES = [
-  ["Rawalpindi", "Asia/Karachi", 33.6, 73.05],
-  ["London", "Europe/London", 51.51, -0.13],
-  ["New York", "America/New_York", 40.71, -74.01],
+  ["Rawalpindi", "Asia/Karachi", 33.6, 73.05, ""],
+  ["London", "Europe/London", 51.51, -0.13, ""],
+  ["New York", "America/New_York", 40.71, -74.01, "New York and Toronto"],
+  ["Chicago", "America/Chicago", 41.88, -87.63, "Chicago and Winnipeg"],
+  ["Denver", "America/Denver", 39.74, -104.99, "Denver and Calgary"],
+  ["Los Angeles", "America/Los_Angeles", 34.05, -118.24, "Los Angeles and Vancouver"],
 ];
 // the sun's height over a place now, in degrees (the usual almanac formulas; a tenth of a degree is plenty here)
 const llqaLgnSunAlt = (lat, lon, d) => {
@@ -1077,8 +1083,11 @@ const LLQA_LGN_SUN = React.createElement(
 const LLQA_LGN_MOON = React.createElement("svg", { viewBox: "0 0 24 24", fill: "currentColor", "aria-hidden": "true", focusable: "false" }, React.createElement("path", { d: "M20 14.6A8.2 8.2 0 0 1 9.4 4a8.4 8.4 0 1 0 10.6 10.6z" }));
 const LLQALgnMeridian = () => {
   const [now, setNow] = React.useState(() => new Date());
-  const [pick, setPick] = React.useState(0);
+  const [tour, setTour] = React.useState(0);
+  const [pick, setPick] = React.useState(-1);
+  const held = React.useRef(false);
   const base = React.useRef(null);
+  const hand = React.useRef(null);
   React.useEffect(() => {
     let last = Math.floor(Date.now() / 60000);
     const t = setInterval(() => {
@@ -1088,48 +1097,70 @@ const LLQALgnMeridian = () => {
         setNow(new Date());
       }
     }, 1000);
-    return () => clearInterval(t);
+    let still = false;
+    try {
+      still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    } catch (e) {}
+    // the tour: the next city every few seconds, unless one is being pointed at
+    const u = still ? 0 : setInterval(() => !held.current && setTour((x) => (x + 1) % LLQA_LGN_CITIES.length), 4200);
+    return () => {
+      clearInterval(t);
+      if (u) clearInterval(u);
+    };
   }, []);
-  const cities = LLQA_LGN_CITIES.map(([name, tz, lat, lon]) => Object.assign({ name }, llqaLgnCity(tz, now, lat, lon) || {}));
+  const cities = LLQA_LGN_CITIES.map(([name, tz, lat, lon, also]) => Object.assign({ name, also }, llqaLgnCity(tz, now, lat, lon) || {}));
   const home = cities[0];
   if (!home.time) return null;
-  // hour h sits at R + 15h degrees, the academy's hour at the top; R only moves forward (no jump at midnight), and it
-  // is aimed at the end of this minute, the ring gliding there over the minute
-  if (!base.current) base.current = { t: now.getTime() - (now.getTime() % 60000), r: -90 - home.hour * 15, sec: (now.getTime() % 60000) / 1000 };
-  const R = base.current.r - (Math.floor((now.getTime() - base.current.t) / 60000) + 1) * 0.25;
-  const at = (c) => -90 + (c.off - home.off) * 15;
-  const shown = cities[pick] && cities[pick].time ? cities[pick] : home;
-  const mark = (h, kid, cls) => React.createElement("span", { key: "h" + h, className: "lgn-mnum " + (cls || ""), style: llqaLgnPolar(R + h * 15, 37.6) }, kid);
+  // the academy's hour on the left; hour h at 180 + R − 15h degrees (westward is clockwise), R moving on with the time
+  // (never back at midnight), aimed at the end of this minute and gliding there
+  if (!base.current) base.current = { t: now.getTime() - (now.getTime() % 60000), r: home.hour * 15, sec: (now.getTime() % 60000) / 1000 };
+  const R = base.current.r + (Math.floor((now.getTime() - base.current.t) / 60000) + 1) * 0.25;
+  const at = (c) => 180 - (c.off - home.off) * 15;
+  const i0 = pick >= 0 ? pick : tour;
+  const shown = cities[i0] && cities[i0].time ? cities[i0] : home;
+  const aim = at(shown);
+  hand.current = hand.current === null ? aim : hand.current + ((((aim - hand.current) % 360) + 540) % 360) - 180;
+  const mark = (h, kid, cls) => React.createElement("span", { key: "h" + h, className: "lgn-mnum " + (cls || ""), style: llqaLgnPolar(180 + R - h * 15, 29.4) }, kid);
   const glyph = (c) => React.createElement("i", { className: "lgn-mglyph", "aria-hidden": "true" }, c.sun ? LLQA_LGN_SUN : LLQA_LGN_MOON);
+  const hold = (i) => () => {
+    held.current = true;
+    setPick(i);
+  };
+  const free = (i) => () => {
+    held.current = false;
+    setPick(-1);
+    setTour(i);
+  };
   return React.createElement(
     "div",
     { className: "lgn-mdial", role: "group", "aria-label": "The time now: " + cities.filter((c) => c.time).map((c) => c.name + " " + c.time).join(", ") },
     React.createElement(
       "svg",
       { className: "lgn-mstatic", viewBox: "0 0 600 600", "aria-hidden": "true", focusable: "false" },
-      React.createElement("circle", { cx: 300, cy: 300, r: 272, fill: "none", stroke: "rgba(255,255,255,.22)", strokeWidth: 1.2, strokeDasharray: "1.2 6.1" }),
+      React.createElement("circle", { cx: 300, cy: 300, r: 272, fill: "none", stroke: "rgba(255,255,255,.24)", strokeWidth: 1.2, strokeDasharray: "1.2 6.1" }),
       React.createElement("circle", { cx: 300, cy: 300, r: 196, fill: "none", stroke: "rgba(255,255,255,.34)", strokeWidth: 1.2 }),
       cities.map((c, i) => {
         if (!c.time) return null;
         const a = (at(c) * Math.PI) / 180;
-        return React.createElement("line", { key: c.name, className: i === pick ? "is-on" : "", x1: (300 + Math.cos(a) * 255).toFixed(2), y1: (300 + Math.sin(a) * 255).toFixed(2), x2: (300 + Math.cos(a) * 276).toFixed(2), y2: (300 + Math.sin(a) * 276).toFixed(2) });
+        return React.createElement("line", { key: c.name, className: c === shown ? "is-on" : "", x1: (300 + Math.cos(a) * 255).toFixed(2), y1: (300 + Math.sin(a) * 255).toFixed(2), x2: (300 + Math.cos(a) * 276).toFixed(2), y2: (300 + Math.sin(a) * 276).toFixed(2) });
       }),
     ),
     React.createElement(
       "div",
       { className: "lgn-mspin" },
-      React.createElement("div", { className: "lgn-mring", style: { transform: "rotate(" + R.toFixed(3) + "deg)" } }, React.createElement("i", { className: "lgn-mband" }), LLQA_LGN_RING),
+      React.createElement("div", { className: "lgn-mring", style: { transform: "rotate(" + R.toFixed(3) + "deg) scaleX(-1)" } }, React.createElement("i", { className: "lgn-mband" }), LLQA_LGN_RING),
       mark(6, "06"),
       mark(18, "18"),
       mark(12, React.createElement("i", { className: "lgn-mglyph", "aria-hidden": "true" }, LLQA_LGN_SUN), "is-glyph"),
       mark(0, React.createElement("i", { className: "lgn-mglyph", "aria-hidden": "true" }, LLQA_LGN_MOON), "is-glyph"),
     ),
+    React.createElement("div", { className: "lgn-mhand", style: { transform: "rotate(" + hand.current.toFixed(2) + "deg)" }, "aria-hidden": "true" }, React.createElement("i", null)),
     React.createElement("div", { className: "lgn-msec", style: { animationDelay: "-" + base.current.sec.toFixed(2) + "s" }, "aria-hidden": "true" }, React.createElement("i", null)),
     React.createElement(
       "div",
       { className: "lgn-mread", key: shown.name, "aria-hidden": "true" },
       React.createElement("b", null, shown.time),
-      React.createElement("span", null, shown.name),
+      React.createElement("span", null, shown.also || shown.name),
       React.createElement("small", null, shown.day),
     ),
     cities.map((c, i) => {
@@ -1141,15 +1172,15 @@ const LLQALgnMeridian = () => {
           key: c.name,
           type: "button",
           "data-llqa-plain": "",
-          className: "lgn-mcity" + (i === pick ? " is-on" : "") + (Math.abs(x) < 0.3 ? " is-mid" : x < 0 ? " is-left" : " is-right"),
+          className: "lgn-mcity" + (c === shown ? " is-on" : "") + (Math.abs(x) < 0.3 ? " is-mid" : x < 0 ? " is-left" : " is-right"),
           style: llqaLgnPolar(a, 49),
-          "aria-pressed": i === pick ? "true" : "false",
-          "aria-label": c.name + ", " + c.time + (c.sun ? ", day" : ", night"),
-          onMouseEnter: () => setPick(i),
-          onMouseLeave: () => setPick(0),
-          onFocus: () => setPick(i),
-          onBlur: () => setPick(0),
-          onClick: () => setPick(i),
+          "aria-pressed": c === shown ? "true" : "false",
+          "aria-label": (c.also || c.name) + ", " + c.time + (c.sun ? ", day" : ", night"),
+          onMouseEnter: hold(i),
+          onMouseLeave: free(i),
+          onFocus: hold(i),
+          onBlur: free(i),
+          onClick: hold(i),
         },
         glyph(c),
         React.createElement("b", null, c.name),
@@ -1158,7 +1189,7 @@ const LLQALgnMeridian = () => {
     }),
   );
 };
-// the same three, as a row under a small dial (phones)
+// the same cities, as a row under a small dial (phones)
 const LLQALgnMeriRow = () => {
   const [now, setNow] = React.useState(() => new Date());
   React.useEffect(() => {
@@ -1173,7 +1204,7 @@ const LLQALgnMeriRow = () => {
     cities.map((c) => React.createElement("li", { key: c.name }, React.createElement("i", { className: "lgn-mglyph" }, c.sun ? LLQA_LGN_SUN : LLQA_LGN_MOON), React.createElement("b", null, c.name), React.createElement("span", null, c.time))),
   );
 };
-// Meridian's mark: the academy's logo, or a small clock face
+// Meridian's mark: the academy's logo, or a small clock face on a tile that changes colour with the panel
 const LLQALgnMeriMark = ({ brand }) =>
   React.createElement(
     "span",
@@ -1193,17 +1224,20 @@ const LLQA_LGN_MERI_CSS = `
 #llqa-login .lgn-mwrap{display:grid;grid-template-columns:minmax(400px,44fr) minmax(0,56fr);min-height:100vh;min-height:100dvh}
 #llqa-login .lgn-mcol{display:flex;flex-direction:column;justify-content:space-between;gap:32px;min-width:0;padding:34px clamp(28px,5.5vw,88px) 28px}
 #llqa-login .lgn-mbrand{display:flex;align-items:center;gap:12px;margin:0;color:#0E1330;font-size:14.5px;font-weight:600}
-#llqa-login .lgn-mmark{flex:none;width:40px;height:40px;border-radius:10px;display:grid;place-items:center;overflow:hidden;background:#2340E8}
+#llqa-login .lgn-mmark{position:relative;isolation:isolate;flex:none;width:40px;height:40px;border-radius:10px;display:grid;place-items:center;overflow:hidden;background:#2248E2}
+#llqa-login .lgn-mhue,#llqa-login .lgn-mmark::before,#llqa-login.lgn-meri .lgn-go::before{content:"";position:absolute;left:0;top:0;width:100%;height:500%;z-index:-1;pointer-events:none;background:linear-gradient(180deg,#007380 0%,#2248E2 20%,#6B2ECA 40%,#AA0970 60%,#BA1D27 80%,#A51243 100%);background:linear-gradient(180deg in oklch,oklch(.5 .105 205) 0%,oklch(.49 .235 266) 20%,oklch(.48 .22 294) 40%,oklch(.49 .2 350) 60%,oklch(.51 .19 25) 80%,oklch(.47 .19 5) 100%);animation:lgnMHue 40s ease-in-out infinite alternate;animation-delay:var(--mhd,0s)}
+#llqa-login .lgn-mhue{z-index:-2}
+@keyframes lgnMHue{to{transform:translateY(-80%)}}
 #llqa-login .lgn-mmark img{width:100%;height:100%;background:#FFFFFF}
 #llqa-login .lgn-mmain{width:100%;max-width:400px}
 #llqa-login .lgn-mfoot{margin:0;max-width:400px;color:#5D6684;font-size:12.5px;line-height:1.6}
-#llqa-login .lgn-mpanel{position:relative;display:grid;place-items:center;min-width:0;overflow:hidden;isolation:isolate;padding:56px 32px 84px;background:#2340E8;color:#FFFFFF;animation:lgnMIn 1s cubic-bezier(.7,0,.2,1) both}
+#llqa-login .lgn-mpanel{position:relative;display:grid;place-items:center;min-width:0;overflow:hidden;isolation:isolate;padding:56px 32px 84px;background:#2248E2;color:#FFFFFF;animation:lgnMIn 1s cubic-bezier(.7,0,.2,1) both}
 #llqa-login .lgn-mpanel::before{content:"";position:absolute;inset:0;z-index:-1;background:radial-gradient(56% 56% at 50% 46%,rgba(255,255,255,.09),rgba(255,255,255,0) 70%)}
 @keyframes lgnMIn{from{clip-path:inset(0 0 0 100%)}to{clip-path:inset(0 0 0 0)}}
 #llqa-login .lgn-mcap{position:absolute;left:clamp(28px,4vw,56px);right:clamp(28px,4vw,56px);bottom:26px;margin:0;font-size:14px;line-height:1.5;color:rgba(255,255,255,.94)}
 #llqa-login .lgn-mcap small{display:block;font-size:12.5px;color:rgba(255,255,255,.8)}
 @media (hover:none){#llqa-login .lgn-mcap small{display:none}}
-#llqa-login .lgn-mdial{--md:min(70vh,37vw,600px);position:relative;width:var(--md);height:var(--md)}
+#llqa-login .lgn-mdial{--md:min(64vh,30vw,540px);position:relative;width:var(--md);height:var(--md)}
 #llqa-login .lgn-mstatic,#llqa-login .lgn-mspin,#llqa-login .lgn-mring,#llqa-login .lgn-msec{position:absolute;inset:0;width:100%;height:100%}
 #llqa-login .lgn-mstatic{overflow:visible;animation:lgnMFade 1.2s .5s ease both}
 #llqa-login .lgn-mstatic line{stroke:rgba(255,255,255,.5);stroke-width:1.4;transition:stroke .2s}
@@ -1212,12 +1246,15 @@ const LLQA_LGN_MERI_CSS = `
 @keyframes lgnMSpin{from{transform:rotate(300deg);opacity:0}25%{opacity:1}to{transform:none;opacity:1}}
 #llqa-login .lgn-mring{transition:transform 60s linear}
 #llqa-login .lgn-mring svg{position:absolute;inset:0;display:block;width:100%;height:100%}
-#llqa-login .lgn-mband{position:absolute;inset:0;border-radius:50%;background:conic-gradient(from 90deg,rgba(6,12,84,.36) 0deg 60deg,rgba(255,255,255,.07) 90deg,rgba(255,255,255,.22) 120deg 240deg,rgba(255,255,255,.07) 270deg,rgba(6,12,84,.36) 300deg 360deg);-webkit-mask:radial-gradient(circle closest-side,transparent 67.4%,#000 67.8%,#000 82.4%,transparent 82.8%);mask:radial-gradient(circle closest-side,transparent 67.4%,#000 67.8%,#000 82.4%,transparent 82.8%)}
-#llqa-login .lgn-mnum{position:absolute;transform:translate(-50%,-50%);font-family:"Archivo",var(--font);font-stretch:112.5%;font-size:calc(var(--md)*.022 + 4px);font-weight:600;letter-spacing:.04em;color:rgba(255,255,255,.9);pointer-events:none}
+#llqa-login .lgn-mband{position:absolute;inset:0;border-radius:50%;background:conic-gradient(from 90deg,rgba(0,0,0,.24) 0deg 60deg,rgba(255,255,255,.06) 90deg,rgba(255,255,255,.22) 120deg 240deg,rgba(255,255,255,.06) 270deg,rgba(0,0,0,.24) 300deg 360deg);-webkit-mask:radial-gradient(circle closest-side,transparent 67.4%,#000 67.8%,#000 82.4%,transparent 82.8%);mask:radial-gradient(circle closest-side,transparent 67.4%,#000 67.8%,#000 82.4%,transparent 82.8%)}
+#llqa-login .lgn-mnum{position:absolute;transform:translate(-50%,-50%);font-family:"Archivo",var(--font);font-stretch:112.5%;font-size:calc(var(--md)*.02 + 6px);font-weight:600;letter-spacing:.04em;color:#FFFFFF;pointer-events:none}
 #llqa-login .lgn-mglyph{display:inline-grid;place-items:center;flex:none;width:14px;height:14px;color:#FFFFFF}
 #llqa-login .lgn-mglyph svg{width:100%;height:100%}
 #llqa-login .lgn-mnum.is-glyph .lgn-mglyph{width:calc(var(--md)*.03 + 3px);height:calc(var(--md)*.03 + 3px)}
 #llqa-login .lgn-msec{animation:lgnMSec 60s linear infinite}
+#llqa-login .lgn-mhand{position:absolute;inset:0;pointer-events:none;transition:transform 1.1s cubic-bezier(.65,0,.35,1);animation:lgnMFade .8s 1.7s ease both}
+#llqa-login .lgn-mhand i{position:absolute;left:82.4%;top:50%;width:13.8%;height:2px;margin-top:-1px;border-radius:2px;background:linear-gradient(90deg,rgba(255,255,255,.15),#FFFFFF)}
+#llqa-login .lgn-mhand i::after{content:"";position:absolute;right:-5px;top:50%;width:9px;height:9px;margin-top:-4.5px;border-radius:50%;background:#FFFFFF;box-shadow:0 0 0 5px rgba(255,255,255,.2)}
 #llqa-login .lgn-msec i{position:absolute;left:50%;top:17.33%;width:8px;height:8px;margin:-4px 0 0 -4px;border-radius:50%;background:#FFFFFF;box-shadow:0 0 0 4px rgba(255,255,255,.18)}
 @keyframes lgnMSec{to{transform:rotate(360deg)}}
 #llqa-login .lgn-mread{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;text-align:center;white-space:nowrap;animation:lgnMRead .45s cubic-bezier(.2,.8,.2,1) both}
@@ -1225,13 +1262,16 @@ const LLQA_LGN_MERI_CSS = `
 #llqa-login .lgn-mread b{font-family:"Archivo",var(--font);font-stretch:112.5%;font-size:calc(var(--md)*.15);line-height:1;font-weight:500;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
 #llqa-login .lgn-mread span{margin-top:12px;font-size:15px;font-weight:600}
 #llqa-login .lgn-mread small{margin-top:3px;font-size:13px;color:rgba(255,255,255,.82)}
-#llqa-login .lgn-mcity{position:absolute;display:flex;align-items:center;gap:8px;padding:6px 10px;border:0;border-radius:999px;background:transparent;color:#FFFFFF;font:inherit;font-size:13px;white-space:nowrap;cursor:default;transition:background-color .2s;animation:lgnMFade .8s 1.1s ease both}
-#llqa-login .lgn-mcity.is-left{transform:translate(calc(-100% + 6px),-50%)}
-#llqa-login .lgn-mcity.is-right{transform:translate(-6px,-50%)}
-#llqa-login .lgn-mcity.is-mid{transform:translate(-50%,calc(-100% + 4px))}
-#llqa-login .lgn-mcity b{font-weight:600}
-#llqa-login .lgn-mcity span{color:rgba(255,255,255,.82);font-variant-numeric:tabular-nums}
-#llqa-login .lgn-mcity:hover,#llqa-login .lgn-mcity.is-on{background:rgba(255,255,255,.14)}
+#llqa-login .lgn-mcity{position:absolute;display:grid;grid-template-columns:14px auto;column-gap:8px;align-items:center;justify-items:start;padding:5px 10px;border:0;border-radius:11px;background:transparent;color:#FFFFFF;font:inherit;line-height:1.2;white-space:nowrap;cursor:default;transition:background-color .25s;animation:lgnMFade .8s 1.1s ease both}
+#llqa-login .lgn-mcity .lgn-mglyph{grid-column:1;grid-row:1 / span 2}
+#llqa-login .lgn-mcity b{grid-column:2;grid-row:1;font-size:13px;font-weight:600}
+#llqa-login .lgn-mcity span{grid-column:2;grid-row:2;font-size:12px;color:rgba(255,255,255,.86);font-variant-numeric:tabular-nums}
+#llqa-login .lgn-mcity.is-left{grid-template-columns:auto 14px;justify-items:end;transform:translate(calc(-100% + 4px),-50%)}
+#llqa-login .lgn-mcity.is-left .lgn-mglyph{grid-column:2}
+#llqa-login .lgn-mcity.is-left b,#llqa-login .lgn-mcity.is-left span{grid-column:1}
+#llqa-login .lgn-mcity.is-right{transform:translate(-4px,-50%)}
+#llqa-login .lgn-mcity.is-mid{transform:translate(-50%,calc(-100% + 2px))}
+#llqa-login .lgn-mcity:hover,#llqa-login .lgn-mcity.is-on{background:rgba(0,0,0,.2);box-shadow:inset 0 0 0 1px rgba(255,255,255,.3)}
 #llqa-login .lgn-mcity:focus-visible{outline:2px solid #FFFFFF;outline-offset:2px}
 @keyframes lgnMFade{from{opacity:0}to{opacity:1}}
 #llqa-login .lgn-mrow{display:none}
@@ -1242,21 +1282,21 @@ const LLQA_LGN_MERI_CSS = `
 #llqa-login.lgn-meri .lgn-who{position:relative}
 #llqa-login.lgn-meri .lgn-field{position:relative;display:flex;align-items:center;gap:10px;height:56px;margin-top:24px;padding:0 8px 0 14px;border-radius:12px;background:#F3F5FA;border:1px solid #E3E7F0;cursor:text;transition:border-color .15s,background-color .15s,box-shadow .15s}
 #llqa-login.lgn-meri .lgn-field:hover{border-color:#C9D0E4}
-#llqa-login.lgn-meri .lgn-field:focus-within{background:#FFFFFF;border-color:#2340E8;box-shadow:0 0 0 4px rgba(35,64,232,.14)}
+#llqa-login.lgn-meri .lgn-field:focus-within{background:#FFFFFF;border-color:#0E1330;box-shadow:0 0 0 4px rgba(14,19,48,.1)}
 #llqa-login.lgn-meri .lgn-field.is-bad{border-color:#D92D20;box-shadow:0 0 0 4px rgba(217,45,32,.10)}
 #llqa-login.lgn-meri .lgn-field label{position:absolute;left:2px;top:-24px;color:#3F4864;font-size:13px;font-weight:600;pointer-events:none;white-space:nowrap}
 #llqa-login.lgn-meri .lgn-ic{flex:none;display:grid;place-items:center;color:#5D6684}
-#llqa-login.lgn-meri .lgn-field input{flex:1 1 0;width:0 !important;min-width:0;height:100% !important;margin:0 !important;padding:0 !important;border:0 !important;border-radius:0 !important;outline:0 !important;background:transparent !important;background-color:transparent !important;box-shadow:none !important;color:#0E1330 !important;-webkit-text-fill-color:#0E1330;caret-color:#2340E8;font:500 16px/1.2 var(--font) !important;text-overflow:ellipsis;transition:none !important}
+#llqa-login.lgn-meri .lgn-field input{flex:1 1 0;width:0 !important;min-width:0;height:100% !important;margin:0 !important;padding:0 !important;border:0 !important;border-radius:0 !important;outline:0 !important;background:transparent !important;background-color:transparent !important;box-shadow:none !important;color:#0E1330 !important;-webkit-text-fill-color:#0E1330;caret-color:#0E1330;font:500 16px/1.2 var(--font) !important;text-overflow:ellipsis;transition:none !important}
 #llqa-login.lgn-meri .lgn-field input:-webkit-autofill{-webkit-box-shadow:0 0 0 40px #F3F5FA inset !important;-webkit-text-fill-color:#0E1330}
-#llqa-login.lgn-meri .lgn-ava{flex:none;display:grid;place-items:center;width:30px;height:30px;border-radius:50%;background:#E8ECFF;color:#2340E8;font-size:11.5px;font-weight:700}
-#llqa-login.lgn-meri .lgn-tag{flex:none;max-width:38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:4px 9px;border-radius:7px;background:#E8ECFF;color:#1F37C9;font-size:12px;font-weight:600}
+#llqa-login.lgn-meri .lgn-ava{flex:none;display:grid;place-items:center;width:30px;height:30px;border-radius:50%;background:#EEF0F5;color:#0E1330;font-size:11.5px;font-weight:700}
+#llqa-login.lgn-meri .lgn-tag{flex:none;max-width:38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:4px 9px;border-radius:7px;background:#EEF0F5;color:#2A3150;font-size:12px;font-weight:600}
 #llqa-login.lgn-meri .lgn-x,#llqa-login.lgn-meri .lgn-eye{flex:none;display:grid;place-items:center;width:36px;height:36px;padding:0;border:0;border-radius:9px;background:transparent;color:#5D6684;cursor:pointer;transition:background-color .15s,color .15s}
 #llqa-login.lgn-meri .lgn-x:hover,#llqa-login.lgn-meri .lgn-eye:hover{background:#E7EAF3;color:#0E1330}
-#llqa-login.lgn-meri .lgn-x:focus-visible,#llqa-login.lgn-meri .lgn-eye:focus-visible,#llqa-login.lgn-meri .lgn-link:focus-visible,#llqa-login.lgn-meri .lgn-opt:focus-visible{outline:2px solid #2340E8;outline-offset:2px}
+#llqa-login.lgn-meri .lgn-x:focus-visible,#llqa-login.lgn-meri .lgn-eye:focus-visible,#llqa-login.lgn-meri .lgn-link:focus-visible,#llqa-login.lgn-meri .lgn-opt:focus-visible{outline:2px solid #0E1330;outline-offset:2px}
 #llqa-login.lgn-meri .lgn-list{position:absolute;z-index:6;left:0;right:0;top:calc(100% + 6px);max-height:300px;overflow:auto;margin:0;padding:6px;list-style:none;border-radius:14px;background:#FFFFFF;border:1px solid #E3E7F0;box-shadow:0 22px 44px -22px rgba(14,19,48,.38);scrollbar-width:thin;animation:lgnMDrop .16s ease both}
 @keyframes lgnMDrop{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
 #llqa-login.lgn-meri .lgn-opt{display:flex;align-items:center;gap:12px;padding:8px 10px;border-radius:10px;color:#0E1330;cursor:pointer}
-#llqa-login.lgn-meri .lgn-opt[aria-selected="true"]{background:#EEF1FF}
+#llqa-login.lgn-meri .lgn-opt[aria-selected="true"]{background:#F1F3F8}
 #llqa-login.lgn-meri .lgn-opt b{display:block;font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #llqa-login.lgn-meri .lgn-opt small{display:block;margin-top:2px;color:#5D6684;font-size:12px}
 #llqa-login.lgn-meri .lgn-opt > div{min-width:0}
@@ -1266,18 +1306,18 @@ const LLQA_LGN_MERI_CSS = `
 #llqa-login.lgn-meri .lgn-pin{position:relative;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}
 #llqa-login.lgn-meri .lgn-pin-box{position:relative;height:56px;display:grid;place-items:center;border-radius:12px;background:#F3F5FA;border:1px solid #E3E7F0;color:#0E1330;font:600 22px/1 var(--font);transition:border-color .15s,background-color .15s,box-shadow .15s}
 #llqa-login.lgn-meri .lgn-pin-box.is-on{background:#FFFFFF;border-color:#C9D0E4}
-#llqa-login.lgn-meri .lgn-pin.is-focus .lgn-pin-box.is-cur{background:#FFFFFF;border-color:#2340E8;box-shadow:0 0 0 4px rgba(35,64,232,.14)}
-#llqa-login.lgn-meri .lgn-pin.is-focus .lgn-pin-box.is-cur::after{content:"";width:2px;height:22px;background:#2340E8;animation:lgnMBlink 1s steps(1) infinite}
+#llqa-login.lgn-meri .lgn-pin.is-focus .lgn-pin-box.is-cur{background:#FFFFFF;border-color:#0E1330;box-shadow:0 0 0 4px rgba(14,19,48,.1)}
+#llqa-login.lgn-meri .lgn-pin.is-focus .lgn-pin-box.is-cur::after{content:"";width:2px;height:22px;background:#0E1330;animation:lgnMBlink 1s steps(1) infinite}
 @keyframes lgnMBlink{50%{opacity:0}}
 #llqa-login.lgn-meri .lgn-pin input{position:absolute;inset:0;width:100% !important;height:100% !important;margin:0 !important;padding:0 !important;opacity:0 !important;border:0 !important;background:transparent !important;box-shadow:none !important;color:transparent !important;caret-color:transparent;font-size:16px !important;cursor:text}
 #llqa-login.lgn-meri .lgn-caps{display:flex;align-items:center;gap:6px;margin:-4px 0 0;color:#B54708;font-size:12.5px;font-weight:600}
 #llqa-login.lgn-meri .lgn-err{display:flex;align-items:flex-start;gap:9px;margin:0;padding:10px 12px;border-radius:10px;background:#FEF3F2;color:#B42318;font-size:13.5px;line-height:1.45}
 #llqa-login.lgn-meri .lgn-err span:first-child{display:grid;margin-top:1px}
 #llqa-login.lgn-meri .lgn-ok{padding:10px 12px;border-radius:10px;background:#ECFDF3;color:#067647;font-size:13.5px;line-height:1.45}
-#llqa-login.lgn-meri .lgn-go{position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;gap:10px;width:100%;height:54px;margin:8px 0 0;padding:0 20px;border:0;border-radius:12px;background:#2340E8;color:#FFFFFF;font:600 15.5px/1 var(--font);cursor:pointer;transition:background-color .15s,transform .15s}
-#llqa-login.lgn-meri .lgn-go:hover:not(:disabled){background:#1C34CC}
+#llqa-login.lgn-meri .lgn-go{position:relative;overflow:hidden;isolation:isolate;display:flex;align-items:center;justify-content:center;gap:10px;width:100%;height:54px;margin:8px 0 0;padding:0 20px;border:0;border-radius:12px;background:#2248E2;color:#FFFFFF;font:600 15.5px/1 var(--font);cursor:pointer;box-shadow:0 10px 24px -14px rgba(14,19,48,.55);transition:transform .15s,box-shadow .2s}
+#llqa-login.lgn-meri .lgn-go:hover:not(:disabled){transform:translateY(-1px);box-shadow:0 14px 28px -14px rgba(14,19,48,.65)}
 #llqa-login.lgn-meri .lgn-go:active:not(:disabled){transform:scale(.99)}
-#llqa-login.lgn-meri .lgn-go:focus-visible{outline:3px solid rgba(35,64,232,.4);outline-offset:3px}
+#llqa-login.lgn-meri .lgn-go:focus-visible{outline:3px solid rgba(14,19,48,.35);outline-offset:3px}
 #llqa-login.lgn-meri .lgn-go svg{display:none}
 #llqa-login.lgn-meri .lgn-go:disabled{cursor:progress}
 #llqa-login.lgn-meri .lgn-go:disabled::after{content:"";position:absolute;left:0;bottom:0;width:40%;height:3px;background:rgba(255,255,255,.85);animation:lgnMRun 1.1s cubic-bezier(.4,0,.2,1) infinite}
@@ -1288,11 +1328,11 @@ const LLQA_LGN_MERI_CSS = `
 #llqa-login.lgn-meri .lgn-next > span:first-child{margin-right:10px;color:#5D6684}
 #llqa-login.lgn-meri .lgn-step{display:inline-flex;align-items:center;gap:7px;color:#0E1330;font-weight:500}
 #llqa-login.lgn-meri .lgn-step > *{display:none !important}
-#llqa-login.lgn-meri .lgn-step::before{content:"";width:8px;height:8px;border-radius:50%;background:#2340E8}
+#llqa-login.lgn-meri .lgn-step::before{content:"";width:8px;height:8px;border-radius:50%;background:#0E1330}
 #llqa-login.lgn-meri .lgn-sep{display:inline-block;width:14px;height:1px;margin:0 7px;background:#C9D0E4;font-size:0;line-height:0;color:transparent;overflow:hidden}
 #llqa-login.lgn-meri .lgn-help{margin:16px 0 0;color:#5D6684;font-size:13.5px;line-height:1.55}
-#llqa-login.lgn-meri .lgn-link{padding:0;border:0;background:none;color:#1F37C9;font:inherit;font-weight:600;cursor:pointer;text-decoration:underline;text-decoration-color:rgba(31,55,201,.35);text-underline-offset:3px}
-#llqa-login.lgn-meri .lgn-link:hover{text-decoration-color:#1F37C9}
+#llqa-login.lgn-meri .lgn-link{padding:0;border:0;background:none;color:#0E1330;font:inherit;font-weight:600;cursor:pointer;text-decoration:underline;text-decoration-color:rgba(14,19,48,.35);text-underline-offset:3px}
+#llqa-login.lgn-meri .lgn-link:hover{text-decoration-color:#0E1330}
 #llqa-login.lgn-meri .lgn-shake-0{animation:lgnMShakeA .42s cubic-bezier(.36,.07,.19,.97) both}
 #llqa-login.lgn-meri .lgn-shake-1{animation:lgnMShakeB .42s cubic-bezier(.36,.07,.19,.97) both}
 @keyframes lgnMShakeA{20%,80%{transform:translateX(-2px)}40%,60%{transform:translateX(4px)}50%{transform:translateX(-4px)}}
@@ -1306,7 +1346,9 @@ const LLQA_LGN_MERI_CSS = `
  #llqa-login .lgn-mcity{display:none}
  #llqa-login .lgn-mread span{margin-top:6px;font-size:13px}
  #llqa-login .lgn-mread small{display:none}
- #llqa-login .lgn-mrow{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 16px;margin:0;padding:0;list-style:none;font-size:12.5px;color:#FFFFFF}
+ #llqa-login .lgn-mrow{display:grid;grid-template-columns:repeat(2,auto);justify-content:center;gap:7px 22px;margin:0;padding:0;list-style:none;font-size:12.5px;color:#FFFFFF}
+ #llqa-login .lgn-mrow li{white-space:nowrap}
+ #llqa-login .lgn-mhand{display:none}
  #llqa-login .lgn-mrow li{display:flex;align-items:center;gap:6px}
  #llqa-login .lgn-mrow b{font-weight:600}
  #llqa-login .lgn-mrow span{color:rgba(255,255,255,.85);font-variant-numeric:tabular-nums}
@@ -1388,6 +1430,9 @@ const LoginScreen = ({
       document.head.appendChild(l);
     } catch (e) {}
   }, [lgnLook]);
+  // Meridian's colour: where in its cycle the page opens (from the clock, so the panel, the button and the mark are
+  // in step, and the cycle carries on from one opening to the next)
+  const lgnHueAt = React.useRef("-" + ((Date.now() % 80000) / 1000).toFixed(2) + "s").current;
   // Meridian's Archivo (expanded): the clock's figures and the greeting
   React.useEffect(() => {
     if (lgnLook !== "meridian") return;
@@ -1968,7 +2013,7 @@ const LoginScreen = ({
   if (lgnMeri)
     return React.createElement(
       "div",
-      { id: "llqa-login", className: "lgn-meri" },
+      { id: "llqa-login", className: "lgn-meri", style: { "--mhd": lgnHueAt } },
       React.createElement("style", null, LLQA_LGN_MERI_CSS),
       React.createElement(
         "div",
@@ -1983,6 +2028,7 @@ const LoginScreen = ({
         React.createElement(
           "section",
           { className: "lgn-mpanel", "aria-label": "World clock" },
+          React.createElement("i", { className: "lgn-mhue", "aria-hidden": "true" }),
           React.createElement(LLQALgnMeridian, null),
           React.createElement(LLQALgnMeriRow, null),
           React.createElement("p", { className: "lgn-mcap" }, "Where the academy teaches, right now.", React.createElement("small", null, "Point at a city to read its hour.")),
