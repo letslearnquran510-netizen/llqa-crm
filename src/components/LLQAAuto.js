@@ -12464,7 +12464,10 @@ const llqaUserFromAcct = async (a) => {
   if (a.role === "superadmin") return { role: "superadmin", name: a.name || "Mohsin", display: "Super Admin", location: "IBA" };
   if (a.role === "teamlead") return { role: "teamlead", name: a.name, display: "Team Lead — " + a.name, location: "IBA" };
   if (a.role === "teacher") {
-    const t = await get("teachers", a.tid);
+    // v92: their own record comes from their view (a teacher's computer no longer reads the teachers' records);
+    // a brand-new teacher whose view isn't written yet signs in with the sign-in's own name
+    const v = (await get("views", a.view || "t-" + a.tid)) || {};
+    const t = (v.cards || []).find((c) => c && String(c.id) === String(a.tid)) || (a.tid != null && a.name ? { id: a.tid, name: a.name } : null);
     if (!t) return null;
     const id = t.id != null ? t.id : a.tid;
     return { role: "teacher", id, name: t.name || a.name, display: "Teacher — " + (t.name || a.name), teacherId: id, teacherCode: t.code, location: t.location };
