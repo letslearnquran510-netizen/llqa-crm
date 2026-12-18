@@ -1,7 +1,7 @@
 /* ---------- v87: the sign-in page — one sign-in for everyone ----------
    Who you are is found from your name (or a teacher's code, or the family's Parent ID) among the CRM's own sign-in
-   names, the same names as before; then your password or PIN. After it, each role's own steps as before: a team lead
-   or a teacher the network check, biometric and attendance; a family their portal. The page itself is a scene of its
+   names, the same names as before; then your password or PIN — and straight in (v91: the network, code and face
+   steps that followed for team leads and teachers were never real checks). The page itself is a scene of its
    own (the academy's lapis, gold and jade, as on the dialer's sign-in), the same in Classic and Liquid glass. */
 const LLQA_LGN_LAST = "llqa_signin_last_v1";
 const LLQA_LGN_BISM = "\u0628\u0650\u0633\u0652\u0645\u0650 \u0671\u0644\u0644\u0651\u064E\u0670\u0647\u0650 \u0671\u0644\u0631\u0651\u064E\u062D\u0652\u0645\u064E\u0670\u0646\u0650 \u0671\u0644\u0631\u0651\u064E\u062D\u0650\u064A\u0645\u0650";
@@ -110,6 +110,7 @@ const llqaLgnSky = (n, seed) => {
   return a.join(",");
 };
 const LLQA_LGN_ICON = {
+  "key-round": ["M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z", "M16.5 7.5h.01"], // v91
   "eye-off": ["M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49", "M14.084 14.158a3 3 0 0 1-4.242-4.242", "M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143", "m2 2 20 20"],
   "arrow-right": ["M5 12h14", "m12 5 7 7-7 7"],
   "scan-face": ["M3 7V5a2 2 0 0 1 2-2h2", "M17 3h2a2 2 0 0 1 2 2v2", "M21 17v2a2 2 0 0 1-2 2h-2", "M7 21H5a2 2 0 0 1-2-2v-2", "M8 14s1.5 2 4 2 4-2 4-2", "M9 9h.01", "M15 9h.01"],
@@ -326,9 +327,9 @@ const LLQALgnStory = React.memo(({ brand }) =>
       "ul",
       { className: "lgn-points" },
       [
-        ["wifi", "Network-bound sign-in"],
-        ["scan-face", "Face check & attendance"],
-        ["shield-check", "Every action audited"],
+        ["key-round", "Your own PIN or password"],
+        ["clock", "Sign-in time kept for attendance"],
+        ["shield-check", "Every sign-in recorded"],
       ].map(([ic, t]) => React.createElement("li", { key: t }, React.createElement("span", null, React.createElement(LLQALgnIcon, { name: ic, size: 15 })), t)),
     ),
   ),
@@ -518,9 +519,9 @@ const LLQALgnPinField = ({ value, onChange, inputRef }) => {
 const LLQALgnNext = ({ who }) => {
   if (!who) return null;
   let steps = null, lead = "Next:";
-  if (who.kind === "teamlead") steps = [["wifi", "Network check"], ["scan-face", "Biometric"], ["check", "Attendance"]];
-  else if (who.kind === "teacher")
-    steps = who.loc === "WFH" ? [["home", "Home Wi-Fi or data + code"], ["map-pin", "Location"], ["camera", "Photo"]] : [["wifi", "Academy Wi-Fi"], ["scan-face", "Face check"], ["check", "Attendance"]];
+  // v91: what really follows (the network, code and face steps were never real checks and are gone)
+  if (who.kind === "teamlead") steps = [["clock", "Sign-in time kept"], ["users", "Your team"], ["calendar", "Today's classes"]];
+  else if (who.kind === "teacher") steps = [["clock", "Sign-in time kept"], ["calendar", "Your timetable"], ["book-open", "Your students"]];
   else if (who.kind === "parent") {
     lead = "You'll see:";
     steps = [["book-open", "Progress"], ["calendar", "Attendance"], ["receipt", "Invoices"]];
@@ -1694,70 +1695,35 @@ const LoginScreen = ({
     go();
     return LLQAAuth.sub(go);
   }, []);
+  // v91: a sign-in is recorded with what is really known — who, when, this device and browser, PIN or password.
+  // (The made-up network list, code, fingerprint, photo, location and addresses are gone: a browser can't see them.)
+  const v91Audit = (u, role) => {
+    const e = {
+      user: role === "teacher" && u.teacherCode ? u.name + " (" + u.teacherCode + ")" : u.name || (role === "superadmin" ? "Super Admin" : role),
+      role,
+      time: new Date().toISOString(),
+      method: role === "teacher" || role === "parent" ? "PIN" : "Password",
+      device: detectDevice(),
+      browser: getBrowser(),
+      status: "success",
+      autoAttendance: role === "teacher",
+      location: u.location || "",
+    };
+    LOGIN_AUDIT.unshift({ id: Date.now(), ...e });
+    pushAuditLog(e);
+    if (window.addAuditEntry) window.addAuditEntry(e);
+  };
   const tryLogin = (role, u0) => {
     setError("");
     if (role === "superadmin") {
       if (!u0) return v81Login("superadmin"); // v81: the password is checked by the sign-in
-      pushAuditLog({
-        user: "Mohsin",
-        role: "superadmin",
-        time: new Date().toISOString(),
-        network: "Direct",
-        method: "Password",
-        ip: genIP(),
-        mac: genMAC(),
-        device: detectDevice(),
-        browser: getBrowser(),
-        status: "success",
-        autoAttendance: false,
-        location: "IBA",
-        geo: null,
-        photo: null,
-        fingerprint: genFingerprint(),
-        trusted: true,
-      });
-      LOGIN_AUDIT.unshift({
-        id: Date.now(),
-        user: "Mohsin",
-        role: "superadmin",
-        time: new Date().toISOString(),
-        network: "Direct",
-        method: "Password",
-        ip: genIP(),
-        mac: genMAC(),
-        device: detectDevice(),
-        browser: getBrowser(),
-        status: "success",
-        autoAttendance: false,
-        location: "IBA",
-        geo: null,
-        photo: null,
-        fingerprint: genFingerprint(),
-        trusted: true,
-      });
-      if (window.addAuditEntry)
-        window.addAuditEntry({
-          user: "Mohsin",
-          role: "superadmin",
-          time: new Date().toISOString(),
-          network: "Direct",
-          method: "Password",
-          ip: genIP(),
-          device: detectDevice(),
-          browser: getBrowser(),
-          status: "success",
-          location: "IBA",
-        });
+      v91Audit(u0, "superadmin");
       onLogin(u0);
     } else {
       if (!u0) return v81Login(role); // v81
-      const u = u0;
-      if (!u) {
-        setError("Select a profile");
-        return;
-      }
-      setPendingUser(u);
-      setStep("network");
+      // v91: the PIN or password was checked by the sign-in itself — straight in
+      v91Audit(u0, role);
+      onLogin({ ...u0, verified: true, checkInTime: new Date().toISOString() });
     }
   };
   const onNetworkConnected = (n) => {
@@ -2023,7 +1989,7 @@ const LoginScreen = ({
   const lgnFoot = React.createElement(
     "p",
     { className: "lgn-foot" },
-    React.createElement("span", null, React.createElement(LLQALgnIcon, { name: "shield-check", size: 14 }), "Network-bound \u00B7 biometric check \u00B7 audit log"),
+    React.createElement("span", null, React.createElement(LLQALgnIcon, { name: "shield-check", size: 14 }), "Your own PIN or password \u00B7 every sign-in recorded"),
     React.createElement("span", null, "\u00A9 2026 Let's Learn Quran Academy"),
   );
   // Meridian: the sign-in on white; beside it, on cobalt, a live world clock of the academy's cities
@@ -2040,7 +2006,7 @@ const LoginScreen = ({
           { className: "lgn-mcol" },
           React.createElement("header", { className: "lgn-mbrand" }, React.createElement(LLQALgnMeriMark, { brand: appSettings }), React.createElement("span", null, "Let's Learn Quran Academy")),
           React.createElement("main", { className: "lgn-mmain" }, lgnCard),
-          React.createElement("p", { className: "lgn-mfoot" }, "Protected by the academy's network and face checks, and a record of every action.", React.createElement("br", null), "\u00A9 2026 Let's Learn Quran Academy"),
+          React.createElement("p", { className: "lgn-mfoot" }, "Protected by everyone's own PIN or password, and a record of every sign-in.", React.createElement("br", null), "\u00A9 2026 Let's Learn Quran Academy"),
         ),
         React.createElement(
           "section",
@@ -2066,7 +2032,7 @@ const LoginScreen = ({
           { className: "lgn-pcol" },
           React.createElement("header", { className: "lgn-pbrand" }, React.createElement(LLQALgnPearlMark, { brand: appSettings }), React.createElement("span", null, "Let's Learn Quran Academy")),
           React.createElement("main", { className: "lgn-pmain" }, lgnCard),
-          React.createElement("p", { className: "lgn-pfoot" }, "Protected by the academy's network and face checks, and a record of every action.", React.createElement("br", null), "\u00A9 2026 Let's Learn Quran Academy"),
+          React.createElement("p", { className: "lgn-pfoot" }, "Protected by everyone's own PIN or password, and a record of every sign-in.", React.createElement("br", null), "\u00A9 2026 Let's Learn Quran Academy"),
         ),
         React.createElement(
           "figure",

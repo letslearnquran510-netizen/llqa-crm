@@ -151,6 +151,9 @@ const STATE_TZ = {
   "northern territory": "Australia/Darwin",
 };
 
+// v91: the fee currencies (one list everywhere — AUD and SAR were missing from the student forms) and each country's own
+const LLQA_FEE_CURRENCIES = ["USD", "CAD", "GBP", "EUR", "AED", "AUD", "SAR", "PKR"];
+const LLQA_COUNTRY_CUR = { USA: "USD", Canada: "CAD", UK: "GBP", UAE: "AED", Australia: "AUD" };
 const COUNTRY_STATES = {
   USA: [
     "Alabama",
@@ -3715,9 +3718,21 @@ const llqaHm12 = (s) => {
   const h = Math.floor(v / 60), m = v % 60;
   return (h % 12 || 12) + ":" + String(m).padStart(2, "0") + " " + (h < 12 ? "AM" : "PM");
 };
-const llqaShiftOf = (t) => {
+// v91: a teacher's shifts, in the office order. A date (Pakistan) makes it day-aware: on Saturday and Sunday a
+// teacher who has the Weekend shift works the Weekend shift, not their weekday one.
+const llqaShiftsOf = (t) => {
   const s = String((t && t.shift) || "");
-  return LLQA_OFFICE_SHIFTS.find((k) => s.includes(k)) || "Morning";
+  return LLQA_OFFICE_SHIFTS.filter((k) => s.includes(k));
+};
+const llqaWeekendDate = (date) => {
+  if (!date) return false;
+  const wd = new Date(String(date).slice(0, 10) + "T12:00:00Z").getUTCDay();
+  return wd === 0 || wd === 6;
+};
+const llqaShiftOf = (t, date) => {
+  const l = llqaShiftsOf(t);
+  if (date && l.length > 1 && l.includes("Weekend") && llqaWeekendDate(date)) return "Weekend";
+  return l[0] || "Morning";
 };
 // the rules, from Settings (an admin changes them in Settings → HR & Attendance → Office times & fines)
 const llqaFineRules = (settings) => {
@@ -3748,9 +3763,9 @@ const llqaRuleText = (r) =>
 // a teacher's office hours: their own, else their shift's (times left empty, or a start equal to the exit, are not
 // office hours: the shift's — or the timetable's — are used instead of fining a whole day)
 const llqaOkHours = (a, b) => llqaHm2m(a) != null && llqaHm2m(b) != null && llqaHm2m(a) !== llqaHm2m(b);
-const llqaOffice = (t, settings) => {
+const llqaOffice = (t, settings, date) => {
   const r = llqaFineRules(settings);
-  const sh = llqaShiftOf(t);
+  const sh = llqaShiftOf(t, date || todayPK());
   const set = r.times[sh];
   const def = set && llqaOkHours(set.start, set.end) ? set : LLQA_OFFICE_DEFAULT[sh];
   const own = !!t && llqaOkHours(t.officeStart, t.officeEnd);
@@ -3821,10 +3836,36 @@ const llqaWorkDay = (t, date, settings) => {
   } catch (e) {}
   const wd = new Date(String(date).slice(0, 10) + "T12:00:00Z").getUTCDay();
   const name = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][wd] || "";
-  if (llqaShiftOf(t) === "Weekend") return wd === 0 || wd === 6 ? { ok: true } : { ok: false, why: name + " (Weekend shift)" };
+  const sh = llqaShiftOf(t, date);
+  if (sh === "Weekend") return wd === 0 || wd === 6 ? { ok: true } : { ok: false, why: name + " (Weekend shift)" };
   if (wd === 6 && s.workingSat === false) return { ok: false, why: "Saturday is not a working day" };
   if (wd === 0 && s.workingSun === false) return { ok: false, why: "Sunday is not a working day" };
+  // v91: a Night shift that starts after midnight is the night after a timetable day (Monday's row is 12 AM – 8 AM
+  // on Tuesday here), so the night after a day off is not worked either: with Sunday off, nothing on Monday 12 – 8 AM.
+  const st = sh === "Night" ? llqaHm2m(llqaOffice(t, s, date).start) : null;
+  if (st != null && st < 720) {
+    const pw = (wd + 6) % 7;
+    if (pw === 6 && s.workingSat === false) return { ok: false, why: "Saturday night — Saturday is not a working day" };
+    if (pw === 0 && s.workingSun === false) return { ok: false, why: "Sunday night — Sunday is not a working day" };
+  }
   return { ok: true };
+};
+// v91: the office day a moment belongs to, with each day's own hours (a Saturday can have Weekend hours): the
+// moment's day in Pakistan, the day before (an evening past midnight) and the day after — inside the hours first,
+// then the nearest.
+const llqaOfficeDayAt = (t, settings, ms) => {
+  const today = llqaPkDate(ms);
+  let best = null;
+  [today, llqaAddDays(today, -1), llqaAddDays(today, 1)].forEach((d) => {
+    const o = llqaOffice(t, settings, d);
+    const od = llqaOfficeDay(o, ms);
+    if (!od || od.date !== d) return;
+    const dist = od.after < 0 ? -od.after : od.after > od.len ? od.after - od.len : 0;
+    if (!best || dist < best.dist) best = { o, od, dist };
+  });
+  if (best) return best;
+  const o = llqaOffice(t, settings);
+  return { o, od: llqaOfficeDay(o, ms), dist: 0 };
 };
 /* ---------- when the CRM was open: per office day, per computer, as spans on a two-day clock ----------
    minute 1440 = 12:00 AM of the office day (so the evening before is 1200…1439, after midnight 2880+):
@@ -3878,7 +3919,7 @@ const llqaOpenRecIdx = (recs, todayStr) => {
 // (the CRM notes itself every 2 minutes). Gaps of the "gone" minutes or more inside office hours are time away.
 const llqaCloseDay = (rec, t, settings, spans, nowMs, how) => {
   const rules = llqaFineRules(settings);
-  const off = llqaOffice(t, settings);
+  const off = llqaOffice(t, settings, rec && rec.date);
   const o = { start: rec.officeStart || off.start, end: rec.officeEnd || off.end };
   const len = llqaShiftLen(o);
   const startM = 1440 + (llqaHm2m(o.start) || 0);
@@ -4401,6 +4442,8 @@ const LLQAOfficeCard = ({ settings, update, teachers, setTeachers }) => {
   const setTime = (sh, k, v) => update("officeTimes", { ...times, [sh]: { ...LLQA_OFFICE_DEFAULT[sh], ...(times[sh] || {}), [k]: v } });
   const own = (teachers || []).filter((t) => llqaOkHours(t.officeStart, t.officeEnd));
   const noShift = (teachers || []).filter((t) => !own.includes(t) && !LLQA_OFFICE_SHIFTS.some((k) => String(t.shift || "").includes(k)));
+  // v91: two weekday shifts (e.g. Evening + Night) and no hours of their own: only the first shift's hours are used
+  const twoShift = (teachers || []).filter((t) => !own.includes(t) && !llqaTeacherGone(t) && llqaShiftsOf(t).filter((k) => k !== "Weekend").length > 1);
   const setOwn = (id, k, v) => typeof setTeachers === "function" && setTeachers((teachers || []).map((t) => (t.id === id ? { ...t, [k]: v } : t)));
   const addOwn = (id) => {
     const t = (teachers || []).find((x) => String(x.id) === String(id));
@@ -4439,6 +4482,14 @@ const LLQAOfficeCard = ({ settings, update, teachers, setTeachers }) => {
         "p",
         { style: { ...hint, color: c.warn, margin: "6px 0 0" } },
         noShift.length + " teacher" + (noShift.length === 1 ? " has" : "s have") + " no shift, so Morning times are used: " + noShift.slice(0, 5).map((t) => t.name).join(", ") + (noShift.length > 5 ? " …" : "") + ". Set their shift in Teachers, or give them their own hours below.",
+      ),
+    twoShift.length > 0 &&
+      React.createElement(
+        "p",
+        { style: { ...hint, color: c.warn, margin: "6px 0 0" } },
+        twoShift.length + " teacher" + (twoShift.length === 1 ? " works" : "s work") + " two weekday shifts with no hours of their own, so only the first shift's hours count for lateness and absence: " +
+          twoShift.slice(0, 5).map((t) => { const o = llqaOffice(t, settings); return t.name + " (" + llqaShiftsOf(t).join(" + ") + " → " + llqaHm12(o.start) + "–" + llqaHm12(o.end) + ")"; }).join(", ") +
+          (twoShift.length > 5 ? " …" : "") + ". Give them their own hours below.",
       ),
     head("Teachers with their own hours"),
     own.length
@@ -4573,7 +4624,7 @@ const LLQAOfficeCard = ({ settings, update, teachers, setTeachers }) => {
 
 /* ---------- v72: Attendance → mark late: when did they sign in? ---------- */
 const LLQALateWindow = ({ teacher, rec, settings, onSave, onClose }) => {
-  const off = llqaOffice(teacher, settings);
+  const off = llqaOffice(teacher, settings, rec && rec.date);
   const o = { start: (rec && rec.officeStart) || off.start, end: (rec && rec.officeEnd) || off.end };
   const had = rec && llqaHm2m(rec.checkIn) != null ? rec.checkIn : "";
   const [time, setTime] = React.useState(had || llqaNowPK().hm);
@@ -4695,7 +4746,7 @@ const LLQAFineRecords = ({ teachers, history, setHistory, user, settings, month 
           null,
           rows.length
             ? rows.map(({ t, h, d }) => {
-                const o = { start: h.officeStart || llqaOffice(t, settings).start, end: h.officeEnd || llqaOffice(t, settings).end };
+                const o = { start: h.officeStart || llqaOffice(t, settings, h.date).start, end: h.officeEnd || llqaOffice(t, settings, h.date).end };
                 const may = llqaCanMarkReason(user, t, settings);
                 const open = kindsOf(d).filter(([k]) => !(h.reasons || {})[k]);
                 return React.createElement(
@@ -8132,7 +8183,7 @@ const llqaSetLeaveDay = (t, date, kind, note, force) => {
     }
   }
   const who = llqaPayActor();
-  const off = llqaOffice(t, set);
+  const off = llqaOffice(t, set, date);
   const wd = llqaWorkDay(t, date, set);
   const label = kind === "paid" ? "paid leave" : kind === "unpaid" ? "unpaid leave" : "absent";
   const why = String(note || "").trim();
@@ -8203,12 +8254,12 @@ const llqaAbsentDue = (nowMs) => {
     const recs = view[String(t.id)] || [];
     const first = llqaAbsFirst(t, recs, today, set);
     if (!first) return;
-    const o = llqaOffice(t, set);
-    const len = llqaShiftLen(o);
     const have = new Set(recs.map((h) => h && h.date));
     for (let d = first, i = 0; d <= today && i < 70; d = llqaAddDays(d, 1), i++) {
       if (gone && d > t.leftOn) break;
       if (have.has(d)) continue;
+      const o = llqaOffice(t, set, d); // v91: each day's own hours (a Saturday can be the Weekend shift)
+      const len = llqaShiftLen(o);
       if (nowMs < llqaPkMs(d, o.start) + len * 60000 + rules.autoOutMin * 60000) continue;
       if (!llqaWorkDay(t, d, set).ok || llqaPayLock(t.id, d)) continue;
       out.push({ t, date: d, o, lv: llqaLeaveOn(t, d) });
@@ -8730,6 +8781,12 @@ const courseDistro = [];
 const enrollData = [];
 
 const computeFree = (tx) => {
+  // v91: across all the teacher's shifts, the same count as the Timetable and the booking form (a teacher on
+  // Evening + Night was "0 free": "Night, Evening" is not one shift's name)
+  if (tx && llqaShiftsOf(tx).length && typeof LLQABooking !== "undefined" && LLQABooking.countLoad) {
+    const l = typeof llqaLoadOf === "function" ? llqaLoadOf(tx) : LLQABooking.countLoad(tx);
+    return { free: l.free, total: l.free + l.booked };
+  }
   let tShift = tx.shift || "Night";
   let baseSched = null;
   for (const sh of ["Morning", "Evening", "Night", "Weekend"]) {
@@ -10803,21 +10860,57 @@ const LLQABooking = (() => {
     shiftsOf(t).some(
       (sh) => rowDaysOf(sh).includes(day) && TT_DATA[sh].slots.includes(slot),
     );
+  // v91: a row is the family's own day, so one real moment can sit in two rows — Monday 5 PM in Texas is
+  // the Mon row, Tuesday 10 AM in Sydney the Tue row, and both are 4:00 AM Tuesday in Pakistan. A class's
+  // day in Pakistan (pktDay) is checked against the rows either side for a class at that same moment.
+  const cellTz = (v) => {
+    if (!v || typeof v !== "object") return "";
+    let country = v.country;
+    let state = v.state;
+    if (!country) {
+      const ctx = typeof LLQAApp !== "undefined" && LLQAApp && LLQAApp.ctx;
+      const st = ctx && (ctx.students || []).find((x) => x && (v.sid != null && v.sid !== "" ? String(x.id) === String(v.sid) : x.name === v.s));
+      if (st) {
+        country = st.country;
+        state = st.state;
+      }
+    }
+    return country ? timezoneFor(country, state) : "";
+  };
+  const clashOf = (t, day, slot, pktDay, own) => {
+    const i = DAYS.indexOf(pktDay);
+    if (i < 0) return null;
+    for (const d of [DAYS[(i + 6) % 7], pktDay, DAYS[(i + 1) % 7]]) {
+      if (d === day) continue;
+      const v = rawCell(t, d, slot);
+      if (!v || typeof v !== "object" || !v.s) continue;
+      if (own && sameStudent(v, own)) continue;
+      const tz = cellTz(v);
+      if (tz && pktDayOf(d, slot, tz).pktDay === pktDay) return { state: "booked", who: v.s, cell: v, clash: d };
+    }
+    return null;
+  };
   // own (optional): the student being rescheduled — their own classes count
-  // as free so they can keep or move them.
-  const slotInfo = (t, day, slot, own) => {
+  // as free so they can keep or move them. pktDay (optional): the class's day
+  // in Pakistan, so a class at the same real time in another row counts too.
+  const slotInfo = (t, day, slot, own, pktDay) => {
     if (!t) return { state: "noteacher" };
     if (!isActive(t)) return { state: "inactive" };
     if (!inShift(t, day, slot)) return { state: "offshift" };
     const v = rawCell(t, day, slot);
-    if (v === undefined || v === null || v === "" || v === "F")
-      return { state: "free" };
-    if (typeof v === "object" && v.s)
-      return own && sameStudent(v, own)
+    let res;
+    if (v === undefined || v === null || v === "" || v === "F") res = { state: "free" };
+    else if (typeof v === "object" && v.s)
+      res = own && sameStudent(v, own)
         ? { state: "free", own: true, cell: v }
         : { state: "booked", who: v.s, cell: v };
-    if (v === "N") return { state: "noclass" };
-    return { state: "blocked" };
+    else if (v === "N") return { state: "noclass" };
+    else return { state: "blocked" };
+    if (res.state === "free" && pktDay) {
+      const c = clashOf(t, day, slot, pktDay, own);
+      if (c) return c;
+    }
+    return res;
   };
   const reasonText = (info) =>
     ({
@@ -10849,7 +10942,7 @@ const LLQABooking = (() => {
       .filter((t) => !o.filter || o.filter(t))
       .filter((t) =>
         (items || []).every(
-          (it) => slotInfo(t, it.rowDay, it.slot, o.own).state === "free",
+          (it) => slotInfo(t, it.rowDay, it.slot, o.own, it.pktDay).state === "free",
         ),
       )
       .map((t) => ({ t, load: countLoad(t) }))
@@ -11004,7 +11097,7 @@ const LLQABooking = (() => {
         return;
       }
       const t = (teachers || []).find((x) => x.name === tName);
-      const info = slotInfo(t, pk.rowDay, pk.slot, own);
+      const info = slotInfo(t, pk.rowDay, pk.slot, own, pk.pktDay);
       if (info.state !== "free") {
         problems.push(label + " (" + pktLabel(pk) + ") with " + tName + ": " + reasonText(info) + ".");
         return;
@@ -11038,7 +11131,7 @@ const LLQABooking = (() => {
       const k = it.teacherId + "|" + it.rowDay + "|" + it.slot;
       if (taken[k]) problems.push(it.day + " " + timeLabel(it.time) + " is in the list twice.");
       taken[k] = true;
-      const info = slotInfo(t, it.rowDay, it.slot);
+      const info = slotInfo(t, it.rowDay, it.slot, undefined, it.pktDay);
       if (info.state !== "free")
         problems.push(it.day + " " + timeLabel(it.time) + " with " + it.teacher + ": " + reasonText(info) + ".");
     });
@@ -11268,7 +11361,7 @@ const LLQABooking = (() => {
           }
           if (from) break;
         }
-        const info = slotInfo(t, target.rowDay, target.slot);
+        const info = slotInfo(t, target.rowDay, target.slot, undefined, target.pktDay);
         const it = { teacherId: t.id, teacher: t.name, day: r.day, time: r.time, rowDay: target.rowDay, slot: target.slot };
         if (from) {
           used.add(from);
@@ -11305,6 +11398,29 @@ const LLQABooking = (() => {
           problem: "Removed from the system, but still holds timetable slots",
           fix: { type: "free", cells, stu: m },
         });
+    });
+    // v91: two classes of one teacher at the same real time in Pakistan, sitting in
+    // different rows (families in different time zones). One has to move: a person decides.
+    const atPk = new Map();
+    eachBooked(teachers, (c) => {
+      const t = (teachers || []).find((x) => x && x.id === c.teacherId);
+      if (!isActive(t)) return;
+      const tz = cellTz(c.cell);
+      if (!tz) return;
+      const k = c.teacherId + "|" + pktDayOf(c.day, c.slot, tz).pktDay + "|" + c.slot;
+      if (!atPk.has(k)) atPk.set(k, []);
+      atPk.get(k).push(c);
+    });
+    atPk.forEach((list, k) => {
+      const names = [...new Set(list.map((c) => norm(c.cell.s)))];
+      if (names.length < 2) return;
+      const pkDay = k.split("|")[1];
+      const stu = (students || []).find((s) => s && sameStudent(list[1].cell, s)) || { name: list[1].cell.s, id: list[1].cell.sid };
+      issues.push({
+        kind: "clash", stu, teacher: list[0].teacher,
+        label: pkDay + " " + fmt12(list[0].slot) + " PKT",
+        problem: "Same real time as " + list.filter((c) => norm(c.cell.s) !== norm(stu.name)).map((c) => c.cell.s).join(", ") + " (" + list.map((c) => c.cell.s + ": " + c.day + " row").join(" · ") + ") — move one of them",
+      });
     });
     return { checked, okCount, issues };
   };
@@ -11440,7 +11556,7 @@ const LLQABooking = (() => {
       const pk = toPkt(cd.day, cd.time, tz);
       if (!pk) continue;
       const free = pool
-        .filter((t) => slotInfo(t, pk.rowDay, pk.slot, own).state === "free")
+        .filter((t) => slotInfo(t, pk.rowDay, pk.slot, own, pk.pktDay).state === "free")
         .map((t) => ({ t, load: countLoad(t) }))
         .sort((a, b) => a.load.booked - b.load.booked || String(a.t.name).localeCompare(String(b.t.name)));
       if (free.length) out.push({ ...cd, pk, teacher: free[0].t.name, teachers: free.map((x) => x.t.name) });

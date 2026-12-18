@@ -2432,7 +2432,7 @@ const SalesMod = ({
             React.createElement(Inp, { label: "Class Type", value: editForm.classType || "Regular", onChange: (v) => setEditForm({ ...editForm, classType: v }), options: ["Regular", "Trial", "Premium", "Saudi", "Group"] }),
             React.createElement(Inp, { label: "Hours per Week", value: editForm.hoursPerWeek || "", onChange: (v) => setEditForm({ ...editForm, hoursPerWeek: v }) }),
             React.createElement(Inp, { label: "Fee Amount", value: editForm.fee_amount || "", onChange: (v) => setEditForm({ ...editForm, fee_amount: v }), type: "number" }),
-            React.createElement(Inp, { label: "Currency", value: editForm.currency || "USD", onChange: (v) => setEditForm({ ...editForm, currency: v }), options: ["USD", "CAD", "GBP", "EUR", "AED", "PKR"] }),
+            React.createElement(Inp, { label: "Currency", value: editForm.currency || "USD", onChange: (v) => setEditForm({ ...editForm, currency: v }), options: LLQA_FEE_CURRENCIES }),
             React.createElement(Inp, { label: "Referred By", value: editForm.referredBy || "", onChange: (v) => setEditForm({ ...editForm, referredBy: v }) }),
             editForm.fee === "trial" &&
               React.createElement(Inp, { label: "Trial classes before the fee", type: "number", value: String(editForm.trialTarget || 3), onChange: (v) => setEditForm({ ...editForm, trialTarget: Math.max(1, Math.min(20, parseInt(v, 10) || 3)) }) }),

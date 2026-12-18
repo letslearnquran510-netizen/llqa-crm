@@ -726,7 +726,7 @@ const llqaWaitMatch = (w, teachers) => {
   const ok = llqaDeptOk(w.course, subs);
   const own = w.studentId != null && w.studentId !== "" ? { id: w.studentId, name: w.name, parent: w.parent } : null;
   const free = (teachers || [])
-    .filter((t) => B.isActive(t) && ok(t) && B.slotInfo(t, pk.rowDay, pk.slot, own).state === "free")
+    .filter((t) => B.isActive(t) && ok(t) && B.slotInfo(t, pk.rowDay, pk.slot, own, pk.pktDay).state === "free")
     .map((t) => t.name);
   return { pk, tz, free, preferred: !!w.teacher && free.includes(w.teacher) };
 };
@@ -866,13 +866,13 @@ const llqaClockReportRaw = (students, teachers, now) => {
       const t = (teachers || []).find((x) => x.id === cell.teacherId);
       if (nowPk.slot !== r.pktSlot) {
         const fam = B.pktDayOf(r.day, r.pktSlot, tz, n).famTime;
-        const info = B.slotInfo(t, nowPk.rowDay, nowPk.slot, s);
+        const info = B.slotInfo(t, nowPk.rowDay, nowPk.slot, s, nowPk.pktDay);
         rows.push({ ri, row: r, cell, kind: "moved", needSlot: nowPk.slot, needPk: nowPk, famNow: fam, free: info.state === "free", why: B.reasonText(info) });
       } else if (next) {
         const after = toPk(r.day, r.time, tz, new Date(next.date.getTime() + 2 * 3600000));
         if (after && after.slot !== r.pktSlot) {
           const fam = B.pktDayOf(r.day, r.pktSlot, tz, new Date(next.date.getTime() + 2 * 3600000)).famTime;
-          const info = B.slotInfo(t, after.rowDay, after.slot, s);
+          const info = B.slotInfo(t, after.rowDay, after.slot, s, after.pktDay);
           rows.push({ ri, row: r, cell, kind: "upcoming", date: next.date, needSlot: after.slot, needPk: after, famAfter: fam, free: info.state === "free", why: B.reasonText(info) });
         }
       }
@@ -902,7 +902,7 @@ const llqaClockFix = (entries, teachers) => {
     cand.forEach((x, i) => {
       x.rows.forEach((r) => {
         const t = freed.find((tt) => tt.id === r.cell.teacherId);
-        const info = B.slotInfo(t, r.needPk.rowDay, r.needPk.slot);
+        const info = B.slotInfo(t, r.needPk.rowDay, r.needPk.slot, undefined, r.needPk.pktDay);
         const k = r.cell.teacherId + "|" + r.needPk.rowDay + "|" + r.needPk.slot;
         if (info.state !== "free") {
           if (!bad.has(i)) bad.set(i, B.fmt12(r.needSlot) + " PKT is " + B.reasonText(info));
@@ -1472,7 +1472,7 @@ const LLQAConvertModal = ({ studentId, onClose }) => {
         "div",
         { style: { display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "0 10px" } },
         React.createElement(Inp, { label: "Fee amount", type: "number", value: f.fee_amount, onChange: (v) => setF({ ...f, fee_amount: v }) }),
-        React.createElement(Inp, { label: "Currency", value: f.currency, onChange: (v) => setF({ ...f, currency: v }), options: ["USD", "CAD", "GBP", "EUR", "AED", "PKR"] }),
+        React.createElement(Inp, { label: "Currency", value: f.currency, onChange: (v) => setF({ ...f, currency: v }), options: LLQA_FEE_CURRENCIES }),
         React.createElement(Inp, { label: "Class type", value: f.classType, onChange: (v) => setF({ ...f, classType: v }), options: ["Regular", "Premium", "Saudi", "Group"] }),
       ),
       React.createElement(
@@ -3689,7 +3689,7 @@ const llqaCoverOptions = (it, date, dayItems) => {
   const want = leave && leave.substitute ? String(leave.substitute).trim().toLowerCase() : "";
   return all
     .filter((t) => t && String(t.id) !== String(it.teacherId) && B.isActive(t) && ok(t) && !busy.has(String(t.id)) && !llqaLeaveOn(t, date))
-    .filter((t) => B.slotInfo(t, it.rowDay, it.slot).state === "free")
+    .filter((t) => B.slotInfo(t, it.rowDay, it.slot, undefined, it.pktDay || B.DAYS[(new Date(date + "T12:00:00Z").getUTCDay() + 6) % 7]).state === "free")
     .map((t) => ({
       t,
       load: llqaLoadOf(t),
@@ -9827,7 +9827,7 @@ const LLQAApBillWin = ({ billId, paid, onClose }) => {
         React.createElement(Inp, { key: "v", label: "Vendor / payee", value: f.vendor, onChange: (v) => setF({ ...f, vendor: v }), placeholder: vendors.slice(0, 3).join(", ") || "e.g. landlord, PTCL" }),
         React.createElement(Inp, { key: "c", label: "Category", value: f.category, onChange: (v) => setF({ ...f, category: v }), options: LLQA_AP_CATS }),
         React.createElement(Inp, { key: "a", label: "Amount", type: "number", value: f.amount, onChange: (v) => setF({ ...f, amount: v }) }),
-        React.createElement(Inp, { key: "u", label: "Currency", value: f.currency, onChange: (v) => setF({ ...f, currency: v }), options: ["PKR", "USD", "CAD", "GBP", "EUR", "AED"] }),
+        React.createElement(Inp, { key: "u", label: "Currency", value: f.currency, onChange: (v) => setF({ ...f, currency: v }), options: ["PKR", "USD", "CAD", "GBP", "EUR", "AED", "AUD", "SAR"] }),
         React.createElement(Inp, { key: "d", label: "Due date", type: "date", value: f.dueDate, onChange: (v) => setF({ ...f, dueDate: v }) }),
         React.createElement(Inp, { key: "r", label: "Repeats", value: f.repeat, onChange: (v) => setF({ ...f, repeat: v }), options: [{ value: "", label: "Doesn't repeat" }, ...Object.keys(LLQA_AP_REPEAT).map((k) => ({ value: k, label: LLQA_AP_REPEAT_NAME[k] }))] }),
         f.repeat ? React.createElement(Inp, { key: "e", label: "Ends on (optional)", type: "date", value: f.until, onChange: (v) => setF({ ...f, until: v }) }) : null,
@@ -12673,7 +12673,14 @@ const LLQA_ACCT_KINDS = [
   ["staff", "Staff (custom roles)"],
   ["superadmin", "Admins"],
 ];
-const llqaAcctKeyLabel = (a) => (a.role === "parent" ? a.pid || "" : a.role === "teacher" ? "Teacher " + (a.tid != null ? a.tid : "") : a.role === "staff" ? a.roleName || "" : a.key === "owner" ? "owner" : "");
+// v91: a teacher by their code (what they type to sign in), not the record's inner number
+const llqaAcctKeyLabel = (a) => {
+  if (a.role === "teacher") {
+    const t = ((LLQAApp.ctx && LLQAApp.ctx.teachers) || []).find((x) => x && a.tid != null && String(x.id) === String(a.tid));
+    return t && t.code ? "Teacher code " + t.code : "Teacher " + (a.tid != null ? a.tid : "");
+  }
+  return a.role === "parent" ? a.pid || "" : a.role === "staff" ? a.roleName || "" : a.key === "owner" ? "owner" : "";
+};
 // a WhatsApp message with the sign-in (a family: their child's number; a teacher: theirs)
 const llqaAcctSendItems = (a, pin) => {
   const ctx = LLQAApp.ctx || {};
