@@ -82,10 +82,8 @@ service cloud.firestore {
       allow create: if active();
     }
 
-    // ---------- a teacher's own records ----------
-    match /teachers/{tid} {
-      allow read: if teacher() && tid == myTid();
-    }
+    // ---------- a teacher's own records (v92: their own teacher record comes from their view — the timetable
+    // there has no families' phone numbers) ----------
     match /attendance/{docId} {
       allow read, create, update: if teacher() && docId.split('_')[1] == 'u' + myTid();
     }
@@ -113,9 +111,10 @@ service cloud.firestore {
       allow read: if (teacher() && (isMe(resource.data.teacherId) || mySid(resource.data.sid))) || (parent() && mySid(resource.data.sid));
     }
 
-    // ---------- a teacher's students / a family's children ----------
+    // ---------- a family's children (v92: a teacher's students come from their view, without the family's
+    // phone number and email — a teacher's computer can't read the students' own records) ----------
     match /students/{sid} {
-      allow read: if scoped() && mySid(sid);
+      allow read: if parent() && mySid(sid);
     }
     match /classes/{docId} {
       allow read: if scoped() && docId.split('_')[1] in view().cs;

@@ -12738,11 +12738,17 @@ const llqaPassProblem = (pw, isPin) => {
 };
 
 /* ---------- what a teacher's or a family's computer may load ---------- */
+// v92: a timetable cell as a teacher's or a family's computer gets it — without the family's phone number
+const llqaCellNoPhone = (v) => {
+  if (!v || typeof v !== "object") return v;
+  const { phone, ...rest } = v;
+  return rest;
+};
 // a teacher's timetable cut down to the classes this person needs (no pay, contact or other students)
 const llqaCardOf = (t, keep) => {
   const tt = {};
   LLQABooking.eachBooked([t], (c) => {
-    (tt[c.day] = tt[c.day] || {})[c.slot] = keep(c) ? c.cell : "";
+    (tt[c.day] = tt[c.day] || {})[c.slot] = keep(c) ? llqaCellNoPhone(c.cell) : "";
   });
   return {
     id: t.id,
@@ -12797,7 +12803,18 @@ const llqaViewsAll = (ctx) => {
     });
     // their own pay (months the office approved or paid) — "My pay" and the payslip on their computer
     const pay = (((ctx.payrollHistory || {})[String(t.id)]) || []).filter((r) => r && (r.status === "paid" || r.status === "approved"));
-    out.set("t-" + t.id, llqaViewOf("t", String(t.id), sids, { tid: t.id, tname: t.name || "", cards, leaves: llqaSynLeaves(ctx.leaves, tids, from), pay }));
+    // v92: their students as the office has them, without the family's phone number and email
+    let stus = students.filter((s) => sids.has(String(s.id))).map(({ phone, email, ...rest }) => rest);
+    if (JSON.stringify(stus).length > 600000) stus = stus.map(({ attendanceLog, ...rest }) => rest); // a cloud record holds 1 MB
+    // v92: their own record too (their computer no longer reads it), the timetable's cells without the families' phones
+    const tt = {};
+    Object.keys(t._ttSchedule || {}).forEach((d) => {
+      const row = t._ttSchedule[d] || {};
+      tt[d] = {};
+      Object.keys(row).forEach((sl) => (tt[d][sl] = llqaCellNoPhone(row[sl])));
+    });
+    cards.unshift({ ...t, _ttSchedule: tt });
+    out.set("t-" + t.id, llqaViewOf("t", String(t.id), sids, { tid: t.id, tname: t.name || "", cards, leaves: llqaSynLeaves(ctx.leaves, tids, from), pay, stus }));
   });
   // families
   const fams = new Map();
@@ -13004,8 +13021,8 @@ const llqaIdVals = (v) => (/^\d+$/.test(String(v)) && Number.isSafeInteger(Numbe
 // for each list: the queries a teacher ("t") or a family ("p") runs, and what is added from the view (read-only)
 // field "__id": the document id; "sids": the students in the view
 const LLQA_SCOPE = {
-  students: { t: [["__id", "sids"]], p: [["__id", "sids"]] },
-  teachers: { t: [["__id", "tid"]], p: [], syn: "cards" },
+  students: { t: [], p: [["__id", "sids"]], syn: "stus" }, // v92: a teacher's from their view — no family phone or email
+  teachers: { t: [], p: [], syn: "cards" }, // v92: a teacher's own record comes from their view too
   arPayments: { t: [["studentId", "sids"]], p: [["studentId", "sids"]] },
   parentNotes: { t: [["studentId", "sids"]], p: [["studentId", "sids"]] },
   parentRequests: { p: [["studentId", "sids"]] },
@@ -13063,7 +13080,7 @@ const llqaScopePlan = (name) => {
   const view = LLQAView.get();
   const syn = spec.syn && view ? () => (view[spec.syn] || []).map((x) => ({ ...x, _syn: true })) : null;
   if (!Array.isArray(qs)) return { queries: [], syn: null, none: true };
-  if (!view && qs.some((q) => q[1] === "sids" || q[1] === "tname")) return { queries: [], syn, wait: true };
+  if (!view && (qs.some((q) => q[1] === "sids" || q[1] === "tname") || (spec.syn && !qs.length))) return { queries: [], syn, wait: true };
   const queries = [];
   const docId = firebase.firestore.FieldPath.documentId();
   qs.forEach(([field, what]) => {
