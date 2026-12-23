@@ -120,7 +120,7 @@ const FinanceMod = () => {
         "div",
         { key: "two", style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 10 } },
         llqaCard([llqaH("Recent payments received"), recent.length ? recent.map((p) => React.createElement("div", { key: p.id, style: { display: "flex", justifyContent: "space-between", gap: 8, fontSize: 12, padding: "4px 0", borderBottom: "1px solid " + llqaAlpha(c.border, "44") } }, React.createElement("span", null, (p.studentName || p.payer || "—") + " · " + llqaDateLabel(p.paidDate)), React.createElement("span", { style: { fontWeight: 700 } }, llqaAmt(p.amount, p.currency)))) : empty("No payments yet.")], { key: "rp" }),
-        llqaCard([llqaH("Top families owing"), owed.rows.length ? owed.rows.slice(0, 6).map((r) => React.createElement("div", { key: r.s.id, style: { display: "flex", justifyContent: "space-between", gap: 8, fontSize: 12, padding: "4px 0", borderBottom: "1px solid " + llqaAlpha(c.border, "44") } }, React.createElement("span", null, r.s.name + (r.gone ? " (left)" : "") + " · " + r.days + " days"), React.createElement("span", { style: { fontWeight: 700 } }, llqaAmt(r.left, r.cur)))) : empty("Nobody owes anything.")], { key: "td" }),
+        llqaCard([llqaH("Top families owing"), owed.rows.length ? owed.rows.slice(0, 6).map((r) => React.createElement("div", { key: r.s.id, style: { display: "flex", justifyContent: "space-between", gap: 8, fontSize: 12, padding: "4px 0", borderBottom: "1px solid " + llqaAlpha(c.border, "44") } }, React.createElement("span", null, llqaStuName(r.s) + (r.gone ? " (left)" : "") + " · " + llqaMany(r.days, "day")), React.createElement("span", { style: { fontWeight: 700 } }, llqaAmt(r.left, r.cur)))) : empty("Nobody owes anything.")], { key: "td" }),
       ),
     ];
   } else if (tab === "fees") {
@@ -136,7 +136,7 @@ const FinanceMod = () => {
     const rows = live.filter((x) => test(x) && (course === "all" || x.s.course === course) && hit(x.s.name, x.s.parent, x.s.code, x.s.phone)).sort((a, b) => b.cy.left - a.cy.left || String(a.s.name).localeCompare(String(b.s.name)));
     const lastPaid = (s) => pays.filter((p) => p.type !== "other" && String(p.studentId) === String(s.id)).map((p) => String(p.paidDate || "")).sort().pop() || "";
     const items = remindItems(rows);
-    csv = [["Student", "Parent", "Course", "Fee", "Currency", "Due day", "Status", "Owed", "Months paid", "Last paid"], ...rows.map((x) => [x.s.name, x.s.parent || "", x.s.course || "", x.cy.amt, x.cy.cur, x.cy.day, x.cy.status, x.cy.left, x.cy.months.filter((m) => m.state === "paid").length, lastPaid(x.s)])];
+    csv = [["Student", "Parent", "Course", "Fee", "Currency", "Due day", "Status", "Owed", "Months paid", "Last paid"], ...rows.map((x) => [llqaStuName(x.s), x.s.parent || "", x.s.course || "", x.cy.amt, x.cy.cur, x.cy.day, x.cy.status, x.cy.left, x.cy.months.filter((m) => m.state === "paid").length, lastPaid(x.s)])];
     content = [
       row([
         stat("Paying families", live.length, llqaPKR(llqaSumPKR(live, R, (x) => ({ amount: x.cy.amt, currency: x.cy.cur, fallback: "USD" })).pkr) + " a month in fees", null, "a"),
@@ -162,7 +162,7 @@ const FinanceMod = () => {
                 return React.createElement(
                   "tr",
                   { key: x.s.id },
-                  llqaTd([React.createElement("div", { key: "n", style: { fontWeight: 700 } }, x.s.name), llqaSmall([x.s.parent, x.s.course].filter(Boolean).join(" · "), null, "s"), llqaChaseText(x.s, today) ? llqaSmall(llqaChaseText(x.s, today), c.accent, "c") : null], "n"),
+                  llqaTd([React.createElement("div", { key: "n", style: { fontWeight: 700 } }, llqaStuName(x.s)), llqaSmall([x.s.parent, x.s.course].filter(Boolean).join(" · "), null, "s"), llqaChaseText(x.s, today) ? llqaSmall(llqaChaseText(x.s, today), c.accent, "c") : null], "n"),
                   llqaTd([llqaAmt(x.cy.amt, x.cy.cur), llqaSmall("due on day " + x.cy.day, null, "d")], "f", { whiteSpace: "nowrap" }),
                   llqaTd(llqaPill(d[0], c[d[1]] || c.textSec), "s"),
                   llqaTd(x.cy.left ? llqaAmt(x.cy.left, x.cy.cur) : "—", "o", { whiteSpace: "nowrap", fontWeight: x.cy.left ? 700 : 400 }),
@@ -190,7 +190,7 @@ const FinanceMod = () => {
       .filter((x) => x.m && hit(x.s.name, x.s.parent, x.s.code, llqaInvNo(x.s, month)))
       .sort((a, b) => String(a.s.name).localeCompare(String(b.s.name)));
     const sum = (pick) => llqaSumPKR(list, R, (x) => ({ amount: pick(x), currency: x.cy.cur, fallback: "USD" })).pkr;
-    csv = [["Invoice", "Bill to", "Student", "Month", "Due", "Fee", "Paid", "Balance", "Currency", "Status"], ...list.map((x) => [llqaInvNo(x.s, month), x.s.parent || x.s.name, x.s.name, month, x.m.due, x.m.fee, x.m.paid, x.m.left, x.cy.cur, x.m.state])];
+    csv = [["Invoice", "Bill to", "Student", "Month", "Due", "Fee", "Paid", "Balance", "Currency", "Status"], ...list.map((x) => [llqaInvNo(x.s, month), x.s.parent || x.s.name, llqaStuName(x.s), month, x.m.due, x.m.fee, x.m.paid, x.m.left, x.cy.cur, x.m.state])];
     content = [
       row([stat("Invoices — " + ML, list.length, "one per family, made by the fee cycle", null, "a"), stat("Billed", llqaPKR(sum((x) => x.m.fee)), "", null, "b"), stat("Paid", llqaPKR(sum((x) => x.m.paid)), "", c.success, "c"), stat("Balance", llqaPKR(sum((x) => x.m.left)), "", c.warn, "d")], "st"),
       llqaCard(
@@ -203,7 +203,7 @@ const FinanceMod = () => {
                   "tr",
                   { key: x.s.id },
                   llqaTd([React.createElement("div", { key: "n", style: { fontWeight: 700, fontSize: 11 } }, llqaInvNo(x.s, month)), llqaSmall("due " + llqaDateLabel(x.m.due), null, "d")], "i"),
-                  llqaTd([React.createElement("div", { key: "n", style: { fontWeight: 700 } }, x.s.parent || x.s.name), llqaSmall(x.s.name + (x.gone ? " · left" : ""), null, "s")], "b"),
+                  llqaTd([React.createElement("div", { key: "n", style: { fontWeight: 700 } }, x.s.parent || x.s.name), llqaSmall(llqaStuName(x.s) + (x.gone ? " · left" : ""), null, "s")], "b"),
                   llqaTd(llqaAmt(x.m.fee, x.cy.cur), "f", { whiteSpace: "nowrap" }),
                   llqaTd(llqaAmt(x.m.paid, x.cy.cur), "p", { whiteSpace: "nowrap" }),
                   llqaTd(llqaAmt(x.m.left, x.cy.cur), "l", { whiteSpace: "nowrap", fontWeight: x.m.left ? 700 : 400 }),
@@ -232,7 +232,7 @@ const FinanceMod = () => {
     const max = Math.max(1, ...streams.map((x) => x[1]));
     csv = [["Receipt", "Type", "From", "Amount", "Currency", "PKR", "Date", "Paid by"], ...mp.map((p) => [p.receiptNo || "", p.type === "other" ? p.category : "Monthly fee", p.studentName || p.payer || "", p.amount, p.currency, Math.round(pk(p)), p.paidDate, p.gateway || ""])];
     content = [
-      row([stat("Income — " + ML, llqaPKR(cash.inAll), mp.length + " payments", c.success, "a"), stat("Monthly fees", llqaPKR(cash.inFees), llqaSumSub(cash.fees), null, "b"), stat("Other income", llqaPKR(cash.inOther), Object.keys(cash.other).join(", ") || "registration, certificates…", null, "c"), stat("Families paid", new Set(mp.filter((p) => p.type !== "other").map((p) => String(p.studentId))).size, "", null, "d")], "st"),
+      row([stat("Income — " + ML, llqaPKR(cash.inAll), llqaMany(mp.length, "payment"), c.success, "a"), stat("Monthly fees", llqaPKR(cash.inFees), llqaSumSub(cash.fees), null, "b"), stat("Other income", llqaPKR(cash.inOther), Object.keys(cash.other).join(", ") || "registration, certificates…", null, "c"), stat("Families paid", new Set(mp.filter((p) => p.type !== "other").map((p) => String(p.studentId))).size, "", null, "d")], "st"),
       React.createElement(
         "div",
         { key: "g", style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: 10 } },
@@ -371,7 +371,7 @@ const FinanceMod = () => {
     const ahead = [30, 60, 90, 180].map((d) => llqaFinAhead(d, today)); // up to six months ahead
     const next = ahead[0];
     const flow = [
-      ...next.fees.map((x) => ({ date: x.date, what: "Fee — " + x.s.name, inn: llqaToPKR(x.amount, x.cur, R).pkr, raw: llqaAmt(x.amount, x.cur) })),
+      ...next.fees.map((x) => ({ date: x.date, what: "Fee — " + llqaStuName(x.s), inn: llqaToPKR(x.amount, x.cur, R).pkr, raw: llqaAmt(x.amount, x.cur) })),
       ...next.bills.map((x) => ({ date: x.date, what: x.what + (x.projected ? " (repeating)" : ""), out: llqaToPKR(x.amount, x.cur, R).pkr, raw: llqaAmt(x.amount, x.cur) })),
       ...next.salaries.map((x) => ({ date: x.date, what: x.what + (x.estimate ? " (estimate)" : ""), out: x.amount, raw: llqaPKR(x.amount) })),
     ].sort((a, b) => a.date.localeCompare(b.date));
@@ -408,7 +408,7 @@ const FinanceMod = () => {
       ["Expense report", "Every payment out (bills and salaries)", () => exp("Expense-Report-" + today + ".csv", [["Date", "Paid to", "Category", "Amount", "Currency", "Paid by", "Reference", "By"], ...llqaApAll(today).flatMap((l) => (l.pays || []).map((x) => [x.date, l.vendor, l.category, x.amount, l.currency || "PKR", x.method || "", x.ref || "", x.by || ""]))])],
       ["Profit & loss (6 months)", "Revenue, expenses and net by month", () => exp("PnL-" + today + ".csv", [["Month", "Fees billed", "Other income", "Salaries", "Bills", "Written off", "Net", "Margin %"], ...months6.map((ym) => { const x = llqaFinPnl(ym); return [ym, Math.round(x.fees), Math.round(x.revenue - x.fees), Math.round(x.salaries), Math.round(Object.values(x.cost).reduce((a, v) => a + v, 0)), Math.round(x.wo), Math.round(x.net), x.margin == null ? "" : x.margin]; })])],
       ["Cash flow (6 months)", "Money in and out by month", () => exp("Cash-Flow-" + today + ".csv", [["Month", "In", "Out", "Net"], ...months6.map((ym) => { const x = llqaFinCash(ym); return [ym, Math.round(x.inAll), Math.round(x.outAll), Math.round(x.net)]; })])],
-      ["Families owing", "Who owes what and for how long (with families who left)", () => exp("Families-Owing-" + today + ".csv", [["Student", "Parent", "Phone", "Status", "Owed", "Currency", "PKR", "Oldest due", "Days late"], ...owed.rows.map((r) => [r.s.name, r.s.parent || "", r.s.phone || "", r.gone ? "Left" : "With the academy", r.left, r.cur, Math.round(r.pkr), r.oldest.due, r.days])])],
+      ["Families owing", "Who owes what and for how long (with families who left)", () => exp("Families-Owing-" + today + ".csv", [["Student", "Parent", "Phone", "Status", "Owed", "Currency", "PKR", "Oldest due", "Days late"], ...owed.rows.map((r) => [llqaStuName(r.s), r.s.parent || "", r.s.phone || "", r.gone ? "Left" : "With the academy", r.left, r.cur, Math.round(r.pkr), r.oldest.due, r.days])])],
       ["Tax summary", "The Taxes category: due and paid by month", () => exp("Tax-Summary-" + today + ".csv", [["Month", "Due PKR", "Paid PKR"], ...taxes.map((t) => [t[0], Math.round(t[1]), Math.round(t[2])])])],
     ];
     content = [

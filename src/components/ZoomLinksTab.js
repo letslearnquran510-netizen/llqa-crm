@@ -18,12 +18,10 @@ const ZoomLinksTab = ({ teachers, onQuickEdit }) => {
       ),
     );
   }
-  const copyLink = (t) => {
-    try {
-      navigator.clipboard.writeText(t.zoom);
-      setCopiedId(t.id);
-      setTimeout(() => setCopiedId(null), 1500);
-    } catch (e) {}
+  const copyLink = async (t) => {
+    if (!(await llqaCopyText(t.zoom))) return; // v93: it said "Copied!" even when the browser refused
+    setCopiedId(t.id);
+    setTimeout(() => setCopiedId(null), 1500);
   };
   const inputStyle = {
     width: "100%",

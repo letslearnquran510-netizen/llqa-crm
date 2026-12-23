@@ -16,7 +16,7 @@ const OperationsMod = ({ setPage, teachers, students, shifts }) => {
       label: "Timetable",
       icon: Calendar,
       color: c.accent,
-      stat: act + " teachers",
+      stat: llqaMany(act, "teacher"),
       sub: slots + " total slots scheduled",
       desc: "Per-teacher weekly schedules across Morning, Evening, Night and Weekend shifts.",
     },
@@ -34,7 +34,7 @@ const OperationsMod = ({ setPage, teachers, students, shifts }) => {
       label: "Class Shifting",
       icon: ArrowRightLeft,
       color: c.warn,
-      stat: pendSh + " requests",
+      stat: llqaMany(pendSh, "request"),
       sub: "Student-to-teacher reassignment workflow",
       desc: "Reassignment requests with reason, SPS handover status and feedback tracking.",
     },
@@ -159,7 +159,7 @@ const OperationsMod = ({ setPage, teachers, students, shifts }) => {
           gap: 14,
         },
       },
-      cards.map((card) =>
+      cards.filter((x) => llqaCanOpen(x.id)).map((card) => // v93: only the pages this person can open
         React.createElement(
           "button",
           {

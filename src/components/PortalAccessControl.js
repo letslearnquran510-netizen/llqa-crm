@@ -1,14 +1,17 @@
 const PortalAccessControl = ({ access, setAccess }) => {
   const toggle = (role, tabId) => {
-    const current = access[role] || [];
-    const next = current.includes(tabId)
-      ? current.filter((x) => x !== tabId)
-      : [...current, tabId];
-    setAccess({
-      ...access,
-      [role]: next,
+    // v93: on or off as it really is, on the list as it is now (two offices at once lost one of the two changes)
+    setAccess((prev) => {
+      const a = prev || access, list = a[role] || [], off = a[role + "Off"] || [];
+      const on = llqaPagesFor(a, role).includes(tabId);
+      return {
+        ...a,
+        [role]: on ? list.filter((x) => x !== tabId) : [...new Set([...list, tabId])],
+        [role + "Off"]: on ? [...new Set([...off, tabId])] : off.filter((x) => x !== tabId),
+      };
     });
   };
+  const open = { teamlead: llqaPagesFor(access, "teamlead"), teacher: llqaPagesFor(access, "teacher") };
   return React.createElement(
     "div",
     {
@@ -58,7 +61,7 @@ const PortalAccessControl = ({ access, setAccess }) => {
           margin: "0 0 14px",
         },
       },
-      "Choose which tabs are visible to Team Leads and Teachers when they log in. Settings tab is always Super Admin only. Enabling a parent module (e.g. Operations) automatically grants all its sub-tabs; enabling only a sub-tab shows just that tab on its own.",
+      "Choose which tabs are visible to Team Leads and Teachers when they log in. Settings tab is always Super Admin only. Switching on a group (e.g. Operations) opens all the pages in it, and each of them can be switched off on its own; a page switched on without its group shows alone.",
     ),
     React.createElement(
       "div",
@@ -176,7 +179,7 @@ const PortalAccessControl = ({ access, setAccess }) => {
                   },
                 },
                 React.createElement(Toggle, {
-                  value: (access.teamlead || []).includes(n.id),
+                  value: open.teamlead.includes(n.id),
                   onChange: () => toggle("teamlead", n.id),
                 }),
               ),
@@ -189,7 +192,7 @@ const PortalAccessControl = ({ access, setAccess }) => {
                   },
                 },
                 React.createElement(Toggle, {
-                  value: (access.teacher || []).includes(n.id),
+                  value: open.teacher.includes(n.id),
                   onChange: () => toggle("teacher", n.id),
                 }),
               ),
@@ -212,11 +215,13 @@ const PortalAccessControl = ({ access, setAccess }) => {
         "button",
         {
           onClick: () =>
-            setAccess({
-              ...access,
+            setAccess((prev) => ({
+              ...(prev || access),
               teamlead: DEFAULT_ACCESS.teamlead,
               teacher: DEFAULT_ACCESS.teacher,
-            }),
+              teamleadOff: [],
+              teacherOff: [],
+            })),
           style: {
             padding: "7px 14px",
             background: c.warnBg,
@@ -234,11 +239,13 @@ const PortalAccessControl = ({ access, setAccess }) => {
         "button",
         {
           onClick: () =>
-            setAccess({
-              ...access,
+            setAccess((prev) => ({
+              ...(prev || access),
               teamlead: NAV.filter((n) => n.id !== "settings").map((n) => n.id),
               teacher: NAV.filter((n) => n.id !== "settings").map((n) => n.id),
-            }),
+              teamleadOff: [],
+              teacherOff: [],
+            })),
           style: {
             padding: "7px 14px",
             background: c.successBg,
@@ -256,11 +263,13 @@ const PortalAccessControl = ({ access, setAccess }) => {
         "button",
         {
           onClick: () =>
-            setAccess({
-              ...access,
+            setAccess((prev) => ({
+              ...(prev || access),
               teamlead: [],
               teacher: [],
-            }),
+              teamleadOff: [],
+              teacherOff: [],
+            })),
           style: {
             padding: "7px 14px",
             background: c.dangerBg,

@@ -2,13 +2,15 @@ const SubjectsMod = ({
   teachers: appTeachers,
   setTeachers: setAppTeachers,
 }) => {
+  const office = llqaCanManage(); // v93: a teacher looks and logs; booking is the office's
   const teachers = (appTeachers || [])
-    .filter((t) => t.department === "Subject" || t.department === "Both")
+    // v93: a teacher who left is shown only while classes are still booked with them (to move)
+    .filter((t) => (t.department === "Subject" || t.department === "Both") && (LLQABooking.isActive(t) || llqaTeacherBooked(t).length > 0))
     .map((t, i) => {
       const mapped = {
         ...t,
         sno: i + 1,
-        subjects: t.subjects || ALL_SUBJECTS,
+        subjects: t.subjects || [], // v93: none set is shown as none (it said "every subject", and the student form offered them for none)
         grades: t.grades || "", // v70: a grade range is not set in HR
         rating: llqaPerfLatest(t) || 0, // v78: the CRM's score // v74: HR's rating first (an old copy was saved on the teacher) // v70: HR keeps it as perfRating
         mon: {},
@@ -48,52 +50,20 @@ const SubjectsMod = ({
       return mapped;
     });
 
-  const setTeachers = (newTeachers) => {
-    if (!setAppTeachers) return;
-    setAppTeachers(
-      appTeachers.map((at) => {
-        const updated = newTeachers.find((nt) => nt.id === at.id);
-        if (!updated) return at;
-
-        const newTt = at._ttSchedule
-          ? JSON.parse(JSON.stringify(at._ttSchedule))
-          : {};
-        const daysMap = {
-          mon: "Mon",
-          tue: "Tue",
-          wed: "Wed",
-          thu: "Thu",
-          fri: "Fri",
-          sat: "Sat", // v70: was "sat" — a weekend class saved here disappeared
-          sun: "Sun",
-        };
-
-        for (const lowerDay in daysMap) {
-          const capDay = daysMap[lowerDay];
-          if (!newTt[capDay]) newTt[capDay] = {};
-
-          SUBJ_SLOTS.forEach((slot) => {
-            if (
-              newTt[capDay][slot] &&
-              typeof newTt[capDay][slot] === "object"
-            ) {
-              newTt[capDay][slot] = "F";
-            }
-          });
-
-          if (updated[lowerDay]) {
-            for (const slotIdx in updated[lowerDay]) {
-              const cell = updated[lowerDay][slotIdx];
-              const timeStr = SUBJ_SLOTS[parseInt(slotIdx) - 4];
-              if (timeStr) {
-                newTt[capDay][timeStr] = cell;
-              }
-            }
-          }
-        }
-        return { ...at, _ttSchedule: newTt }; // v74: only the Timetable is saved (the screen's own fields went into the teacher)
-      }),
-    );
+  const CAP = { mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri", sat: "Sat", sun: "Sun" };
+  const hmOf = (slotIdx) => SUBJ_SLOTS[parseInt(slotIdx) - 4];
+  // v93: what a slot is by the Timetable's own rules (free, booked, offshift, noclass, inactive)
+  const infoOf = (t, day, slotIdx) => LLQABooking.slotInfo(t, CAP[day], hmOf(slotIdx));
+  // v93: one slot is written, on the newest Timetable (the whole week used to be written back from this screen)
+  const putCell = (t, day, slotIdx, v) => {
+    if (setAppTeachers)
+      setAppTeachers((prev) =>
+        (prev || []).map((x) => {
+          if (!x || x.id !== t.id) return x;
+          const tt = x._ttSchedule || {};
+          return { ...x, _ttSchedule: { ...tt, [CAP[day]]: { ...(tt[CAP[day]] || {}), [hmOf(slotIdx)]: v } } };
+        }),
+      );
   };
   const [tab, setTab] = useState("directory");
   const [teacherIdx, setTeacherIdx] = useState(0);
@@ -184,7 +154,9 @@ const SubjectsMod = ({
   }, [teachers]);
   const teacherLoad = (t) => llqaSubjCap(t); // v74: the teacher's office hours on working days (was 24 hours × 7 days)
   const freeSlotsForSubject = (subj, day = "mon") => llqaSubjFree(teachers, subj, day); // v74: office hours, least busy first, family times
-  const curT = teachers[teacherIdx];
+  const curT = teachers[teacherIdx] || teachers[0];
+  // v93: the hours this teacher works on these days (and any hour that still holds a class)
+  const curCols = new Set(!curT ? [] : SUBJ_SLOTS.map((_, i) => i).filter((i) => days.some(([d]) => infoOf(curT, d, i + 4).state !== "offshift" || (curT[d] && curT[d][i + 4] && typeof curT[d][i + 4] === "object"))));
   const [clipboard, setClipboard] = useState(null);
   const copyCell = (cell) => {
     setClipboard({
@@ -193,66 +165,56 @@ const SubjectsMod = ({
     setCellModal(null);
   };
   const cancelClipboard = () => setClipboard(null);
+  // v93: a student's class is booked for the student (their record, attendance and fees follow), the same as on the
+  // Timetable; a name-only entry is copied to a free slot only
   const pasteCell = (teacher, day, slotIdx) => {
     if (!clipboard) return;
-    setTeachers(
-      teachers.map((t) =>
-        t.id === teacher.id
-          ? {
-              ...t,
-              [day]: {
-                ...t[day],
-                [slotIdx]: {
-                  ...clipboard,
-                },
-              },
-            }
-          : t,
-      ),
-    );
+    const stu = llqaCellStudent(clipboard);
+    const err = stu
+      ? llqaPasteClass(stu, clipboard, { name: teacher.name, _appId: teacher.id }, CAP[day], hmOf(slotIdx), (teacher[day] || {})[slotIdx])
+      : (() => {
+          const info = infoOf(teacher, day, slotIdx);
+          if (info.state !== "free") return "That slot is " + LLQABooking.reasonText(info) + ".";
+          const { sid, day: d0, ...copy } = clipboard;
+          putCell(teacher, day, slotIdx, copy);
+          return "";
+        })();
+    if (err) alert(err);
   };
   const markFree = (teacher, day, slotIdx) => {
-    setTeachers(
-      teachers.map((t) =>
-        t.id === teacher.id
-          ? {
-              ...t,
-              [day]: Object.fromEntries(
-                Object.entries(t[day] || {}).filter(
-                  ([k]) => k !== String(slotIdx),
-                ),
-              ),
-            }
-          : t,
-      ),
-    );
+    const cell = (teacher[day] || {})[slotIdx];
+    putCell(teacher, day, slotIdx, "F");
+    llqaClassFreed(cell, teacher.name, CAP[day], hmOf(slotIdx)); // v93: that class leaves the student's record too
     setCellModal(null);
   };
   const editBooking = () => {
     const { teacher, day, slotIdx, cell } = cellModal;
+    const d = llqaCellDetails(cell);
     setF({
       teacherId: teacher.id,
       day,
       slotIdx,
       editing: true,
+      own: d.stu, // v93: a student of Students: their details are in Students; here only this class's subject and grade
       s: cell.s || "",
       a: cell.a || "",
-      p: cell.p || "",
+      p: d.parent,
       sub: cell.sub || "",
-      gr: cell.gr || "",
-      st: cell.st || "",
+      gr: d.grade,
+      st: cell.st || cell.state || "",
       t: cell.t || "",
       country: cell.country || "USA",
       gender: cell.gender || "Any",
       phone: cell.phone || "",
       family: cell.family || "",
-      dor: cell.dor || todayPK(),
+      dor: d.dor || todayPK(),
     });
     setCellModal(null);
     setModal({
       type: "assign",
     });
   };
+  const cellD = cellModal && cellModal.cell ? llqaCellDetails(cellModal.cell) : null; // v93: the student's own record
   const openCell = (teacher, day, slotIdx, cell) =>
     setCellModal({
       teacher,
@@ -260,11 +222,12 @@ const SubjectsMod = ({
       slotIdx,
       cell,
     });
-  const openAssign = (teacher, day, slotIdx) => {
+  const openAssign = (teacher, day, slotIdx, pick) => {
     setF({
       teacherId: teacher.id,
       day,
       slotIdx,
+      pick: !!pick, // v93: the button at the top asks for the teacher, the day and the time
       s: "",
       a: "",
       p: "",
@@ -279,62 +242,49 @@ const SubjectsMod = ({
     });
   };
   const saveAssign = () => {
-    // v74: a student from Students is booked by the Timetable rules, so the class is theirs
-    if (f.sid && !f.editing) {
-      const err = llqaSubjBook(f);
-      if (err) {
-        alert(err);
-        return;
-      }
+    const t = teachers.find((x) => x.id === f.teacherId);
+    const say = (m) => setF({ ...f, _err: m });
+    if (!t || !f.day || !hmOf(f.slotIdx)) return say("Choose the teacher, the day and the time.");
+    const cell = (t[f.day] || {})[f.slotIdx];
+    const done = () => {
       setModal(null);
       setCellModal(null);
-      return;
+    };
+    // v74: a student from Students is booked by the Timetable rules, so the class is theirs
+    if (f.sid) {
+      const err = llqaBookFor(f.sid, t.id, CAP[f.day], hmOf(f.slotIdx), { gr: f.gr, replace: f.editing });
+      return err ? say(err) : done();
     }
-    if (!f.s || !f.sub) return;
-    setTeachers(
-      teachers.map((t) =>
-        t.id === f.teacherId
-          ? {
-              ...t,
-              [f.day]: {
-                ...t[f.day],
-                [f.slotIdx]: {
-                  s: f.s,
-                  a: parseInt(f.a) || 0,
-                  p: f.p || "",
-                  sub: f.sub,
-                  gr: f.gr || "",
-                  st: f.st || "",
-                  t: f.t || "",
-                  country: f.country || "USA",
-                  gender: f.gender || "Any",
-                  phone: f.phone || "",
-                  family: f.family || "",
-                  dor: f.dor || "",
-                },
-              },
-            }
-          : t,
-      ),
-    );
-    setModal(null);
-    setCellModal(null);
-  };
-  const removeCell = () => {
-    const { teacher, day, slotIdx } = cellModal;
-    setTeachers(
-      teachers.map((t) =>
-        t.id === teacher.id
-          ? {
-              ...t,
-              [day]: Object.fromEntries(
-                Object.entries(t[day]).filter(([k]) => k !== String(slotIdx)),
-              ),
-            }
-          : t,
-      ),
-    );
-    setCellModal(null);
+    const need = [[f.s, "Student Name"], [f.sub, "Subject"]].filter(([v]) => !llqaClean(v)).map((x) => x[1]);
+    if (need.length) return say("Fill in: " + need.join(", ") + ".");
+    if (f.editing && f.own) {
+      putCell(t, f.day, f.slotIdx, { ...cell, sub: f.sub, gr: f.gr || "" });
+      return done();
+    }
+    if (!f.editing) {
+      const info = infoOf(t, f.day, f.slotIdx);
+      if (info.state !== "free") return say("That slot is " + LLQABooking.reasonText(info) + ".");
+    }
+    putCell(t, f.day, f.slotIdx, {
+      ...(f.editing && cell && typeof cell === "object" ? cell : {}),
+      s: llqaClean(f.s),
+      a: parseInt(f.a) || 0,
+      p: llqaClean(f.p),
+      l: llqaClean(f.p),
+      c: "Subject",
+      sub: f.sub,
+      gr: f.gr || "",
+      st: llqaClean(f.st),
+      state: llqaClean(f.st),
+      t: f.t || "",
+      country: f.country || "USA",
+      gender: f.gender || "Any",
+      phone: f.phone || "",
+      family: f.family || "",
+      dor: f.dor || "",
+      f: (cell && cell.f) || [],
+    });
+    done();
   };
   const rColor = (sub) =>
     sub === "Math"
@@ -464,15 +414,15 @@ const SubjectsMod = ({
         " free slots \xB7 ",
         subjShift === "weekend" ? "Sat-Sun schedule" : "Mon-Fri schedule",
       ),
-      React.createElement(
+      (office ? React.createElement(
         Btn,
         {
           icon: Plus,
           disabled: !teachers.length, // v70: nothing to assign to yet (the button threw an error)
-          onClick: () => teachers.length && openAssign(teachers[0], "mon", 4),
+          onClick: () => teachers.length && openAssign(tab === "individual" && curT ? curT : teachers[0], "", "", true), // v93
         },
         "Assign Class",
-      ),
+      ) : null),
     ),
     React.createElement(
       "div",
@@ -902,6 +852,7 @@ const SubjectsMod = ({
                     marginBottom: 8,
                   },
                 },
+                t.subjects.length ? null : React.createElement("span", { key: "none", style: { fontSize: 10, color: c.danger, fontWeight: 600 } }, "No subjects set — choose them in HR → Teachers"), // v93
                 t.subjects.map((s) =>
                   React.createElement(
                     "span",
@@ -1054,6 +1005,7 @@ const SubjectsMod = ({
           React.createElement(
             "button",
             {
+              title: "Previous teacher",
               onClick: () => setTeacherIdx(Math.max(0, teacherIdx - 1)),
               disabled: teacherIdx === 0,
               style: {
@@ -1107,6 +1059,7 @@ const SubjectsMod = ({
           React.createElement(
             "button",
             {
+              title: "Next teacher",
               onClick: () =>
                 setTeacherIdx(Math.min(teachers.length - 1, teacherIdx + 1)),
               disabled: teacherIdx >= teachers.length - 1,
@@ -1194,8 +1147,7 @@ const SubjectsMod = ({
                     curT.code,
                     " \xB7 ",
                     curT.location,
-                    " \xB7 Grades ",
-                    curT.grades,
+                    curT.grades ? " \xB7 Grades " + curT.grades : "", // v93
                   ),
                   React.createElement(
                     "div",
@@ -1325,6 +1277,8 @@ const SubjectsMod = ({
                 ),
               ),
             ),
+            // v93: an empty grid says why
+            curT && !curCols.size ? React.createElement("div", { style: { color: c.warn, fontSize: 12, padding: 16, border: "1px dashed " + c.border, borderRadius: 8 } }, curT.name + " has no working hours on these days. Their shifts are set in Teachers → Edit.") : null,
             React.createElement(
               "div",
               {
@@ -1332,6 +1286,7 @@ const SubjectsMod = ({
                   overflowX: "auto",
                   border: "1px solid " + c.border,
                   borderRadius: 8,
+                  ...(curCols.size ? {} : { display: "none" }),
                 },
               },
               React.createElement(
@@ -1371,7 +1326,7 @@ const SubjectsMod = ({
                       },
                       "Day",
                     ),
-                    SUBJ_SLOTS.map((slot, i) =>
+                    SUBJ_SLOTS.map((slot, i) => !curCols.has(i) ? null :
                       React.createElement(
                         "th",
                         {
@@ -1424,16 +1379,19 @@ const SubjectsMod = ({
                         dlabel,
                       ),
                       SUBJ_SLOTS.map((_, i) => {
+                        if (!curCols.has(i)) return null;
                         const slotIdx = i + 4;
                         const cell = (curT[dkey] || {})[slotIdx];
                         const isBooked = cell && typeof cell === "object";
+                        const shut = isBooked ? "" : { offshift: "Off shift", noclass: "No class", inactive: "Left" }[infoOf(curT, dkey, slotIdx).state] || ""; // v93: it said FREE
+                        if (shut) return React.createElement("td", { key: i, title: shut, style: { padding: 4, border: "1px solid " + c.border, background: c.bgDeep, color: c.textMuted, fontSize: 9, textAlign: "center", minWidth: 110 } }, shut);
                         const hasClipboard = !!clipboard;
                         return React.createElement(
                           "td",
                           {
                             key: i,
-                            draggable: isBooked,
-                            onDragStart: isBooked
+                            draggable: office && isBooked,
+                            onDragStart: office && isBooked
                               ? (e) => {
                                   e.dataTransfer.setData("text/plain", "cell");
                                   setClipboard({
@@ -1461,7 +1419,7 @@ const SubjectsMod = ({
                               }
                               if (isBooked) {
                                 openCell(curT, dkey, slotIdx, cell);
-                              } else {
+                              } else if (office) {
                                 openAssign(curT, dkey, slotIdx);
                               }
                             },
@@ -1485,7 +1443,7 @@ const SubjectsMod = ({
                             ? React.createElement(
                                 "div",
                                 null,
-                                cell.p
+                                cell.p || cell.l
                                   ? React.createElement(
                                       "div",
                                       {
@@ -1528,7 +1486,7 @@ const SubjectsMod = ({
                                             })
                                           : null;
                                       })(),
-                                      cell.p,
+                                      cell.p || cell.l,
                                     )
                                   : null,
                                 cell.family
@@ -1574,10 +1532,10 @@ const SubjectsMod = ({
                                       fontWeight: 600,
                                     },
                                   },
-                                  cell.sub,
+                                  cell.sub || cell.c || "",
                                   cell.gr ? " G." + cell.gr : "",
                                 ),
-                                cell.st
+                                cell.st || cell.state
                                   ? React.createElement(
                                       "div",
                                       {
@@ -1587,7 +1545,7 @@ const SubjectsMod = ({
                                           marginBottom: 1,
                                         },
                                       },
-                                      cell.st.substring(0, 16),
+                                      String(cell.st || cell.state).substring(0, 16),
                                     )
                                   : null,
                                 cell.t
@@ -1627,7 +1585,7 @@ const SubjectsMod = ({
                                       marginTop: 2,
                                     },
                                   },
-                                  hasClipboard ? "" : "Click to book",
+                                  hasClipboard || !office ? "" : "Click to book",
                                 ),
                               ),
                         );
@@ -1865,6 +1823,8 @@ const SubjectsMod = ({
                     const slotIdx = i + 4;
                     const cell = t[selDay][slotIdx];
                     const isBooked = cell && typeof cell === "object";
+                    const shut = isBooked ? "" : { offshift: "Off shift", noclass: "No class", inactive: "Left" }[infoOf(t, selDay, slotIdx).state] || ""; // v93
+                    if (shut) return React.createElement("td", { key: i, title: shut, style: { padding: 3, border: "1px solid " + c.border, background: c.bgDeep, color: c.textMuted, fontSize: 9, textAlign: "center", minWidth: 60 } }, shut === "No class" ? "N" : "–");
                     if (onlyFree && isBooked)
                       return React.createElement("td", {
                         key: i,
@@ -1882,7 +1842,7 @@ const SubjectsMod = ({
                         onClick: () =>
                           isBooked
                             ? openCell(t, selDay, slotIdx, cell)
-                            : openAssign(t, selDay, slotIdx),
+                            : office && openAssign(t, selDay, slotIdx),
                         style: {
                           padding: "3px",
                           border: "1px solid " + (isBooked && llqaTrialStage(cell) ? llqaTrialStage(cell).bd : c.border),
@@ -1918,9 +1878,8 @@ const SubjectsMod = ({
                                   color: c.text,
                                 },
                               },
-                              cell.sub.substring(0, 6),
-                              " G.",
-                              cell.gr,
+                              String(cell.sub || cell.c || "").substring(0, 8), // v93: a Quran class of a teacher of both stopped this page
+                              cell.gr ? " G." + cell.gr : "",
                             ),
                           )
                         : React.createElement(
@@ -2098,8 +2057,7 @@ const SubjectsMod = ({
               },
             },
             "Found ",
-            freeSlotsForSubject(fSubj, selDay).length,
-            "+ available slots",
+            (() => { const n = freeSlotsForSubject(fSubj, selDay).length; return n + " free slot" + (n === 1 ? "" : "s") + (n > 60 ? " — the first 60 are shown (choose a subject to narrow it)" : ""); })(), // v93: the real number
           ),
         ),
         React.createElement(
@@ -2111,7 +2069,7 @@ const SubjectsMod = ({
               gap: 8,
             },
           },
-          freeSlotsForSubject(fSubj, selDay).map((fs, i) =>
+          freeSlotsForSubject(fSubj, selDay).slice(0, 60).map((fs, i) =>
             React.createElement(
               "div",
               {
@@ -2159,12 +2117,12 @@ const SubjectsMod = ({
                 fs.code,
                 fs.note ? " · " + fs.note : "",
               ),
-              React.createElement(
+              (office ? React.createElement(
                 "button",
                 {
                   onClick: () =>
                     openAssign(
-                      teachers.find((t) => t.code === fs.code),
+                      teachers.find((t) => t.id === fs.id),
                       selDay,
                       fs.slotIdx,
                     ),
@@ -2182,7 +2140,7 @@ const SubjectsMod = ({
                   },
                 },
                 "Book Slot",
-              ),
+              ) : null),
             ),
           ),
         ),
@@ -2295,6 +2253,7 @@ const SubjectsMod = ({
                     marginBottom: 8,
                   },
                 },
+                t.subjects.length ? null : React.createElement("span", { key: "none", style: { fontSize: 10, color: c.danger, fontWeight: 600 } }, "No subjects set — choose them in HR → Teachers"), // v93
                 t.subjects.map((s) =>
                   React.createElement(
                     "span",
@@ -3118,6 +3077,7 @@ const SubjectsMod = ({
             React.createElement(
               "button",
               {
+                title: "Close",
                 onClick: () => setCellModal(null),
                 style: {
                   background: "none",
@@ -3152,9 +3112,7 @@ const SubjectsMod = ({
                 },
               },
               cellModal.cell.s,
-              " (",
-              cellModal.cell.a,
-              "y)",
+              cellModal.cell.a ? " (" + cellModal.cell.a + "y)" : "",
             ),
             React.createElement(
               "div",
@@ -3165,9 +3123,9 @@ const SubjectsMod = ({
                   marginTop: 3,
                 },
               },
-              cellModal.cell.sub,
-              " \xB7 Grade ",
-              cellModal.cell.gr,
+              cellModal.cell.sub || cellModal.cell.c || "",
+              cellModal.cell.gr ? " \xB7 Grade " + cellModal.cell.gr : "",
+              cellD && !cellD.stu ? React.createElement("div", { style: { color: c.warn, fontSize: 11, marginTop: 4 } }, "Name only — not a student in Students (no attendance, logs or fees). Edit Booking links it.") : null, // v93
             ),
           ),
           React.createElement(
@@ -3190,11 +3148,11 @@ const SubjectsMod = ({
                   SUBJ_SLOTS[cellModal.slotIdx - 4] +
                   " PKT",
               ],
-              ["USA Time", llqaCellTime(cellModal.cell.t) || "—"],
+              ["Family's time", llqaCellTime(cellModal.cell.t) || "—"], // v93: not only the USA
               [
                 "Pakistan Time",
                 (() => {
-                  const _pk = toPakTime(cellModal.cell.t, cellModal.cell.st);
+                  const _pk = toPakTime(cellModal.cell.t, cellModal.cell.st || cellModal.cell.state);
                   return _pk
                     ? React.createElement(
                         "span",
@@ -3221,9 +3179,9 @@ const SubjectsMod = ({
                     : "—";
                 })(),
               ],
-              ["Parent/Lead", cellModal.cell.p],
-              ["State", cellModal.cell.st],
-              ["DOR", cellModal.cell.dor || "—"],
+              ["Parent/Lead", cellD && cellD.parent],
+              ["State", cellD && cellD.state],
+              ["DOR", cellD && cellD.dor ? llqaDateYear(cellD.dor) : "—"],
               ["Grade", cellModal.cell.gr],
             ].map(([l, v]) =>
               React.createElement(
@@ -3271,7 +3229,7 @@ const SubjectsMod = ({
                 flexWrap: "wrap",
               },
             },
-            React.createElement(
+            (office ? React.createElement(
               Btn,
               {
                 variant: "outline",
@@ -3279,9 +3237,9 @@ const SubjectsMod = ({
                 onClick: () => copyCell(cellModal.cell),
               },
               "Copy",
-            ),
+            ) : null),
             React.createElement(LLQAExtraBtn, { t: cellModal.teacher, day: llqaSubjDayKey(cellModal.day), slot: SUBJ_SLOTS[parseInt(cellModal.slotIdx) - 4], cell: cellModal.cell, onDone: () => setCellModal(null) }), // v76
-            React.createElement(
+            (office ? React.createElement(
               Btn,
               {
                 variant: "outline",
@@ -3290,7 +3248,7 @@ const SubjectsMod = ({
                   markFree(cellModal.teacher, cellModal.day, cellModal.slotIdx),
               },
               "Mark as Free",
-            ),
+            ) : null),
             React.createElement(
               Btn,
               {
@@ -3299,14 +3257,14 @@ const SubjectsMod = ({
               },
               "Close",
             ),
-            React.createElement(
+            (office ? React.createElement(
               Btn,
               {
                 icon: Edit2,
                 onClick: editBooking,
               },
               "Edit Booking",
-            ),
+            ) : null),
           ),
         ),
       ),
@@ -3365,6 +3323,7 @@ const SubjectsMod = ({
             React.createElement(
               "button",
               {
+                title: "Close",
                 onClick: () => setModal(null),
                 style: {
                   background: "none",
@@ -3390,14 +3349,34 @@ const SubjectsMod = ({
                 fontSize: 11,
               },
             },
-            "Teacher: ",
-            teachers.find((t) => t.id === f.teacherId)?.name,
-            " \xB7 ",
-            f.day?.toUpperCase(),
-            " ",
-            SUBJ_SLOTS[f.slotIdx - 4],
-            " PKT",
+            f.pick ? "Choose the teacher, the day and a free time, then the student." : ["Teacher: ", (teachers.find((t) => t.id === f.teacherId) || {}).name, " \xB7 ", (f.day || "").toUpperCase(), " ", hmOf(f.slotIdx), " PKT"],
           ),
+          // v93: the button at the top used to open the first teacher, Monday, 8:00 — and book over whoever was there
+          f.pick
+            ? React.createElement(
+                "div",
+                { style: { display: "grid", gridTemplateColumns: "2fr 1fr 1fr", gap: "0 10px" } },
+                React.createElement(Inp, { label: "Teacher *", value: String(f.teacherId || ""), onChange: (v) => setF({ ...f, teacherId: (teachers.find((t) => String(t.id) === v) || {}).id, slotIdx: "" }), options: teachers.map((t) => ({ value: String(t.id), label: t.name + (t.subjects.length ? " — " + t.subjects.join(", ") : "") })), selectStyle: { minWidth: 0, width: "100%" } }),
+                React.createElement(Inp, { label: "Day *", value: f.day || "", onChange: (v) => setF({ ...f, day: v, slotIdx: "" }), options: Object.keys(CAP).map((k) => ({ value: k, label: CAP[k] })), selectStyle: { minWidth: 0, width: "100%" } }),
+                React.createElement(Inp, {
+                  label: "Free time *", value: String(f.slotIdx || ""), onChange: (v) => setF({ ...f, slotIdx: Number(v) || "" }),
+                  options: (() => {
+                    const t = teachers.find((x) => x.id === f.teacherId);
+                    if (!t || !f.day) return [{ value: "", label: "Choose a day first" }];
+                    const free = SUBJ_SLOTS.map((hm, i) => ({ hm, i: i + 4 })).filter((x) => infoOf(t, f.day, x.i).state === "free");
+                    return free.length ? free.map((x) => ({ value: String(x.i), label: to12h(x.hm) + " PKT" })) : [{ value: "", label: "Nothing free that day" }];
+                  })(),
+                  selectStyle: { minWidth: 0, width: "100%" },
+                }),
+              )
+            : null,
+          f._err ? llqaV77Box(f._err, c.danger) : null,
+          f.own
+            ? llqaV77Box([
+                React.createElement("div", { key: "t" }, f.own.name + " is a student in Students" + (f.own.parent ? " (parent " + f.own.parent + ")" : "") + ". Here you change only this class's subject and grade; their details are in Students."),
+                React.createElement("div", { key: "b", style: { marginTop: 6 } }, llqaMini("📅 Change classes (day, time or teacher)", () => { const id = f.own.id; setModal(null); llqaOpen("reschedule", { studentId: id }); }, { key: "cc", tone: "accent" })),
+              ])
+            : null,
           React.createElement(
             "div",
             {
@@ -3407,9 +3386,21 @@ const SubjectsMod = ({
                 gap: "0 14px",
               },
             },
-            !f.editing ? React.createElement("div", { style: { gridColumn: "1 / -1" } }, llqaSubjLink(f, setF)) : null, // v74
+            // v74; v93: also when editing a name-only entry (it becomes the student's class), and a new student from here
+            !f.own
+              ? React.createElement(
+                  "div",
+                  { style: { gridColumn: "1 / -1" } },
+                  React.createElement(LLQAStudentPick, {
+                    f, subject: true, teacher: teachers.find((t) => t.id === f.teacherId), day: CAP[f.day] || "", slot: hmOf(f.slotIdx) || "",
+                    onPick: (s) => setF(s ? { ...f, _err: "", sid: s.id, s: s.name, a: s.age || "", p: s.parent || "", st: s.state || "", country: s.country || "USA", gender: s.gender || "Any", phone: s.phone || "", family: s.family || "", sub: llqaSubjects(s) || f.sub || "" } : { ...f, _err: "", sid: "" }),
+                    onNew: !f.editing && f.day && hmOf(f.slotIdx) ? () => { const t = teachers.find((x) => x.id === f.teacherId); setModal(null); llqaOpen("addStudent", { want: { subject: true, teacher: t.name, day: CAP[f.day], slot: hmOf(f.slotIdx), pf: { name: llqaClean(f.s), parent: llqaClean(f.p), age: f.a || "", specificSubject: f.sub ? [f.sub] : (t.subjects || []).slice(0, 1) } } }); } : null,
+                  }),
+                )
+              : null,
             React.createElement(Inp, {
               label: "Student Name *",
+              disabled: !!(f.own || f.sid),
               value: f.s || "",
               onChange: (v) =>
                 setF({
@@ -3420,6 +3411,7 @@ const SubjectsMod = ({
             }),
             React.createElement(Inp, {
               label: "Age",
+              disabled: !!(f.own || f.sid),
               value: f.a || "",
               onChange: (v) =>
                 setF({
@@ -3432,6 +3424,7 @@ const SubjectsMod = ({
           ),
           React.createElement(Inp, {
             label: "Parent / Guardian",
+            disabled: !!(f.own || f.sid),
             value: f.p || "",
             onChange: (v) =>
               setF({
@@ -3457,10 +3450,10 @@ const SubjectsMod = ({
                   ...f,
                   sub: v,
                 }),
-              options: ALL_SUBJECTS,
+              options: [...new Set([...ALL_SUBJECTS, ...(f.sub ? [f.sub] : [])])], // v93: "Math, English" stays as it is
             }),
             React.createElement(Inp, {
-              label: "Grade *",
+              label: "Grade",
               value: f.gr || "",
               onChange: (v) =>
                 setF({
@@ -3470,7 +3463,7 @@ const SubjectsMod = ({
               options: ALL_GRADES,
             }),
           ),
-          React.createElement(
+          f.own || f.sid ? null : React.createElement(
             "div",
             {
               style: {
@@ -3481,6 +3474,7 @@ const SubjectsMod = ({
             },
             React.createElement(Inp, {
               label: "State / Country",
+              disabled: !!(f.own || f.sid),
               value: f.st || "",
               onChange: (v) =>
                 setF({
@@ -3490,7 +3484,8 @@ const SubjectsMod = ({
               placeholder: "e.g. Texas",
             }),
             React.createElement(Inp, {
-              label: "USA Time (Pakistan time auto-shown)",
+              label: "Family's time (Pakistan time auto-shown)",
+              disabled: !!(f.own || f.sid),
               value: f.t || "",
               onChange: (v) =>
                 setF({
@@ -3500,7 +3495,7 @@ const SubjectsMod = ({
               placeholder: "e.g. 0500 PM",
             }),
           ),
-          React.createElement(Inp, {
+          f.own || f.sid ? null : React.createElement(Inp, {
             label: "Date of Registration",
             value: f.dor || "",
             onChange: (v) =>
@@ -3534,7 +3529,7 @@ const SubjectsMod = ({
                 onClick: saveAssign,
                 icon: Check,
               },
-              "Assign Class",
+              f.editing ? "Save" : "Assign Class", // v93
             ),
           ),
         ),

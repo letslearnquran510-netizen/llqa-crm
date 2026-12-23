@@ -31,7 +31,7 @@ const SmartFinder = () => {
             if (fTo !== "Any" && sl > fTo) return;
             const cell = sched[sl] === undefined ? "F" : sched[sl]; // v66.2: shown as FREE in the grid
             if (fm === "freeslots") {
-              if (cell === "F")
+              if (cell === "F" && !t._left) // v93: not the free slots of a teacher who left
                 rows.push({
                   shift: sh,
                   teacher: t.name,

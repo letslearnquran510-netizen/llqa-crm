@@ -269,7 +269,7 @@ const LLQARescuePanel = () => {
     const n = lists.reduce((k, l) => k + byDev[dev][l].length, 0);
     if (
       !confirm(
-        "Restore everything saved on " + (dev === me ? "THIS computer" : "computer " + dev) + " (" + n + " records in " +
+        "Restore everything saved on " + (dev === me ? "THIS computer" : "computer " + dev) + " (" + llqaMany(n, "record") + " in " +
           lists.length + " lists) into the cloud?\n\nNew records are added. Changed records replace the cloud's older version. " +
           "Records whose number is already used by a different record are kept aside and listed.",
       )
@@ -308,7 +308,7 @@ const LLQARescuePanel = () => {
         React.createElement(
           "div",
           { style: { color: c.text, fontWeight: 700 } },
-          llqaLabel((dev === me ? "💻 This computer" : "🖥 " + dev) + " — " + all.length + " records"),
+          llqaLabel((dev === me ? "💻 This computer" : "🖥 " + dev) + " — " + llqaMany(all.length, "record")),
         ),
         React.createElement(
           "div",

@@ -5,12 +5,21 @@ const LLQAScheduleBuilder = ({ pf, setPf, appTeachers, own }) => {
   const B = LLQABooking;
   const [notice, setNotice] = useState("");
   const tz = B.timezoneFor(pf.country, pf.state);
+  // v93: opened from a free slot of the Timetable: its class time on the family's clock, once their place is known
+  useEffect(() => {
+    const w = pf._slot;
+    const rows0 = Array.isArray(pf.schedule) ? pf.schedule : [];
+    if (!tz || !w || rows0.some((r) => r && r.time && !r._slot)) return;
+    const time = String(B.pktDayOf(w.day, w.slot, tz).famTime || "").replace(":", "");
+    if (!time) return;
+    setPf({ ...pf, schedule: [{ id: 1, day: w.day, time, teacher: w.teacher, _slot: true }], teacher: w.teacher, time: w.day + "|" + time, hoursPerWeek: "0.5" });
+  }, [tz]);
   const box = (bg, col, kids) =>
     React.createElement(
       "div",
       {
         style: {
-          marginTop: 10,
+          margin: "10px 0",
           padding: "10px 12px",
           background: bg,
           border: "1px solid " + llqaAlpha(col, "44"),
@@ -75,12 +84,11 @@ const LLQAScheduleBuilder = ({ pf, setPf, appTeachers, own }) => {
       : [{ id: 1, day: "Mon", time: "", teacher: "" }];
   const master = isQuran ? (rows[0] && rows[0].teacher) || "" : "";
   const subs = Array.isArray(pf.specificSubject) ? pf.specificSubject : [];
-  const deptOk = (t) =>
-    isQuran
-      ? !t.department || t.department === "Quran" || t.department === "Both"
-      : (t.department === "Subject" || t.department === "Both") &&
-        (!subs.length || subs.some((s) => (t.subjects || []).includes(s)));
-  const findT = (name) => teachers.find((t) => t.name === name);
+  const deptOk = (t) => !llqaTeacherMisfit(t, isQuran ? "Quran" : "Subject", subs); // v93: one rule everywhere
+  const findT = (name) => B.byName(teachers, name);
+  const ownT = own ? B.scheduleOf(own).map((r) => r.teacher) : [];
+  // v93: why this teacher can't be kept here (another course or subject was chosen after them)
+  const misfit = (name) => (name && !ownT.includes(name) && findT(name) ? llqaTeacherMisfit(findT(name), isQuran ? "Quran" : "Subject", subs) : "");
   const conv = (r) => (r && r.day && r.time ? B.toPkt(r.day, r.time, tz) : null);
   const isFreeFor = (name, r) => {
     const pk = conv(r);
@@ -248,6 +256,7 @@ const LLQAScheduleBuilder = ({ pf, setPf, appTeachers, own }) => {
     const tName = isQuran ? master : r.teacher;
     if (!tName) return { col: c.warn, text: where + " · pick a teacher" };
     const info = B.slotInfo(findT(tName), pk.rowDay, pk.slot, own, pk.pktDay);
+    if (misfit(tName)) return { col: c.danger, text: where + " · ⛔ " + tName + " " + misfit(tName) + " — pick another teacher" }; // v93
     return info.state === "free"
       ? { col: c.success, text: where + " · ✓ free with " + tName }
       : { col: c.danger, text: where + " · ⛔ " + B.reasonText(info) };
@@ -284,7 +293,7 @@ const LLQAScheduleBuilder = ({ pf, setPf, appTeachers, own }) => {
       "✨ Best free teacher picked for each slot.",
     );
   };
-  const pl = B.plan({ rows, country: pf.country, state: pf.state, teachers, isQuran, master, own });
+  const pl = B.plan({ rows, country: pf.country, state: pf.state, teachers, isQuran, master, own, child: pf, fit: (t) => llqaTeacherMisfit(t, isQuran ? "Quran" : "Subject", subs) });
   const valid = rows.filter((r) => r.day && r.time);
   const cc = valid.length ? B.clockChange(tz) : null;
   let dstText = "";
@@ -375,7 +384,7 @@ const LLQAScheduleBuilder = ({ pf, setPf, appTeachers, own }) => {
             }))
           : [];
       if (!isQuran && r.teacher && !rowTeachers.some((o) => o.value === r.teacher))
-        rowTeachers.unshift({ value: r.teacher, label: r.teacher + " (not free)", disabled: true });
+        rowTeachers.unshift({ value: r.teacher, label: r.teacher + " (" + (misfit(r.teacher) || "not free") + ")", disabled: true });
       return React.createElement(
         "div",
         { key: r.id || i, style: { background: c.bgCard, border: "1px solid " + c.border, borderRadius: 8, padding: "10px 10px 6px", marginBottom: 8 } },
@@ -558,6 +567,7 @@ const StudentFormModal = ({ pf, setPf, sts, appTeachers, onSave, onClose }) =>
         React.createElement(
           "button",
           {
+            title: "Close",
             onClick: onClose,
             style: {
               background: "none",
@@ -637,18 +647,16 @@ const StudentFormModal = ({ pf, setPf, sts, appTeachers, onSave, onClose }) =>
         placeholder: "Father or Mother's name",
       }),
       (() => {
-        if (pf.editingId || !pf.name || !pf.name.trim()) return null;
-        const nLower = pf.name.trim().toLowerCase();
-        const parentLower = (pf.parent || "").trim().toLowerCase();
-        const exact = sts.find(
-          (s) =>
-            (s.name || "").trim().toLowerCase() === nLower &&
-            (s.parent || "").trim().toLowerCase() === parentLower &&
-            parentLower,
-        );
-        const nameOnly = sts.find(
-          (s) => (s.name || "").trim().toLowerCase() === nLower,
-        );
+        if (!pf.name || !pf.name.trim()) return null;
+        const twin = llqaStudentTwin(pf, sts, pf.editingId); // v93: the rule used when saving (spaces, capitals; also when editing)
+        const exact = llqaNameKey(pf.parent) ? twin.same : null;
+        const nameOnly = twin.name;
+        if (!exact && twin.both && llqaNameKey(pf.parent) && !pf.editingId)
+          return React.createElement(
+            "div",
+            { style: { marginTop: -8, marginBottom: 10, fontSize: 10, color: c.accent } },
+            "The same child as " + twin.both.name + " in " + llqaCourseOf(twin.both) + " (teacher: " + (twin.both.teacher || "—") + "). Saving adds " + (llqaKind(pf) === "subject" ? "their subject classes" : "their Quran classes") + " as a second record with the same Parent ID.",
+          );
         if (exact) {
           return React.createElement(
             "div",
@@ -697,7 +705,7 @@ const StudentFormModal = ({ pf, setPf, sts, appTeachers, onSave, onClose }) =>
               size: 12,
             }),
             "Name exists (parent: " +
-              nameOnly.parent +
+              (nameOnly.parent || "—") +
               "). Different person? Use distinct parent name.",
           );
         }
@@ -781,26 +789,19 @@ const StudentFormModal = ({ pf, setPf, sts, appTeachers, onSave, onClose }) =>
               }),
             ),
         ),
-        pf.family &&
-          sts.filter(
-            (s) => (s.family || "").toLowerCase() === pf.family.toLowerCase(),
-          ).length > 0 &&
-          React.createElement(
+        (() => {
+          // v93: whose group it is; two families with one group name shared a Parent ID and saw each other's children
+          const kin = sts.filter((s) => s && String(s.id) !== String(pf.editingId || "") && llqaClean(pf.family) && llqaNameKey(s.family) === llqaNameKey(pf.family));
+          if (!kin.length) return null;
+          const ask = !pf.editingId && !pf._siblingOf && llqaClean(pf.parent) && llqaKinOf(pf, [kin]).ask;
+          return React.createElement(
             "div",
-            {
-              style: {
-                fontSize: 10,
-                color: c.success,
-                marginTop: 4,
-              },
-            },
-            "✓ Will be linked to " +
-              sts.filter(
-                (s) =>
-                  (s.family || "").toLowerCase() === pf.family.toLowerCase(),
-              ).length +
-              " existing sibling(s) in this family",
-          ),
+            { style: { fontSize: 10, color: ask ? c.warn : c.success, marginTop: 4 } },
+            ask
+              ? "⚠ This is the group of " + ask.name + " (parent " + (ask.parent || "—") + "). Another family? Write another group name."
+              : "✓ Brother or sister of " + llqaFew(kin.map((s) => s.name), 5),
+          );
+        })(),
       ),
       React.createElement(
         "div",
@@ -875,12 +876,13 @@ const StudentFormModal = ({ pf, setPf, sts, appTeachers, onSave, onClose }) =>
             setPf({
               ...pf,
               country: v,
+              state: llqaStateKeep(v, pf.state), // v93
               // v91: the currency follows the country while it is still the old country's own (or not set)
               ...(!pf.currency || pf.currency === (LLQA_COUNTRY_CUR[pf.country] || "USD") ? { currency: LLQA_COUNTRY_CUR[v] || pf.currency || "USD" } : {}),
             }),
-          options: ["USA", "Canada", "UK", "UAE", "Australia", "Other"],
+          options: [...new Set([...LLQA_COUNTRIES, ...(pf.country ? [pf.country] : [])])],
         }),
-        pf.country === "Other"
+        pf.country && !(COUNTRY_STATES[pf.country] || []).length
           ? React.createElement(Inp, {
               label: "State / Region",
               value: pf.state || "",
@@ -899,7 +901,7 @@ const StudentFormModal = ({ pf, setPf, sts, appTeachers, onSave, onClose }) =>
                   ...pf,
                   state: v,
                 }),
-              options: ["", ...(COUNTRY_STATES[pf.country || "USA"] || [])],
+              options: llqaStateOpts(pf.country, pf.state),
             }),
       ),
       // --- SMART SCHEDULE BUILDER START ---
@@ -928,27 +930,32 @@ const StudentFormModal = ({ pf, setPf, sts, appTeachers, onSave, onClose }) =>
           React.createElement(Inp, {
             label: "Course *",
             value: pf.course || "",
-            onChange: (v) =>
+            // v93: the days and times stay; between a Quran course and Subject the teacher is chosen again (editing: the
+            // classes are never touched here — it used to leave the student "Unassigned" with their classes still booked)
+            onChange: (v) => {
+              const swap = (v === "Subject") !== (pf.course === "Subject");
+              const rows = Array.isArray(pf.schedule) ? pf.schedule : [];
               setPf({
                 ...pf,
                 course: v,
-                customCourse:
-                  v === "Other (Custom)" ? pf.customCourse || "" : "",
-                schedule: [], // reset schedule when course changes to avoid mismatched teacher rules
-                teacher: "",
-                time: "",
-                specificSubject: v === "Subject" ? [] : [],
-              }),
+                customCourse: v === "Other (Custom)" ? pf.customCourse || "" : "",
+                ...(swap && !pf.editingId ? { schedule: rows.map((r) => ({ ...r, teacher: "" })), teacher: "" } : {}),
+                specificSubject: v === "Subject" ? pf.specificSubject || [] : [],
+              });
+            },
             options: [
-              "Quran",
-              "EN-Quaida",
-              "Quran with Tajweed",
-              "Quran-Memo",
-              "Saudi Quran",
-              "Quran+Memo+Islamic Ed",
-              "Eng/Noorani Quaida",
-              "Subject",
-              "Other (Custom)",
+              ...new Set([
+                "Quran",
+                "EN-Quaida",
+                "Quran with Tajweed",
+                "Quran-Memo",
+                "Saudi Quran",
+                "Quran+Memo+Islamic Ed",
+                "Eng/Noorani Quaida",
+                "Subject",
+                ...(pf.course ? [pf.course] : []), // v93: a custom course being edited is in the list
+                "Other (Custom)",
+              ]),
             ],
           }),
           pf.course === "Subject" &&
@@ -1079,6 +1086,7 @@ const StudentFormModal = ({ pf, setPf, sts, appTeachers, onSave, onClose }) =>
         },
         React.createElement(Inp, {
           label: "Hours per Week",
+          disabled: !!(pf.editingId && Array.isArray(pf.schedule) && pf.schedule.length), // v93: half an hour a class
           value: pf.hoursPerWeek || "",
           onChange: (v) =>
             setPf({
@@ -1087,17 +1095,25 @@ const StudentFormModal = ({ pf, setPf, sts, appTeachers, onSave, onClose }) =>
             }),
           placeholder: "Auto (0.5 hr/slot)",
         }),
-        React.createElement(Inp, {
-          label: "Fee Amount",
-          value: pf.fee_amount || "",
-          onChange: (v) =>
-            setPf({
-              ...pf,
-              fee_amount: v,
-            }),
-          type: "number",
-          placeholder: "45",
-        }),
+        React.createElement(
+          "div",
+          null,
+          React.createElement(Inp, {
+            label: "Fee Amount",
+            value: pf.fee_amount || "",
+            onChange: (v) =>
+              setPf({
+                ...pf,
+                fee_amount: v,
+              }),
+            type: "number",
+            placeholder: "45",
+          }),
+          // v93: the course's usual fee (Settings → Fees & Pricing), with one click
+          !String(pf.fee_amount || "").trim() && llqaUsualFee(pf.course)
+            ? React.createElement("div", { style: { marginTop: -6, marginBottom: 8 } }, llqaMini("Usual: " + llqaUsualFee(pf.course).amount + " " + llqaUsualFee(pf.course).currency, () => setPf({ ...pf, fee_amount: llqaUsualFee(pf.course).amount, currency: llqaUsualFee(pf.course).currency }), { key: "uf", tone: "accent" }))
+            : null,
+        ),
         React.createElement(Inp, {
           label: "Currency",
           value: pf.currency || "USD",
@@ -1143,9 +1159,9 @@ const StudentFormModal = ({ pf, setPf, sts, appTeachers, onSave, onClose }) =>
           Btn,
           {
             onClick: onSave,
-            icon: UserPlus,
+            icon: pf.editingId ? Check : UserPlus,
           },
-          "Add Student",
+          pf.editingId ? "Save Changes" : "Add Student", // v93 (it said "Add Student" when editing)
         ),
       ),
     ),

@@ -112,11 +112,7 @@ const ViewDetail = ({
         React.createElement(
           "button",
           {
-            onClick: () => {
-              if (t.phone)
-                window.location.href = "tel:" + t.phone.replace(/[^0-9+]/g, "");
-              else alert("Phone number not available for this teacher.");
-            },
+            title: "Close",
             onClick: onClose,
             style: {
               background: "none",

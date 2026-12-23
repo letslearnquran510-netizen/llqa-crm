@@ -24,21 +24,23 @@ const SettingsMod = ({
   const [liveAudit] = useFirestoreCollection("loginAudit", LOGIN_AUDIT);
   // v91: older entries carried made-up network names, addresses, locations, photos and fingerprints (a browser can't
   // see any of them) — only what is real is shown: who, when, device, browser, PIN or password
-  const auditLog = (
-    liveAudit && liveAudit.length > 0
-      ? [...liveAudit].sort((a, b) => new Date(b.time) - new Date(a.time))
-      : LOGIN_AUDIT
-  ).map(({ ip, mac, geo, photo, fingerprint, trusted, network, ...rest }) => (rest.user === "Mohsin" && rest.role === "superadmin" ? { ...rest, user: "Super Admin" } : rest));
-  const settings = appSettings || DEFAULT_SETTINGS;
-  const setSettings = (v) =>
-    setAppSettings(typeof v === "function" ? v(settings) : v);
+  // v93: a family's sign-in was kept without its time ("Invalid Date", and the order went wrong): the server's is used
+  const auditLog = (liveAudit && liveAudit.length > 0 ? liveAudit : LOGIN_AUDIT)
+    .map(({ ip, mac, geo, photo, fingerprint, trusted, network, location, ...rest }) => ({ ...rest, time: llqaLogTime(rest), ...(rest.user === "Mohsin" && rest.role === "superadmin" ? { user: "Super Admin" } : {}) }))
+    .sort((a, b) => (Date.parse(b.time) || 0) - (Date.parse(a.time) || 0));
+  // v93: the filter of the sign-in log (days in Pakistan, who)
+  const [logF, setLogF] = useState({ from: "", to: "", who: "Everyone" });
+  const logOn = !!(logF.from || logF.to || logF.who !== "Everyone");
+  const auditShown = !logOn
+    ? auditLog
+    : auditLog.filter((a) => {
+        const d = Date.parse(a.time) ? llqaPkDate(Date.parse(a.time)) : "";
+        return (!logF.from || d >= logF.from) && (!logF.to || d <= logF.to) && (logF.who === "Everyone" || llqaLogWho(a.role) === logF.who);
+      });
+  const settings = { ...LLQA_SET_SHOWN, ...(appSettings || {}) }; // v93: (blank boxes) a setting never saved shows what the CRM does without it
   const [modal, setModal] = useState(null);
   const [form, setForm] = useState({});
-  const update = (key, val) =>
-    setSettings({
-      ...settings,
-      [key]: val,
-    });
+  const update = (key, val) => setAppSettings((prev) => ({ ...(prev || {}), [key]: val })); // v93: only this one
   const initialSettingsRef = React.useRef(null);
   React.useEffect(() => {
     if (!initialSettingsRef.current && appSettings)
@@ -75,204 +77,6 @@ const SettingsMod = ({
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
   };
-  const downloadJson = (filename, data) => {
-    const blob = new Blob([JSON.stringify(data, null, 2)], {
-      type: "application/json",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-  };
-  const [revealedKeys, setRevealedKeys] = useState({});
-  const toggleReveal = (k) =>
-    setRevealedKeys({
-      ...revealedKeys,
-      [k]: !revealedKeys[k],
-    });
-  const [users, setUsers] = useState([
-    {
-      id: 1,
-      name: "Mohsin (Super Admin)",
-      email: "admin@letslearnquran.net",
-      role: "Super Admin",
-      status: "active",
-      lastLogin: "2 min ago",
-      avatar: "M",
-    },
-    {
-      id: 2,
-      name: "Qazi Junaid",
-      email: "qazi@llqa.net",
-      role: "Manager",
-      status: "active",
-      lastLogin: "1 hour ago",
-      avatar: "Q",
-    },
-    {
-      id: 3,
-      name: "Sobia",
-      email: "sobia@llqa.net",
-      role: "Team Lead",
-      status: "active",
-      lastLogin: "30 min ago",
-      avatar: "S",
-    },
-    {
-      id: 4,
-      name: "Faizan Khan",
-      email: "faizan@llqa.net",
-      role: "Team Lead",
-      status: "active",
-      lastLogin: "5 hours ago",
-      avatar: "F",
-    },
-    {
-      id: 5,
-      name: "Shakeel (Accountant)",
-      email: "accounts@llqa.net",
-      role: "Accountant",
-      status: "active",
-      lastLogin: "yesterday",
-      avatar: "S",
-    },
-    {
-      id: 6,
-      name: "Zainab",
-      email: "zainab@llqa.net",
-      role: "Admin",
-      status: "invited",
-      lastLogin: "Pending",
-      avatar: "Z",
-    },
-  ]);
-  const sessions = [
-    {
-      device: "Chrome on Windows 11",
-      ip: "182.178.45.120",
-      location: "Rawalpindi, PK",
-      time: "Now (current)",
-      current: true,
-    },
-    {
-      device: "Safari on iPhone 15",
-      ip: "182.178.45.120",
-      location: "Rawalpindi, PK",
-      time: "3 hours ago",
-      current: false,
-    },
-    {
-      device: "Edge on Windows",
-      ip: "154.208.90.45",
-      location: "Karachi, PK",
-      time: "Yesterday",
-      current: false,
-    },
-  ];
-  const rolePerms = [
-    {
-      module: "Dashboard",
-      roles: {
-        "Super Admin": "Full",
-        Admin: "Full",
-        Manager: "View",
-        "Team Lead": "View",
-        Teacher: "None",
-        Accountant: "View",
-      },
-    },
-    {
-      module: "Teachers",
-      roles: {
-        "Super Admin": "Full",
-        Admin: "Full",
-        Manager: "Edit",
-        "Team Lead": "View",
-        Teacher: "None",
-        Accountant: "View",
-      },
-    },
-    {
-      module: "Students",
-      roles: {
-        "Super Admin": "Full",
-        Admin: "Full",
-        Manager: "Edit",
-        "Team Lead": "Edit",
-        Teacher: "View",
-        Accountant: "View",
-      },
-    },
-    {
-      module: "Timetable",
-      roles: {
-        "Super Admin": "Full",
-        Admin: "Full",
-        Manager: "Edit",
-        "Team Lead": "Edit",
-        Teacher: "View",
-        Accountant: "None",
-      },
-    },
-    {
-      module: "Attendance",
-      roles: {
-        "Super Admin": "Full",
-        Admin: "Full",
-        Manager: "Edit",
-        "Team Lead": "Edit",
-        Teacher: "Own",
-        Accountant: "View",
-      },
-    },
-    {
-      module: "Payroll",
-      roles: {
-        "Super Admin": "Full",
-        Admin: "View",
-        Manager: "None",
-        "Team Lead": "None",
-        Teacher: "Own",
-        Accountant: "Full",
-      },
-    },
-    {
-      module: "Finance",
-      roles: {
-        "Super Admin": "Full",
-        Admin: "View",
-        Manager: "None",
-        "Team Lead": "None",
-        Teacher: "None",
-        Accountant: "Full",
-      },
-    },
-    {
-      module: "Settings",
-      roles: {
-        "Super Admin": "Full",
-        Admin: "Edit",
-        Manager: "None",
-        "Team Lead": "None",
-        Teacher: "None",
-        Accountant: "None",
-      },
-    },
-  ];
-  const permColor = (p) =>
-    p === "Full"
-      ? c.success
-      : p === "Edit"
-        ? c.accent
-        : p === "View"
-          ? c.warn
-          : p === "Own"
-            ? c.purple
-            : c.textMuted;
   return React.createElement(
     "div",
     {
@@ -495,9 +299,11 @@ const SettingsMod = ({
                         if (
                           confirm("Remove custom logo and restore default?")
                         ) {
-                          const { logoDataUrl, logoFileName, ...rest } =
-                            settings;
-                          setSettings(rest);
+                          // v93: only the logo (every default shown on this page was saved with it)
+                          setAppSettings((prev) => {
+                            const { logoDataUrl, logoFileName, ...rest } = prev || {};
+                            return rest;
+                          });
                         }
                       },
                     },
@@ -658,7 +464,7 @@ const SettingsMod = ({
                   let hasChanges = false;
                   fields.forEach((k) => {
                     if (
-                      JSON.stringify(settings[k]) !==
+                      JSON.stringify((appSettings || {})[k]) !==
                       JSON.stringify(snapshot[k])
                     )
                       hasChanges = true;
@@ -674,13 +480,15 @@ const SettingsMod = ({
                       "Discard all profile changes and restore to last saved state?\n\nThis will undo any edits you made since opening this page.",
                     )
                   ) {
-                    const restored = {
-                      ...settings,
-                    };
-                    fields.forEach((k) => {
-                      restored[k] = snapshot[k];
+                    // v93: only the fields of this page, as they were
+                    setAppSettings((prev) => {
+                      const restored = { ...(prev || {}) };
+                      fields.forEach((k) => {
+                        if (snapshot[k] === undefined) delete restored[k];
+                        else restored[k] = snapshot[k];
+                      });
+                      return restored;
                     });
-                    setSettings(restored);
                     setSavedFlash("reset");
                     setTimeout(() => setSavedFlash(false), 2200);
                   }
@@ -694,7 +502,7 @@ const SettingsMod = ({
                 icon: Check,
                 onClick: () => {
                   initialSettingsRef.current = JSON.parse(
-                    JSON.stringify(settings),
+                    JSON.stringify(appSettings || {}),
                   );
                   setSavedFlash("save");
                   setTimeout(() => setSavedFlash(false), 2200);
@@ -1033,148 +841,7 @@ const SettingsMod = ({
             access: access,
             setAccess: setAccess,
           }),
-          React.createElement(
-            SettingCard,
-            {
-              title: "Role-Based Access Matrix",
-              icon: Shield,
-              color: c.warn,
-            },
-            React.createElement(
-              "p",
-              {
-                style: {
-                  color: c.textSec,
-                  fontSize: 11,
-                  margin: "0 0 12px",
-                },
-              },
-              "Define what each role can access. Full = all actions, Edit = view+modify, View = read-only, Own = only own records, None = no access",
-            ),
-            React.createElement(
-              "div",
-              {
-                style: {
-                  overflowX: "auto",
-                },
-              },
-              React.createElement(
-                "table",
-                {
-                  style: {
-                    width: "100%",
-                    borderCollapse: "collapse",
-                    fontSize: 11,
-                  },
-                },
-                React.createElement(
-                  "thead",
-                  null,
-                  React.createElement(
-                    "tr",
-                    null,
-                    React.createElement(
-                      "th",
-                      {
-                        style: {
-                          padding: "8px 10px",
-                          textAlign: "left",
-                          color: c.textSec,
-                          fontWeight: 600,
-                          fontSize: 10,
-                          borderBottom: "1px solid " + c.border,
-                          background: c.bgDeep,
-                          position: "sticky",
-                          left: 0,
-                        },
-                      },
-                      "Module",
-                    ),
-                    [
-                      "Super Admin",
-                      "Admin",
-                      "Manager",
-                      "Team Lead",
-                      "Teacher",
-                      "Accountant",
-                    ].map((r) =>
-                      React.createElement(
-                        "th",
-                        {
-                          key: r,
-                          style: {
-                            padding: "8px 10px",
-                            textAlign: "center",
-                            color: c.textSec,
-                            fontWeight: 600,
-                            fontSize: 9,
-                            borderBottom: "1px solid " + c.border,
-                            background: c.bgDeep,
-                          },
-                        },
-                        r,
-                      ),
-                    ),
-                  ),
-                ),
-                React.createElement(
-                  "tbody",
-                  null,
-                  rolePerms.map((p, i) =>
-                    React.createElement(
-                      "tr",
-                      {
-                        key: p.module,
-                        style: {
-                          borderBottom: "1px solid " + c.border,
-                          background: i % 2 ? llqaAlpha(c.bgDeep, "88") : "transparent",
-                        },
-                      },
-                      React.createElement(
-                        "td",
-                        {
-                          style: {
-                            padding: "8px 10px",
-                            fontWeight: 600,
-                            background: c.bgDeep,
-                            position: "sticky",
-                            left: 0,
-                          },
-                        },
-                        p.module,
-                      ),
-                      Object.entries(p.roles).map(([r, v]) =>
-                        React.createElement(
-                          "td",
-                          {
-                            key: r,
-                            style: {
-                              padding: "8px 10px",
-                              textAlign: "center",
-                            },
-                          },
-                          React.createElement(
-                            "span",
-                            {
-                              style: {
-                                fontSize: 10,
-                                padding: "2px 8px",
-                                borderRadius: 4,
-                                background: llqaAlpha(permColor(v), "22"),
-                                color: permColor(v),
-                                fontWeight: 600,
-                              },
-                            },
-                            v,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
+          React.createElement(LLQASetRolesNote, { settings, update }),
           React.createElement(
             SettingCard,
             {
@@ -1364,13 +1031,14 @@ const SettingsMod = ({
                                   confirm(
                                     'Delete role "' +
                                       role.name +
-                                      '"?\n\nUsers currently assigned to this role will need to be reassigned manually.',
+                                      '"?' +
+                                      (llqaRolePeople(role.name).length // v93: who is meant
+                                        ? "\n\nThey can't sign in any more until they get another role: " + llqaFew(llqaRolePeople(role.name).map((a) => a.name || a.key), 8) + "."
+                                        : "\n\nNobody signs in with this role."),
                                   )
                                 ) {
                                   if (setCustomRoles)
-                                    setCustomRoles(
-                                      rolesList.filter((r) => r.id !== role.id),
-                                    );
+                                    setCustomRoles((prev) => (prev || []).filter((r) => r.id !== role.id));
                                 }
                               },
                               style: {
@@ -1448,7 +1116,7 @@ const SettingsMod = ({
             },
             React.createElement(
               SettingRow,
-              {
+              { off: "emailEnabled",
                 label: "Email Notifications",
                 desc: "Send important alerts via email",
               },
@@ -1459,7 +1127,7 @@ const SettingsMod = ({
             ),
             React.createElement(
               SettingRow,
-              {
+              { off: "smsEnabled",
                 label: "SMS Notifications",
                 desc: "Text message alerts (requires Twilio)",
               },
@@ -1470,7 +1138,7 @@ const SettingsMod = ({
             ),
             React.createElement(
               SettingRow,
-              {
+              { off: "pushEnabled",
                 label: "Push Notifications",
                 desc: "Browser push notifications",
               },
@@ -1481,7 +1149,7 @@ const SettingsMod = ({
             ),
             React.createElement(
               SettingRow,
-              {
+              { off: "whatsappEnabled",
                 label: "WhatsApp Business",
                 desc: "Send via WhatsApp Business API",
               },
@@ -1500,7 +1168,7 @@ const SettingsMod = ({
             },
             React.createElement(
               SettingRow,
-              {
+              { off: "notifyFeeOverdue",
                 label: "Fee Overdue Alert",
                 desc: "Notify when student fee is 5+ days overdue",
               },
@@ -1511,7 +1179,7 @@ const SettingsMod = ({
             ),
             React.createElement(
               SettingRow,
-              {
+              { off: "notifyAttendance",
                 label: "Attendance Alert",
                 desc: "Notify if teacher doesn't check in by shift start",
               },
@@ -1522,7 +1190,7 @@ const SettingsMod = ({
             ),
             React.createElement(
               SettingRow,
-              {
+              { off: "notifyNewEnroll",
                 label: "New Enrollment",
                 desc: "Notify admin on new student registration",
               },
@@ -1533,7 +1201,7 @@ const SettingsMod = ({
             ),
             React.createElement(
               SettingRow,
-              {
+              { off: "notifyTeacherLate",
                 label: "Teacher Late Arrival",
                 desc: "Alert team lead when teacher is late",
               },
@@ -1544,7 +1212,7 @@ const SettingsMod = ({
             ),
             React.createElement(
               SettingRow,
-              {
+              { off: "notifyDailyReport",
                 label: "Daily Report Email",
                 desc: "Send end-of-day summary to admin",
               },
@@ -1554,352 +1222,15 @@ const SettingsMod = ({
               }),
             ),
           ),
-          React.createElement(
-            SettingCard,
-            {
-              title: "Email Templates",
-              icon: BookOpen,
-            },
-            [
-              ["Welcome Email", "Sent to new students on enrollment", "Active"],
-              ["Fee Reminder", "Sent 3 days before due date", "Active"],
-              ["Fee Overdue", "Sent when payment is late", "Active"],
-              ["Payment Receipt", "Sent after successful payment", "Active"],
-              ["Class Cancellation", "Sent when class is cancelled", "Active"],
-              [
-                "Teacher Shift Notice",
-                "Sent when student is reassigned",
-                "Draft",
-              ],
-            ].map(([name, desc, st]) =>
-              React.createElement(
-                "div",
-                {
-                  key: name,
-                  style: {
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    padding: "10px 0",
-                    borderBottom: "1px solid " + c.border,
-                  },
-                },
-                React.createElement(
-                  "div",
-                  null,
-                  React.createElement(
-                    "div",
-                    {
-                      style: {
-                        color: c.text,
-                        fontSize: 12,
-                        fontWeight: 600,
-                      },
-                    },
-                    name,
-                  ),
-                  React.createElement(
-                    "div",
-                    {
-                      style: {
-                        color: c.textSec,
-                        fontSize: 10,
-                      },
-                    },
-                    desc,
-                  ),
-                ),
-                React.createElement(
-                  "div",
-                  {
-                    style: {
-                      display: "flex",
-                      gap: 8,
-                      alignItems: "center",
-                    },
-                  },
-                  React.createElement(Badge, {
-                    text: st,
-                    color: st === "Active" ? "success" : "warn",
-                  }),
-                  React.createElement(
-                    "button",
-                    {
-                      onClick: () => {
-                        setForm({
-                          templateName: name, // v70: was "t" (not defined), so Edit did nothing
-                          templateSubject: "",
-                          templateBody: "",
-                        });
-                        setModal({
-                          type: "editTemplate",
-                        });
-                      },
-                      style: {
-                        background: "none",
-                        border: "none",
-                        cursor: "pointer",
-                        color: c.accent,
-                        fontSize: 11,
-                        padding: "3px 8px",
-                        borderRadius: 4,
-                      },
-                    },
-                    "Edit",
-                  ),
-                ),
-              ),
-            ),
-          ),
+          React.createElement(LLQASetTemplates, { settings, update }),
         ),
       section === "payments" &&
         React.createElement(
           React.Fragment,
           null,
           React.createElement(LLQAFamPaySettings, { settings, update }), // v80: what families see under "Paying the fee"
-          React.createElement(
-            SettingCard,
-            {
-              title: "International Payment Gateways",
-              icon: CreditCard,
-              color: c.purple,
-            },
-            [
-              [
-                "PayPal",
-                "Most popular for US/CA/UK parents",
-                "Connected",
-                c.success,
-                "pp@letslearnquran.net",
-              ],
-              ["Stripe", "Credit card payments", "Not Connected", c.danger, ""],
-              [
-                "Zelle",
-                "US bank-to-bank",
-                "Connected",
-                c.success,
-                "+1 XXX XXX 1234",
-              ],
-              [
-                "Wise (TransferWise)",
-                "Low fees international",
-                "Connected",
-                c.success,
-                "mohsin@llqa.net",
-              ],
-              [
-                "Western Union",
-                "Cash pickup transfers",
-                "Connected",
-                c.success,
-                "MTCN tracking",
-              ],
-            ].map(([name, desc, st, col, info]) =>
-              React.createElement(
-                "div",
-                {
-                  key: name,
-                  style: {
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    padding: "10px 0",
-                    borderBottom: "1px solid " + c.border,
-                  },
-                },
-                React.createElement(
-                  "div",
-                  {
-                    style: {
-                      flex: 1,
-                    },
-                  },
-                  React.createElement(
-                    "div",
-                    {
-                      style: {
-                        color: c.text,
-                        fontSize: 12,
-                        fontWeight: 600,
-                      },
-                    },
-                    name,
-                  ),
-                  React.createElement(
-                    "div",
-                    {
-                      style: {
-                        color: c.textSec,
-                        fontSize: 10,
-                      },
-                    },
-                    desc,
-                  ),
-                  info &&
-                    React.createElement(
-                      "div",
-                      {
-                        style: {
-                          color: c.textMuted,
-                          fontSize: 10,
-                          fontFamily: "monospace",
-                          marginTop: 2,
-                        },
-                      },
-                      info,
-                    ),
-                ),
-                React.createElement(Badge, {
-                  text: st,
-                  color: st === "Connected" ? "success" : "danger",
-                }),
-                React.createElement(
-                  "button",
-                  {
-                    onClick: () => {
-                      setForm({
-                        gateway: name, // v70: was "n" (not defined), so Connect / Configure did nothing
-                        apiKey: "",
-                        secretKey: "",
-                        mode: "test",
-                      });
-                      setModal({
-                        type:
-                          st === "Connected"
-                            ? "configureGateway"
-                            : "connectGateway",
-                        data: {
-                          name: name, // v70
-                          status: st,
-                        },
-                      });
-                    },
-                    style: {
-                      marginLeft: 10,
-                      background: c.bgDeep,
-                      border: "1px solid " + c.border,
-                      borderRadius: 5,
-                      cursor: "pointer",
-                      padding: "4px 10px",
-                      color: c.accent,
-                      fontSize: 10,
-                      fontWeight: 600,
-                    },
-                  },
-                  st === "Connected" ? "Configure" : "Connect",
-                ),
-              ),
-            ),
-          ),
-          React.createElement(
-            SettingCard,
-            {
-              title: "Local Payment Methods (Pakistan)",
-              icon: Phone,
-              color: c.success,
-            },
-            [
-              ["JazzCash", "Mobile wallet", "Connected", "03120731001"],
-              ["EasyPaisa", "Mobile wallet", "Connected", "03333186002"],
-              ["HBL Bank", "Bank transfer", "Connected", "Account 1234567890"],
-              [
-                "Meezan Bank",
-                "Islamic banking",
-                "Connected",
-                "Account 0087200004",
-              ],
-              ["UBL Bank", "Bank transfer", "Connected", "Account 6285005678"],
-            ].map(([name, desc, st, info]) =>
-              React.createElement(
-                "div",
-                {
-                  key: name,
-                  style: {
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    padding: "10px 0",
-                    borderBottom: "1px solid " + c.border,
-                  },
-                },
-                React.createElement(
-                  "div",
-                  {
-                    style: {
-                      flex: 1,
-                    },
-                  },
-                  React.createElement(
-                    "div",
-                    {
-                      style: {
-                        color: c.text,
-                        fontSize: 12,
-                        fontWeight: 600,
-                      },
-                    },
-                    name,
-                  ),
-                  React.createElement(
-                    "div",
-                    {
-                      style: {
-                        color: c.textSec,
-                        fontSize: 10,
-                      },
-                    },
-                    desc,
-                  ),
-                  React.createElement(
-                    "div",
-                    {
-                      style: {
-                        color: c.textMuted,
-                        fontSize: 10,
-                        fontFamily: "monospace",
-                        marginTop: 2,
-                      },
-                    },
-                    info,
-                  ),
-                ),
-                React.createElement(Badge, {
-                  text: st,
-                  color: "success",
-                }),
-                React.createElement(
-                  "button",
-                  {
-                    onClick: () => {
-                      setForm({
-                        methodName: name, // v70: was "n" (not defined), so Edit did nothing
-                        accountNumber: "",
-                        accountTitle: "",
-                      });
-                      setModal({
-                        type: "editLocalPayment",
-                        data: {
-                          name: name, // v70
-                        },
-                      });
-                    },
-                    style: {
-                      marginLeft: 10,
-                      background: c.bgDeep,
-                      border: "1px solid " + c.border,
-                      borderRadius: 5,
-                      cursor: "pointer",
-                      padding: "4px 10px",
-                      color: c.accent,
-                      fontSize: 10,
-                      fontWeight: 600,
-                    },
-                  },
-                  "Edit",
-                ),
-              ),
-            ),
-          ),
+          React.createElement(LLQASetGateways, { settings, update }),
+          null,
           React.createElement(LLQAFxCard, { settings, update }), // v71: your real rates (this card showed fixed sample rates "updated today")
         ),
       section === "finance" && React.createElement(LLQAFinSettings, null), // v77
@@ -1907,106 +1238,7 @@ const SettingsMod = ({
         React.createElement(
           React.Fragment,
           null,
-          React.createElement(
-            SettingCard,
-            {
-              title: "Course Pricing Tiers",
-              icon: DollarSign,
-            },
-            [
-              ["Noorani Qaida / English Qaida", 30, "USD", "Per month"],
-              ["Quran Reading (Nazra)", 45, "USD", "Per month"],
-              ["Quran with Tajweed", 50, "USD", "Per month"],
-              ["Hifz / Memorization", 70, "USD", "Per month"],
-              ["Quran + Memo + Islamic Ed", 80, "USD", "Per month (Combo)"],
-              ["Subject Classes (Math/Eng/Sci)", 50, "USD", "Per month"],
-              ["Saudi Quran (Special)", 55, "USD", "Per month"],
-            ].map(([name, price, cur, freq], i) =>
-              React.createElement(
-                "div",
-                {
-                  key: name,
-                  style: {
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    padding: "10px 0",
-                    borderBottom: "1px solid " + c.border,
-                  },
-                },
-                React.createElement(
-                  "div",
-                  {
-                    style: {
-                      flex: 1,
-                    },
-                  },
-                  React.createElement(
-                    "div",
-                    {
-                      style: {
-                        color: c.text,
-                        fontSize: 12,
-                        fontWeight: 600,
-                      },
-                    },
-                    name,
-                  ),
-                  React.createElement(
-                    "div",
-                    {
-                      style: {
-                        color: c.textSec,
-                        fontSize: 10,
-                      },
-                    },
-                    freq,
-                  ),
-                ),
-                React.createElement(
-                  "div",
-                  {
-                    style: {
-                      color: c.success,
-                      fontSize: 16,
-                      fontWeight: 700,
-                      marginRight: 14,
-                    },
-                  },
-                  "$",
-                  price,
-                ),
-                React.createElement(
-                  "button",
-                  {
-                    onClick: () => {
-                      setForm({
-                        courseName: name, // v70: was "p" (not defined), so Edit price did nothing
-                        price: price,
-                        frequency: /^per month/i.test(freq || "") ? "Monthly" : freq || "Monthly",
-                      });
-                      setModal({
-                        type: "editPrice",
-                        data: { name, price, cur, freq },
-                      });
-                    },
-                    style: {
-                      background: "none",
-                      border: "none",
-                      cursor: "pointer",
-                      color: c.accent,
-                      padding: 6,
-                      borderRadius: 4,
-                    },
-                    title: "Edit price",
-                  },
-                  React.createElement(Edit2, {
-                    size: 14,
-                  }),
-                ),
-              ),
-            ),
-          ),
+          React.createElement(LLQASetPrices, { settings, update }),
           React.createElement(
             SettingCard,
             {
@@ -2016,7 +1248,7 @@ const SettingsMod = ({
             },
             React.createElement(
               SettingRow,
-              {
+              { off: "familyDiscount2",
                 label: "Family Discount (2 siblings)",
                 desc: "Automatic 10% off when 2+ students from same family",
               },
@@ -2053,7 +1285,7 @@ const SettingsMod = ({
             ),
             React.createElement(
               SettingRow,
-              {
+              { off: "familyDiscount3",
                 label: "Family Discount (3+ siblings)",
                 desc: "Larger discount for bigger families",
               },
@@ -2090,7 +1322,7 @@ const SettingsMod = ({
             ),
             React.createElement(
               SettingRow,
-              {
+              { off: "annualDiscount",
                 label: "Annual Payment Discount",
                 desc: "Pay 12 months upfront, save 1 month",
               },
@@ -2104,7 +1336,7 @@ const SettingsMod = ({
             ),
             React.createElement(
               SettingRow,
-              {
+              { off: "referralBonus",
                 label: "Referral Bonus",
                 desc: "Credit 1 month free for each successful referral",
               },
@@ -2118,7 +1350,7 @@ const SettingsMod = ({
             ),
             React.createElement(
               SettingRow,
-              {
+              { off: "scholarshipFund",
                 label: "Scholarship Fund",
                 desc: "Subsidized fees for financially disadvantaged",
               },
@@ -2140,7 +1372,7 @@ const SettingsMod = ({
             },
             React.createElement(
               SettingRow,
-              {
+              { off: "gracePeriod",
                 label: "Grace Period (days)",
                 desc: "Days before late fee applies",
               },
@@ -2164,7 +1396,7 @@ const SettingsMod = ({
             ),
             React.createElement(
               SettingRow,
-              {
+              { off: "lateFeeAmount",
                 label: "Late Fee Amount",
                 desc: "Additional charge per week late",
               },
@@ -2190,7 +1422,7 @@ const SettingsMod = ({
             ),
             React.createElement(
               SettingRow,
-              {
+              { off: "autoSuspendMonths",
                 label: "Auto-suspend after",
                 desc: "Months unpaid before class suspension",
               },
@@ -2346,7 +1578,7 @@ const SettingsMod = ({
             ),
             React.createElement(
               SettingRow,
-              {
+              { off: "ramadanAdjust",
                 label: "Ramadan Adjustment",
                 desc: "Reduced hours during Ramadan",
               },
@@ -2395,9 +1627,9 @@ const SettingsMod = ({
                     margin: 0,
                   },
                 },
-                "Every sign-in: who, when, the device and browser, PIN or password \xB7 ",
-                auditLog.length,
-                " entries (live)",
+                "Every sign-in: who, when, the device and browser, PIN or password. A wrong PIN or password isn't listed \xB7 ",
+                logOn ? auditShown.length + " of " + auditLog.length + " entries " : auditLog.length + " entries (live)",
+                logOn ? llqaMini("✕ Clear the filter", () => setLogF({ from: "", to: "", who: "Everyone" }), { key: "cf" }) : null, // v93
               ),
               React.createElement(
                 "div",
@@ -2415,9 +1647,9 @@ const SettingsMod = ({
                         type: "auditFilter",
                       });
                       setForm({
-                        fromDate: "",
-                        toDate: "",
-                        status: "all",
+                        fromDate: logF.from,
+                        toDate: logF.to,
+                        who: logF.who,
                       });
                     },
                     style: {
@@ -2436,26 +1668,8 @@ const SettingsMod = ({
                   "button",
                   {
                     onClick: () => {
-                      const headers = [
-                        "Time",
-                        "User",
-                        "Role",
-                        "Action",
-                        "IP",
-                        "Location",
-                        "Device",
-                        "Status",
-                      ];
-                      const rows = auditLog.map((a) => [
-                        a.time || "",
-                        a.user || "",
-                        a.role || "",
-                        a.action || "",
-                        a.ip || "",
-                        a.location || "",
-                        a.device || "",
-                        a.status || "",
-                      ]);
+                      const headers = ["Time (Pakistan)", "User", "Role", "Signed in with", "Device", "Browser"];
+                      const rows = auditShown.map((a) => [llqaCopyWhen(a.time), a.user || "", llqaLogWho(a.role), a.method || "", a.device || "", a.browser || ""]); // v93: what the filter shows, what is known
                       exportToCsv(
                         "LLQA-Audit-Log-" + todayPK() + ".csv",
                         headers,
@@ -2488,334 +1702,8 @@ const SettingsMod = ({
                   overflowY: "auto",
                 },
               },
-              auditLog.slice(0, 15).map((l) =>
-                React.createElement(
-                  "div",
-                  {
-                    key: l._id || l.id || l.user + l.time,
-                    style: {
-                      display: "flex",
-                      gap: 12,
-                      background: c.bgDeep,
-                      border:
-                        "1px solid " +
-                        (l.status === "success" ? c.border : llqaAlpha(c.danger, "44")),
-                      borderRadius: 10,
-                      padding: 12,
-                      alignItems: "flex-start",
-                    },
-                  },
-                  l.photo
-                    ? React.createElement(
-                        "div",
-                        {
-                          style: {
-                            width: 48,
-                            height: 48,
-                            borderRadius: 10,
-                            background: l.photo.color,
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                            flexShrink: 0,
-                            position: "relative",
-                          },
-                        },
-                        React.createElement(
-                          "span",
-                          {
-                            style: {
-                              color: "#fff",
-                              fontSize: 18,
-                              fontWeight: 800,
-                            },
-                          },
-                          l.photo.initials,
-                        ),
-                        React.createElement(
-                          "div",
-                          {
-                            style: {
-                              position: "absolute",
-                              bottom: -2,
-                              right: -2,
-                              background: c.successFill,
-                              borderRadius: "50%",
-                              width: 14,
-                              height: 14,
-                              display: "flex",
-                              alignItems: "center",
-                              justifyContent: "center",
-                              border: "2px solid " + c.bgDeep,
-                              fontSize: 9,
-                              color: c.successText,
-                            },
-                          },
-                          llqaLabel("\uD83D\uDCF7"),
-                        ),
-                      )
-                    : React.createElement(
-                        "div",
-                        {
-                          style: {
-                            width: 48,
-                            height: 48,
-                            borderRadius: 10,
-                            background: llqaAlpha(c.danger, "22"),
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                            flexShrink: 0,
-                          },
-                        },
-                        React.createElement(X, {
-                          size: 20,
-                          color: c.danger,
-                        }),
-                      ),
-                  React.createElement(
-                    "div",
-                    {
-                      style: {
-                        flex: 1,
-                        minWidth: 0,
-                      },
-                    },
-                    React.createElement(
-                      "div",
-                      {
-                        style: {
-                          display: "flex",
-                          justifyContent: "space-between",
-                          alignItems: "center",
-                          gap: 6,
-                          marginBottom: 4,
-                          flexWrap: "wrap",
-                        },
-                      },
-                      React.createElement(
-                        "div",
-                        {
-                          style: {
-                            display: "flex",
-                            alignItems: "center",
-                            gap: 6,
-                            flexWrap: "wrap",
-                          },
-                        },
-                        React.createElement(
-                          "span",
-                          {
-                            style: {
-                              color: c.text,
-                              fontSize: 12,
-                              fontWeight: 600,
-                            },
-                          },
-                          l.user,
-                        ),
-                        React.createElement(Badge, {
-                          text: l.role,
-                          color:
-                            l.role === "superadmin"
-                              ? "purple"
-                              : l.role === "teamlead"
-                                ? "accent"
-                                : "success",
-                        }),
-                        l.location &&
-                          React.createElement(Badge, {
-                            text: l.location,
-                            color: l.location === "WFH" ? "warn" : "cyan",
-                          }),
-                        l.status === "blocked" &&
-                          React.createElement(Badge, {
-                            text: "BLOCKED",
-                            color: "danger",
-                          }),
-                      ),
-                      React.createElement(
-                        "span",
-                        {
-                          style: {
-                            color: c.textMuted,
-                            fontSize: 9,
-                            fontFamily: "monospace",
-                          },
-                        },
-                        new Date(l.time).toLocaleString("en-US", {
-                          day: "2-digit",
-                          month: "short",
-                          hour: "2-digit",
-                          minute: "2-digit",
-                          timeZone: "Asia/Karachi", // v91: Pakistan time, like the rest of the CRM
-                        }) + " PKT",
-                      ),
-                    ),
-                    React.createElement(
-                      "div",
-                      {
-                        style: {
-                          display: "grid",
-                          gridTemplateColumns:
-                            "repeat(auto-fit,minmax(140px,1fr))",
-                          gap: "4px 12px",
-                          fontSize: 10,
-                          color: c.textSec,
-                        },
-                      },
-                      React.createElement(
-                        "div",
-                        null,
-                        llqaLabel("\uD83D\uDCE1 "),
-                        React.createElement(
-                          "span",
-                          {
-                            style: {
-                              color: c.text,
-                            },
-                          },
-                          l.network,
-                        ),
-                      ),
-                      React.createElement(
-                        "div",
-                        null,
-                        llqaLabel("\uD83D\uDD10 "),
-                        React.createElement(
-                          "span",
-                          {
-                            style: {
-                              color: c.text,
-                            },
-                          },
-                          l.method,
-                        ),
-                      ),
-                      React.createElement(
-                        "div",
-                        null,
-                        llqaLabel("\uD83D\uDCBB "),
-                        React.createElement(
-                          "span",
-                          {
-                            style: {
-                              color: c.text,
-                            },
-                          },
-                          l.device,
-                          " \xB7 ",
-                          l.browser,
-                        ),
-                      ),
-                      React.createElement(
-                        "div",
-                        null,
-                        llqaLabel("\uD83C\uDF10 "),
-                        React.createElement(
-                          "span",
-                          {
-                            style: {
-                              color: c.text,
-                              fontFamily: "monospace",
-                            },
-                          },
-                          l.ip,
-                        ),
-                      ),
-                      l.geo &&
-                        React.createElement(
-                          "div",
-                          {
-                            style: {
-                              gridColumn: "1 / -1",
-                            },
-                          },
-                          llqaLabel("\uD83D\uDCCD "),
-                          React.createElement(
-                            "span",
-                            {
-                              style: {
-                                color: c.text,
-                              },
-                            },
-                            l.geo.address,
-                          ),
-                          " ",
-                          React.createElement(
-                            "span",
-                            {
-                              style: {
-                                color: c.textMuted,
-                                fontFamily: "monospace",
-                              },
-                            },
-                            "(",
-                            l.geo.lat?.toFixed(4),
-                            "\xB0N, ",
-                            l.geo.lng?.toFixed(4),
-                            "\xB0E)",
-                          ),
-                        ),
-                      (l.fingerprint || l.mac) &&
-                      React.createElement(
-                        "div",
-                        {
-                          style: {
-                            gridColumn: "1 / -1",
-                          },
-                        },
-                        llqaLabel("\uD83C\uDD94 "),
-                        React.createElement(
-                          "span",
-                          {
-                            style: {
-                              color: c.textMuted,
-                              fontFamily: "monospace",
-                            },
-                          },
-                          l.fingerprint,
-                        ),
-                        " \xB7 MAC: ",
-                        React.createElement(
-                          "span",
-                          {
-                            style: {
-                              color: c.textMuted,
-                              fontFamily: "monospace",
-                            },
-                          },
-                          l.mac,
-                        ),
-                      ),
-                      l.autoAttendance &&
-                        React.createElement(
-                          "div",
-                          {
-                            style: {
-                              gridColumn: "1 / -1",
-                              color: c.success,
-                              fontWeight: 600,
-                            },
-                          },
-                          "\u2713 Sign-in time kept for attendance", // v91: the day's status comes from the time, not "Present"
-                        ),
-                      l.reason &&
-                        React.createElement(
-                          "div",
-                          {
-                            style: {
-                              gridColumn: "1 / -1",
-                              color: c.danger,
-                            },
-                          },
-                          llqaLabel("\u26A0 "),
-                          l.reason,
-                        ),
-                    ),
-                  ),
-                ),
-              ),
+              auditShown.length ? null : React.createElement("div", { key: "none", style: { color: c.textMuted, fontSize: 12, padding: 10 } }, "No sign-ins in this filter."),
+              auditShown.slice(0, 100).map((l, i) => React.createElement(LLQALogRow, { key: l._id || l.id || i, l })),
             ),
           ),
           React.createElement(
@@ -2901,7 +1789,7 @@ const SettingsMod = ({
               SettingRow,
               {
                 label: "Minimum Password Length",
-                desc: "Saved here, not enforced by the CRM yet (sign-in passwords follow their own rule)",
+                desc: "Asked for when someone changes their password (never fewer than 8)", // v93: it was enforced, this said it was not
               },
               React.createElement("input", {
                 type: "number",
@@ -2923,7 +1811,7 @@ const SettingsMod = ({
               SettingRow,
               {
                 label: "Require Special Characters",
-                desc: "Password must contain symbols — saved here, not enforced by the CRM yet",
+                desc: "A new password needs a sign such as ! or #", // v93
               },
               React.createElement(Toggle, {
                 value: settings.passwordRequireSpecial,
@@ -2949,42 +1837,9 @@ const SettingsMod = ({
               icon: Shield,
               color: c.success,
             },
-            React.createElement(
-              SettingRow,
-              {
-                label: "Activity Audit Log",
-                desc: "Track all admin actions",
-              },
-              React.createElement(Toggle, {
-                value: settings.auditLog,
-                onChange: (v) => update("auditLog", v),
-              }),
-            ),
-            React.createElement(
-              SettingRow,
-              {
-                label: "Data Encryption",
-                desc: "AES-256 encryption at rest",
-              },
-              React.createElement(
-                "div",
-                {
-                  style: {
-                    display: "flex",
-                    gap: 6,
-                    alignItems: "center",
-                  },
-                },
-                React.createElement(Badge, {
-                  text: "Enabled",
-                  color: "success",
-                }),
-                React.createElement(Toggle, {
-                  value: settings.dataEncryption,
-                  onChange: (v) => update("dataEncryption", v),
-                }),
-              ),
-            ),
+            // v93: these two were switches that changed nothing ("Enabled" next to a switch that was off)
+            React.createElement(SettingRow, { label: "Sign-in log", desc: "Every sign-in is kept in the log above. Changes to records are not logged one by one." }, React.createElement(Badge, { text: "Always on", color: "success" })),
+            React.createElement(SettingRow, { label: "Data Encryption", desc: "Google encrypts everything stored in the database and on its way to it" }, React.createElement(Badge, { text: "Always on", color: "success" })),
             React.createElement(
               SettingRow,
               {
@@ -3059,7 +1914,7 @@ const SettingsMod = ({
             },
             React.createElement(
               SettingRow,
-              {
+              { off: "language",
                 label: "Language",
                 desc: "Interface language",
               },
@@ -3092,7 +1947,7 @@ const SettingsMod = ({
             ),
             React.createElement(
               SettingRow,
-              {
+              { off: "dateFormat",
                 label: "Date Format",
               },
               React.createElement(
@@ -3141,7 +1996,7 @@ const SettingsMod = ({
             ),
             React.createElement(
               SettingRow,
-              {
+              { off: "weekStart",
                 label: "Week Starts On",
               },
               React.createElement(
@@ -3241,7 +2096,7 @@ const SettingsMod = ({
             ),
             React.createElement(
               SettingRow,
-              {
+              { off: "showTooltips",
                 label: "Show Tooltips",
                 desc: "Display helpful hints on hover",
               },
@@ -3259,661 +2114,16 @@ const SettingsMod = ({
         React.createElement(
           React.Fragment,
           null,
-          React.createElement(
-            SettingCard,
-            {
-              title: "Connected Services",
-              icon: Globe,
-              color: c.cyan,
-            },
-            [
-              [
-                "Zoom",
-                "Video class meetings",
-                "zoomConnected",
-                c.accent,
-                "Auto-generate meeting links for each class",
-              ],
-              [
-                "Google Calendar",
-                "Sync timetable with calendars",
-                "googleConnected",
-                c.success,
-                "Two-way sync with teacher calendars",
-              ],
-              [
-                "WhatsApp Business",
-                "Automated parent messaging",
-                "whatsappConnected",
-                c.success,
-                "Send lesson reports, fee reminders",
-              ],
-              [
-                "SMTP Email",
-                "Gmail/Outlook email sending",
-                "smtpConnected",
-                c.warn,
-                "Configured: admin@letslearnquran.net",
-              ],
-              [
-                "Hiring Email Sync",
-                "Make.com/Zapier Webhook for CV parsing",
-                "hiringSync",
-                c.accent,
-                "Automatically extracts PDFs from emails",
-              ],
-              [
-                "Google Analytics",
-                "Website traffic insights",
-                "googleAnalytics",
-                c.purple,
-                "Track enrollment funnel",
-              ],
-            ].map(([name, desc, key, col, info]) =>
-              React.createElement(
-                "div",
-                {
-                  key: name,
-                  style: {
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    padding: "12px 0",
-                    borderBottom: "1px solid " + c.border,
-                  },
-                },
-                React.createElement(
-                  "div",
-                  {
-                    style: {
-                      flex: 1,
-                    },
-                  },
-                  React.createElement(
-                    "div",
-                    {
-                      style: {
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 8,
-                        marginBottom: 3,
-                      },
-                    },
-                    React.createElement(
-                      "span",
-                      {
-                        style: {
-                          color: c.text,
-                          fontSize: 13,
-                          fontWeight: 600,
-                        },
-                      },
-                      name,
-                    ),
-                    settings[key] &&
-                      React.createElement(Badge, {
-                        text: "Connected",
-                        color: "success",
-                      }),
-                  ),
-                  React.createElement(
-                    "div",
-                    {
-                      style: {
-                        color: c.textSec,
-                        fontSize: 11,
-                      },
-                    },
-                    desc,
-                  ),
-                  settings[key] &&
-                    React.createElement(
-                      "div",
-                      {
-                        style: {
-                          color: c.textMuted,
-                          fontSize: 10,
-                          marginTop: 3,
-                        },
-                      },
-                      info,
-                    ),
-                ),
-                React.createElement(
-                  "div",
-                  {
-                    style: {
-                      display: "flex",
-                      gap: 8,
-                      alignItems: "center",
-                    },
-                  },
-                  settings[key] &&
-                    React.createElement(
-                      "button",
-                      {
-                        onClick: () => {
-                          setForm({
-                            serviceName: name,
-                            clientId: "",
-                            clientSecret: "",
-                          });
-                          setModal({
-                            type: "configureIntegration",
-                            data: {
-                              name: name,
-                            },
-                          });
-                        },
-                        style: {
-                          background: c.bgDeep,
-                          border: "1px solid " + c.border,
-                          borderRadius: 5,
-                          cursor: "pointer",
-                          padding: "5px 12px",
-                          color: c.accent,
-                          fontSize: 10,
-                          fontWeight: 600,
-                        },
-                      },
-                      "Configure",
-                    ),
-                  React.createElement(Toggle, {
-                    value: settings[key],
-                    onChange: (v) => update(key, v),
-                  }),
-                ),
-              ),
-            ),
-          ),
-          React.createElement(
-            SettingCard,
-            {
-              title: "API Credentials",
-              icon: Package,
-              color: c.warn,
-            },
-            [
-              ["Zoom API Key", "SDK Credentials", "zoom_sdk_xxxxx"],
-              ["WhatsApp Business", "Phone Number ID", "+92_xxxxxxxxxx"],
-              ["Google Workspace", "Service Account", "svc@llqa-prod.iam"],
-              ["Stripe Secret", "Payment API", "sk_live_xxxxx"],
-              ["Twilio", "SMS Account SID", "AC_xxxxxxxxxx"],
-            ].map(([name, label, key]) =>
-              React.createElement(
-                "div",
-                {
-                  key: name,
-                  style: {
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    padding: "10px 0",
-                    borderBottom: "1px solid " + c.border,
-                  },
-                },
-                React.createElement(
-                  "div",
-                  {
-                    style: {
-                      flex: 1,
-                    },
-                  },
-                  React.createElement(
-                    "div",
-                    {
-                      style: {
-                        color: c.text,
-                        fontSize: 12,
-                        fontWeight: 600,
-                      },
-                    },
-                    name,
-                  ),
-                  React.createElement(
-                    "div",
-                    {
-                      style: {
-                        color: c.textSec,
-                        fontSize: 10,
-                      },
-                    },
-                    label,
-                  ),
-                  React.createElement(
-                    "div",
-                    {
-                      style: {
-                        color: c.textMuted,
-                        fontSize: 9,
-                        fontFamily: "monospace",
-                        marginTop: 2,
-                      },
-                    },
-                    key,
-                  ),
-                ),
-                React.createElement(
-                  "button",
-                  {
-                    onClick: () => toggleReveal("integrationsApi"),
-                    style: {
-                      background: revealedKeys.integrationsApi
-                        ? c.warnBg
-                        : c.bgDeep,
-                      border:
-                        "1px solid " +
-                        (revealedKeys.integrationsApi ? c.warn : c.border),
-                      borderRadius: 5,
-                      cursor: "pointer",
-                      padding: "4px 10px",
-                      color: revealedKeys.integrationsApi ? c.warn : c.textSec,
-                      fontSize: 10,
-                    },
-                  },
-                  revealedKeys.integrationsApi ? "Hide" : "Reveal",
-                ),
-              ),
-            ),
-          ),
+          React.createElement(LLQASetServices, { settings, update }),
+          React.createElement(LLQASetNoKeys, { settings, update }),
         ),
       section === "backup" &&
         React.createElement(
           React.Fragment,
           null,
-          React.createElement(
-            SettingCard,
-            {
-              title: "Automatic Backup",
-              icon: Download,
-              color: c.success,
-            },
-            React.createElement(
-              SettingRow,
-              {
-                label: "Auto Backup",
-                desc: "Automatically backup all data",
-              },
-              React.createElement(Toggle, {
-                value: settings.autoBackup,
-                onChange: (v) => update("autoBackup", v),
-              }),
-            ),
-            React.createElement(
-              SettingRow,
-              {
-                label: "Backup Frequency",
-              },
-              React.createElement(
-                NativeSelectWrapper,
-                {
-                  value: settings.backupFreq || DEFAULT_SETTINGS.backupFreq, // v68
-                  onChange: (e) => update("backupFreq", e.target.value),
-                  style: {
-                    padding: "6px 10px",
-                    background: c.bgInput,
-                    border: "1px solid " + c.border,
-                    borderRadius: 5,
-                    color: c.text,
-                    fontSize: 12,
-                  },
-                },
-                React.createElement("option", null, "Hourly"),
-                React.createElement("option", null, "Daily"),
-                React.createElement("option", null, "Weekly"),
-              ),
-            ),
-            React.createElement(
-              SettingRow,
-              {
-                label: "Data Retention (days)",
-                desc: "How long to keep backups",
-              },
-              React.createElement("input", {
-                type: "number",
-                value: settings.retentionDays,
-                onChange: (e) => update("retentionDays", e.target.value),
-                style: {
-                  width: 70,
-                  padding: "6px 10px",
-                  background: c.bgInput,
-                  border: "1px solid " + c.border,
-                  borderRadius: 5,
-                  color: c.text,
-                  fontSize: 12,
-                  textAlign: "center",
-                },
-              }),
-            ),
-            React.createElement(
-              SettingRow,
-              {
-                label: "Last Backup",
-                desc: "Daily backup \xB7 12:00 AM PKT",
-              },
-              React.createElement(
-                "span",
-                {
-                  style: {
-                    color: c.success,
-                    fontSize: 11,
-                    fontWeight: 600,
-                  },
-                },
-                "2 hours ago \xB7 127 MB",
-              ),
-            ),
-          ),
-          React.createElement(
-            SettingCard,
-            {
-              title: "Manual Backup & Restore",
-              icon: Package,
-            },
-            React.createElement(
-              "div",
-              {
-                style: {
-                  display: "grid",
-                  gridTemplateColumns: "1fr 1fr",
-                  gap: 10,
-                  marginBottom: 12,
-                },
-              },
-              React.createElement(
-                "button",
-                {
-                  onClick: () => {
-                    const data = {
-                      timestamp: new Date().toISOString(),
-                      settings: settings,
-                      teamLeads: teamLeads || [],
-                      access: access || {},
-                      users: users,
-                    };
-                    downloadJson("LLQA-Backup-" + todayPK() + ".json", data);
-                    notice("Backup created and downloaded.");
-                  },
-                  style: {
-                    background: c.accentBg,
-                    border: "1px solid " + llqaAlpha(c.accent, "44"),
-                    borderRadius: 8,
-                    cursor: "pointer",
-                    padding: "14px 16px",
-                    color: c.accent,
-                    fontSize: 12,
-                    fontWeight: 600,
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 8,
-                  },
-                },
-                React.createElement(Download, {
-                  size: 16,
-                }),
-                "Create Backup Now",
-              ),
-              React.createElement(
-                "button",
-                {
-                  onClick: () => {
-                    if (
-                      !confirm(
-                        "Restoring will overwrite your current settings. Continue?",
-                      )
-                    )
-                      return;
-                    const input = document.createElement("input");
-                    input.type = "file";
-                    input.accept = "application/json,.json";
-                    input.onchange = (e) => {
-                      const f = e.target.files && e.target.files[0];
-                      if (!f) return;
-                      const reader = new FileReader();
-                      reader.onload = (ev) => {
-                        try {
-                          const data = JSON.parse(ev.target.result);
-                          if (data.settings) setSettings(data.settings);
-                          if (data.teamLeads && setTeamLeads)
-                            setTeamLeads(data.teamLeads);
-                          if (data.access && setAccess) setAccess(data.access);
-                          notice("Backup restored from " + f.name);
-                        } catch (err) {
-                          notice("Failed to restore: invalid backup file.");
-                        }
-                      };
-                      reader.readAsText(f);
-                    };
-                    input.click();
-                  },
-                  style: {
-                    background: c.bgDeep,
-                    border: "1px solid " + c.border,
-                    borderRadius: 8,
-                    cursor: "pointer",
-                    padding: "14px 16px",
-                    color: c.text,
-                    fontSize: 12,
-                    fontWeight: 600,
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 8,
-                  },
-                },
-                React.createElement(Package, {
-                  size: 16,
-                }),
-                "Restore from Backup",
-              ),
-            ),
-            React.createElement(
-              "h5",
-              {
-                style: {
-                  color: c.text,
-                  fontSize: 12,
-                  margin: "10px 0 6px",
-                },
-              },
-              "Recent Backups",
-            ),
-            [
-              ["2026-04-23 12:00", "127 MB", "Auto"],
-              ["2026-04-22 12:00", "126 MB", "Auto"],
-              ["2026-04-21 15:30", "126 MB", "Manual"],
-              ["2026-04-21 12:00", "125 MB", "Auto"],
-            ].map(([dt, sz, tp]) =>
-              React.createElement(
-                "div",
-                {
-                  key: dt,
-                  style: {
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    padding: "8px 0",
-                    borderBottom: "1px solid " + c.border,
-                    fontSize: 11,
-                  },
-                },
-                React.createElement(
-                  "span",
-                  {
-                    style: {
-                      color: c.text,
-                      fontFamily: "monospace",
-                    },
-                  },
-                  dt,
-                ),
-                React.createElement(
-                  "span",
-                  {
-                    style: {
-                      color: c.textSec,
-                    },
-                  },
-                  sz,
-                ),
-                React.createElement(Badge, {
-                  text: tp,
-                  color: tp === "Auto" ? "accent" : "purple",
-                }),
-                React.createElement(
-                  "button",
-                  {
-                    onClick: () => {
-                      if (
-                        confirm(
-                          "Restore from this backup? Current settings will be overwritten.",
-                        )
-                      )
-                        notice(
-                          "Restore initiated. Settings will be applied shortly.",
-                        );
-                    },
-                    style: {
-                      background: "none",
-                      border: "none",
-                      cursor: "pointer",
-                      color: c.accent,
-                      fontSize: 11,
-                      padding: "3px 8px",
-                      borderRadius: 4,
-                      fontWeight: 600,
-                    },
-                  },
-                  "Restore",
-                ),
-              ),
-            ),
-          ),
-          React.createElement(
-            SettingCard,
-            {
-              title: "Import / Export",
-              icon: Globe,
-            },
-            React.createElement(
-              "div",
-              {
-                style: {
-                  display: "grid",
-                  gridTemplateColumns: "1fr 1fr",
-                  gap: 10,
-                },
-              },
-              React.createElement(
-                "button",
-                {
-                  onClick: () => {
-                    const input = document.createElement("input");
-                    input.type = "file";
-                    input.accept = "application/json,.json,text/csv,.csv";
-                    input.onchange = (e) => {
-                      const f = e.target.files && e.target.files[0];
-                      if (f)
-                        notice(
-                          "File selected: " +
-                            f.name +
-                            "\nImport will be processed.",
-                        );
-                    };
-                    input.click();
-                  },
-                  style: {
-                    background: c.bgDeep,
-                    border: "1px dashed " + c.accent,
-                    borderRadius: 8,
-                    cursor: "pointer",
-                    padding: "18px 16px",
-                    color: c.text,
-                    textAlign: "center",
-                  },
-                },
-                React.createElement(Download, {
-                  size: 20,
-                  color: c.accent,
-                }),
-                React.createElement(
-                  "div",
-                  {
-                    style: {
-                      fontSize: 12,
-                      fontWeight: 600,
-                      marginTop: 6,
-                    },
-                  },
-                  "Import Data",
-                ),
-                React.createElement(
-                  "div",
-                  {
-                    style: {
-                      fontSize: 10,
-                      color: c.textSec,
-                      marginTop: 2,
-                    },
-                  },
-                  "CSV, Excel, JSON",
-                ),
-              ),
-              React.createElement(
-                "button",
-                {
-                  onClick: () => {
-                    const data = {
-                      timestamp: new Date().toISOString(),
-                      settings: settings,
-                      teamLeads: teamLeads || [],
-                      access: access || {},
-                      users: users,
-                    };
-                    downloadJson(
-                      "LLQA-Full-Export-" + todayPK() + ".json",
-                      data,
-                    );
-                    notice("Full data export downloaded.");
-                  },
-                  style: {
-                    background: c.bgDeep,
-                    border: "1px dashed " + c.success,
-                    borderRadius: 8,
-                    cursor: "pointer",
-                    padding: "18px 16px",
-                    color: c.text,
-                    textAlign: "center",
-                  },
-                },
-                React.createElement(Download, {
-                  size: 20,
-                  color: c.success,
-                }),
-                React.createElement(
-                  "div",
-                  {
-                    style: {
-                      fontSize: 12,
-                      fontWeight: 600,
-                      marginTop: 6,
-                    },
-                  },
-                  "Export All Data",
-                ),
-                React.createElement(
-                  "div",
-                  {
-                    style: {
-                      fontSize: 10,
-                      color: c.textSec,
-                      marginTop: 2,
-                    },
-                  },
-                  "Full database backup",
-                ),
-              ),
-            ),
-          ),
+          React.createElement(LLQABackupAuto, { settings, update }),
+          React.createElement(LLQABackupManual, { settings, update }),
+          React.createElement(LLQABackupFiles, { settings, update }),
         ),
       section === "system" &&
         React.createElement(
@@ -3927,7 +2137,7 @@ const SettingsMod = ({
             },
             React.createElement(
               SettingRow,
-              {
+              { off: "academicYearStart",
                 label: "Academic Year Start",
               },
               React.createElement("input", {
@@ -3946,7 +2156,7 @@ const SettingsMod = ({
             ),
             React.createElement(
               SettingRow,
-              {
+              { off: "academicYearEnd",
                 label: "Academic Year End",
               },
               React.createElement("input", {
@@ -3965,7 +2175,7 @@ const SettingsMod = ({
             ),
             React.createElement(
               SettingRow,
-              {
+              { off: "fyStart",
                 label: "Financial Year Start",
               },
               React.createElement(
@@ -4016,7 +2226,7 @@ const SettingsMod = ({
             },
             React.createElement(
               SettingRow,
-              {
+              { off: "classDuration",
                 label: "Class Duration (default)",
                 desc: "Standard class length",
               },
@@ -4062,7 +2272,7 @@ const SettingsMod = ({
             ),
             React.createElement(
               SettingRow,
-              {
+              { off: "maxStudentsPerTeacher",
                 label: "Max Students per Teacher",
               },
               React.createElement("input", {
@@ -4090,7 +2300,7 @@ const SettingsMod = ({
             ),
             React.createElement(
               SettingRow,
-              {
+              { off: "trialClass",
                 label: "Trial Class Enabled",
                 desc: "Offer free trial to new students",
               },
@@ -4104,7 +2314,7 @@ const SettingsMod = ({
             ),
             React.createElement(
               SettingRow,
-              {
+              { off: "cameraOnPolicy",
                 label: "Camera-on Policy",
                 desc: "Require students to have cameras on",
               },
@@ -4131,7 +2341,7 @@ const SettingsMod = ({
             },
             React.createElement(
               SettingRow,
-              {
+              { off: "aiEnabled",
                 label: "AI Features",
                 desc: "Enable smart insights and recommendations",
               },
@@ -4142,7 +2352,7 @@ const SettingsMod = ({
             ),
             React.createElement(
               SettingRow,
-              {
+              { off: "aiReminders",
                 label: "Smart Auto-Reminders",
                 desc: "AI schedules optimal reminder timing",
               },
@@ -4153,7 +2363,7 @@ const SettingsMod = ({
             ),
             React.createElement(
               SettingRow,
-              {
+              { off: "aiInsights",
                 label: "Predictive Insights",
                 desc: "Forecast churn, revenue trends, teacher performance",
               },
@@ -4164,7 +2374,7 @@ const SettingsMod = ({
             ),
             React.createElement(
               SettingRow,
-              {
+              { off: "automationRules",
                 label: "Automation Rules Engine",
                 desc: "Create if-this-then-that workflows",
               },
@@ -4174,417 +2384,9 @@ const SettingsMod = ({
               }),
             ),
           ),
-          React.createElement(
-            SettingCard,
-            {
-              title: "Automation Rules",
-              icon: Settings,
-            },
-            React.createElement(
-              "p",
-              {
-                style: {
-                  color: c.textSec,
-                  fontSize: 11,
-                  margin: "0 0 10px",
-                },
-              },
-              "Smart workflows that trigger automatically based on conditions",
-            ),
-            [
-              [
-                "When fee is 5 days overdue",
-                "Send reminder email + WhatsApp",
-                "Active",
-              ],
-              [
-                "When teacher marks absent",
-                "Notify team lead + reassign students",
-                "Active",
-              ],
-              [
-                "When student attendance < 75%",
-                "Email parent + flag in report",
-                "Active",
-              ],
-              [
-                "When new student enrolls",
-                "Send welcome email + assign teacher",
-                "Active",
-              ],
-              ["When class cancelled", "Notify all affected parents", "Paused"],
-            ].map(([when, then, st]) =>
-              React.createElement(
-                "div",
-                {
-                  key: when,
-                  style: {
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    padding: "10px 0",
-                    borderBottom: "1px solid " + c.border,
-                  },
-                },
-                React.createElement(
-                  "div",
-                  {
-                    style: {
-                      flex: 1,
-                    },
-                  },
-                  React.createElement(
-                    "div",
-                    {
-                      style: {
-                        color: c.accent,
-                        fontSize: 11,
-                        fontWeight: 600,
-                      },
-                    },
-                    "IF: ",
-                    when,
-                  ),
-                  React.createElement(
-                    "div",
-                    {
-                      style: {
-                        color: c.text,
-                        fontSize: 11,
-                        marginTop: 2,
-                      },
-                    },
-                    "THEN: ",
-                    then,
-                  ),
-                ),
-                React.createElement(Badge, {
-                  text: st,
-                  color: st === "Active" ? "success" : "warn",
-                }),
-                React.createElement(
-                  "button",
-                  {
-                    onClick: () => {
-                      setForm({
-                        automationName: when, // v70: was "r" (not defined), so Edit did nothing
-                        trigger: "",
-                        action: "",
-                      });
-                      setModal({
-                        type: "editAutomation",
-                        data: { when, then, st },
-                      });
-                    },
-                    style: {
-                      marginLeft: 8,
-                      background: "none",
-                      border: "none",
-                      cursor: "pointer",
-                      color: c.textSec,
-                      padding: 4,
-                      borderRadius: 4,
-                    },
-                    title: "Edit automation",
-                  },
-                  React.createElement(Edit2, {
-                    size: 13,
-                  }),
-                ),
-              ),
-            ),
-            React.createElement(
-              "button",
-              {
-                onClick: () => {
-                  setForm({
-                    automationName: "",
-                    trigger: "",
-                    action: "",
-                  });
-                  setModal({
-                    type: "newAutomation",
-                  });
-                },
-                style: {
-                  marginTop: 10,
-                  background: c.accentBg,
-                  border: "1px solid " + llqaAlpha(c.accent, "44"),
-                  borderRadius: 6,
-                  cursor: "pointer",
-                  padding: "6px 12px",
-                  color: c.accent,
-                  fontSize: 11,
-                  fontWeight: 600,
-                },
-              },
-              "+ New Automation",
-            ),
-          ),
-          React.createElement(
-            SettingCard,
-            {
-              title: "API & Webhooks",
-              icon: Globe,
-              color: c.danger,
-            },
-            React.createElement(
-              SettingRow,
-              {
-                label: "API Access",
-                desc: "Enable REST API for integrations",
-              },
-              React.createElement(Toggle, {
-                value:
-                  settings.apiAccess !== undefined ? settings.apiAccess : true,
-                onChange: (v) => update("apiAccess", v),
-              }),
-            ),
-            React.createElement(
-              SettingRow,
-              {
-                label: "Developer Mode",
-                desc: "Show API logs and debug info",
-              },
-              React.createElement(Toggle, {
-                value: settings.developerMode,
-                onChange: (v) => update("developerMode", v),
-              }),
-            ),
-            React.createElement(
-              "div",
-              {
-                style: {
-                  background: c.bgDeep,
-                  borderRadius: 8,
-                  padding: "10px 12px",
-                  marginTop: 10,
-                },
-              },
-              React.createElement(
-                "div",
-                {
-                  style: {
-                    color: c.textSec,
-                    fontSize: 10,
-                    textTransform: "uppercase",
-                    marginBottom: 4,
-                  },
-                },
-                "Your API Key",
-              ),
-              React.createElement(
-                "div",
-                {
-                  style: {
-                    display: "flex",
-                    gap: 6,
-                    alignItems: "center",
-                  },
-                },
-                React.createElement(
-                  "code",
-                  {
-                    style: {
-                      color: c.accent,
-                      fontSize: 11,
-                      fontFamily: "monospace",
-                      flex: 1,
-                      padding: "6px 10px",
-                      background: c.bg,
-                      borderRadius: 4,
-                    },
-                  },
-                  "llqa_live_sk_a8f29x********k72ph",
-                ),
-                React.createElement(
-                  "button",
-                  {
-                    onClick: () => toggleReveal("advancedApi"),
-                    style: {
-                      background: revealedKeys.advancedApi
-                        ? c.warnBg
-                        : c.accentBg,
-                      border:
-                        "1px solid " +
-                        llqaAlpha((revealedKeys.advancedApi ? c.warn : c.accent), "44"),
-                      borderRadius: 5,
-                      cursor: "pointer",
-                      padding: "6px 12px",
-                      color: revealedKeys.advancedApi ? c.warn : c.accent,
-                      fontSize: 10,
-                      fontWeight: 600,
-                    },
-                  },
-                  revealedKeys.advancedApi ? "Hide" : "Reveal",
-                ),
-                React.createElement(
-                  "button",
-                  {
-                    onClick: () => {
-                      if (
-                        confirm(
-                          "Regenerate API key? The current key will stop working immediately.",
-                        )
-                      )
-                        notice(
-                          "New API key generated. Update your integrations with the new key.",
-                        );
-                    },
-                    style: {
-                      background: c.dangerBg,
-                      border: "1px solid " + llqaAlpha(c.danger, "44"),
-                      borderRadius: 5,
-                      cursor: "pointer",
-                      padding: "6px 12px",
-                      color: c.danger,
-                      fontSize: 10,
-                      fontWeight: 600,
-                    },
-                  },
-                  "Regenerate",
-                ),
-              ),
-            ),
-            React.createElement(
-              "h5",
-              {
-                style: {
-                  color: c.text,
-                  fontSize: 12,
-                  margin: "14px 0 6px",
-                },
-              },
-              "Webhook Endpoints",
-            ),
-            [
-              ["Student enrolled", "https://llqa.net/hooks/enroll", "Active"],
-              ["Payment received", "https://llqa.net/hooks/payment", "Active"],
-              [
-                "Teacher attendance",
-                "https://llqa.net/hooks/attendance",
-                "Active",
-              ],
-            ].map(([e, url, st]) =>
-              React.createElement(
-                "div",
-                {
-                  key: e,
-                  style: {
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    padding: "8px 0",
-                    borderBottom: "1px solid " + c.border,
-                  },
-                },
-                React.createElement(
-                  "div",
-                  {
-                    style: {
-                      flex: 1,
-                    },
-                  },
-                  React.createElement(
-                    "div",
-                    {
-                      style: {
-                        color: c.text,
-                        fontSize: 11,
-                        fontWeight: 600,
-                      },
-                    },
-                    e,
-                  ),
-                  React.createElement(
-                    "div",
-                    {
-                      style: {
-                        color: c.textMuted,
-                        fontSize: 9,
-                        fontFamily: "monospace",
-                      },
-                    },
-                    url,
-                  ),
-                ),
-                React.createElement(Badge, {
-                  text: st,
-                  color: "success",
-                }),
-              ),
-            ),
-          ),
-          React.createElement(
-            SettingCard,
-            {
-              title: "System Health",
-              icon: TrendingUp,
-              color: c.success,
-            },
-            React.createElement(
-              "div",
-              {
-                style: {
-                  display: "grid",
-                  gridTemplateColumns: "1fr 1fr 1fr 1fr",
-                  gap: 10,
-                },
-              },
-              [
-                ["Database", "Healthy", "99.9%", c.success],
-                ["API Latency", "Fast", "45ms avg", c.success],
-                ["Storage", "Good", "64% used", c.warn],
-                ["Uptime", "99.98%", "Last 30d", c.success],
-              ].map(([l, st, val, col]) =>
-                React.createElement(
-                  "div",
-                  {
-                    key: l,
-                    style: {
-                      background: c.bgDeep,
-                      borderRadius: 8,
-                      padding: "10px 12px",
-                    },
-                  },
-                  React.createElement(
-                    "div",
-                    {
-                      style: {
-                        color: c.textSec,
-                        fontSize: 9,
-                        textTransform: "uppercase",
-                        marginBottom: 4,
-                      },
-                    },
-                    l,
-                  ),
-                  React.createElement(
-                    "div",
-                    {
-                      style: {
-                        color: col,
-                        fontSize: 13,
-                        fontWeight: 700,
-                      },
-                    },
-                    st,
-                  ),
-                  React.createElement(
-                    "div",
-                    {
-                      style: {
-                        color: c.textMuted,
-                        fontSize: 10,
-                        marginTop: 2,
-                      },
-                    },
-                    val,
-                  ),
-                ),
-              ),
-            ),
-          ),
+          React.createElement(LLQASetAutomations, { settings, update }),
+          React.createElement(LLQASetNoApi, { settings, update }),
+          React.createElement(LLQASetHealth, { settings, update }),
           React.createElement(
             SettingCard,
             {
@@ -4596,19 +2398,13 @@ const SettingsMod = ({
               SettingRow,
               {
                 label: "Reset All Settings",
-                desc: "Restore all settings to factory defaults",
+                desc: "Fines, bonuses, working days, switches and look back to the defaults. The academy's details, payment details, exchange rates and course fees stay.",
               },
               React.createElement(
                 "button",
                 {
                   onClick: () => {
-                    const t = prompt(
-                      "⚠️ This will reset ALL settings to factory defaults.\n\nType RESET to confirm:",
-                    );
-                    if (t === "RESET") {
-                      setSettings(DEFAULT_SETTINGS);
-                      notice("All settings reset to defaults.");
-                    }
+                    llqaResetSettings(setAppSettings, notice); // v93: a copy first; the academy's own details stay (it wrote example numbers over them)
                   },
                   style: {
                     background: c.dangerBg,
@@ -4628,16 +2424,13 @@ const SettingsMod = ({
               SettingRow,
               {
                 label: "Clear Cache",
-                desc: "Clear all cached data",
+                desc: "This computer's copy of the lists (the cloud keeps everything)",
               },
               React.createElement(
                 "button",
                 {
                   onClick: () => {
-                    const t = prompt(
-                      "⚠️ This will clear all cached data (audit logs, sessions, temp files).\n\nType CLEAR to confirm:",
-                    );
-                    if (t === "CLEAR") notice("All cached data cleared.");
+                    llqaClearLocal(); // v93: it said "cleared" and did nothing
                   },
                   style: {
                     background: c.warnBg,
@@ -4656,179 +2449,6 @@ const SettingsMod = ({
           ),
         ),
     ),
-    modal &&
-      modal.type === "inviteUser" &&
-      React.createElement(
-        "div",
-        {
-          style: {
-            position: "fixed",
-            inset: 0,
-            zIndex: 1000,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            background: "rgba(0,0,0,.65)",
-            backdropFilter: "blur(4px)",
-          },
-        },
-        React.createElement(
-          "div",
-          {
-            style: {
-              background: c.bgCard,
-              backdropFilter: "blur(16px)",
-              boxShadow: c.shadow3d,
-              border: "1px solid " + c.border,
-              borderRadius: 14,
-              padding: 24,
-              width: 440,
-            },
-          },
-          React.createElement(
-            "div",
-            {
-              style: {
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                marginBottom: 14,
-              },
-            },
-            React.createElement(
-              "h3",
-              {
-                style: {
-                  color: c.text,
-                  fontSize: 16,
-                  margin: 0,
-                },
-              },
-              "Invite Team Member",
-            ),
-            React.createElement(
-              "button",
-              {
-                onClick: () => setModal(null),
-                style: {
-                  background: "none",
-                  border: "none",
-                  cursor: "pointer",
-                  color: c.textSec,
-                },
-              },
-              React.createElement(X, {
-                size: 18,
-              }),
-            ),
-          ),
-          React.createElement(Inp, {
-            label: "Full Name *",
-            value: form.name || "",
-            onChange: (v) =>
-              setForm({
-                ...form,
-                name: v,
-              }),
-            placeholder: "e.g. Ahmed Khan",
-          }),
-          React.createElement(Inp, {
-            label: "Email *",
-            value: form.email || "",
-            onChange: (v) =>
-              setForm({
-                ...form,
-                email: v,
-              }),
-            placeholder: "user@letslearnquran.net",
-          }),
-          React.createElement(Inp, {
-            label: "Role *",
-            value: form.role || "",
-            onChange: (v) =>
-              setForm({
-                ...form,
-                role: v,
-              }),
-            options: ["Admin", "Manager", "Team Lead", "Teacher", "Accountant"],
-          }),
-          React.createElement(
-            "div",
-            {
-              style: {
-                background: c.accentBg,
-                borderRadius: 8,
-                padding: "8px 12px",
-                marginBottom: 10,
-                color: c.accent,
-                fontSize: 10,
-              },
-            },
-            "Invitation email will be sent with temporary password",
-          ),
-          React.createElement(
-            "div",
-            {
-              style: {
-                display: "flex",
-                justifyContent: "flex-end",
-                gap: 8,
-              },
-            },
-            React.createElement(
-              Btn,
-              {
-                variant: "outline",
-                onClick: () => setModal(null),
-              },
-              "Cancel",
-            ),
-            React.createElement(
-              Btn,
-              {
-                onClick: () => {
-                  if (!form.name || !form.email || !form.role) {
-                    alert("Name, Email, and Role are required.");
-                    return;
-                  }
-                  const newId = Math.max(0, ...users.map((u) => u.id)) + 1;
-                  const initial =
-                    String(form.name).trim().charAt(0).toUpperCase() || "?";
-                  const newUser = {
-                    id: newId,
-                    name: form.name.trim(),
-                    email: form.email.trim(),
-                    role: form.role,
-                    status: "invited",
-                    lastLogin: "Pending",
-                    avatar: initial,
-                  };
-                  setUsers([...users, newUser]);
-                  if (form.role === "Team Lead") {
-                    const tlId =
-                      Math.max(0, ...(teamLeads || []).map((t) => t.id)) + 1;
-                    setTeamLeads([
-                      ...(teamLeads || []),
-                      {
-                        id: tlId,
-                        name: form.name.trim(),
-                        email: form.email.trim(),
-                        phone: "",
-                        group: "Other",
-                        createdAt: todayPK(),
-                      },
-                    ]);
-                  }
-                  setForm({});
-                  setModal(null);
-                },
-                icon: UserPlus,
-              },
-              "Send Invite",
-            ),
-          ),
-        ),
-      ),
     modal &&
       modal.type === "addTeamLead" &&
       React.createElement(
@@ -4884,6 +2504,7 @@ const SettingsMod = ({
             React.createElement(
               "button",
               {
+                title: "Close",
                 onClick: () => {
                   setForm({});
                   setModal(null);
@@ -4990,18 +2611,15 @@ const SettingsMod = ({
                     alert("Name is required.");
                     return;
                   }
-                  const trimmed = String(form.name).trim();
-                  const exists = (teamLeads || []).some(
-                    (t) => t.name.toLowerCase() === trimmed.toLowerCase(),
-                  );
+                  const trimmed = llqaClean(form.name);
+                  const exists = (teamLeads || []).some((t) => llqaNameKey(t.name) === llqaNameKey(trimmed)); // v93: spaces and capitals too
                   if (exists) {
                     alert("A team lead with this name already exists.");
                     return;
                   }
-                  const newId =
-                    Math.max(0, ...(teamLeads || []).map((t) => t.id)) + 1;
-                  setTeamLeads([
-                    ...(teamLeads || []),
+                  const newId = Date.now(); // v93
+                  setTeamLeads((prev) => [
+                    ...(prev || []),
                     {
                       id: newId,
                       name: trimmed,
@@ -5076,6 +2694,7 @@ const SettingsMod = ({
             React.createElement(
               "button",
               {
+                title: "Close",
                 onClick: () => {
                   setForm({});
                   setModal(null);
@@ -5150,7 +2769,7 @@ const SettingsMod = ({
                 lineHeight: 1.5,
               },
             },
-            llqaLabel("⚠ Renaming this team lead will NOT auto-update teachers already assigned. To rename safely, add the new name first, reassign teachers, then remove the old."),
+            llqaLabel("ℹ A new name goes to their teachers, class moves and sign-in by itself (the password stays the same)."), // v93: they do follow
           ),
           React.createElement(
             "div",
@@ -5180,14 +2799,18 @@ const SettingsMod = ({
                     alert("Name is required.");
                     return;
                   }
+                  if ((teamLeads || []).some((t) => t.id !== form.id && llqaNameKey(t.name) === llqaNameKey(form.name))) {
+                    alert("A team lead with this name already exists."); // v93: two leads with one name share teachers
+                    return;
+                  }
                   (() => {
                     const oldTL = (teamLeads || []).find(
                       (t) => t.id === form.id,
                     );
-                    const newName = String(form.name).trim();
+                    const newName = llqaClean(form.name);
                     const oldName = oldTL ? oldTL.name : "";
-                    setTeamLeads(
-                      (teamLeads || []).map((t) =>
+                    setTeamLeads((prev) =>
+                      (prev || []).map((t) =>
                         t.id === form.id
                           ? {
                               ...t,
@@ -5344,7 +2967,7 @@ const SettingsMod = ({
             React.createElement(
               "li",
               null,
-              "Existing teachers assigned to them will keep their assignment label, but you should reassign them manually",
+              "Move their teachers to the “ALL” group (no team lead) until you choose a new one (HR → Teachers), and switch off their sign-in", // v93: what it does
             ),
           ),
           React.createElement(
@@ -5372,21 +2995,11 @@ const SettingsMod = ({
                   const tl = modal.data;
                   (() => {
                     const removedName = tl.name;
-                    setTeamLeads(
-                      (teamLeads || []).filter((t) => t.id !== tl.id),
-                    );
+                    setTeamLeads((prev) => (prev || []).filter((t) => t.id !== tl.id));
                     if (removedName) {
                       if (setTeachers && teachers) {
-                        setTeachers(
-                          teachers.map((t) =>
-                            t.teamLead === removedName
-                              ? {
-                                  ...t,
-                                  teamLead: "",
-                                }
-                              : t,
-                          ),
-                        );
+                        // v93: to the "ALL" group, as the page says (they were left without any, and Edit Teacher then refused to save)
+                        setTeachers((prev) => (prev || []).map((t) => (t && t.teamLead === removedName ? { ...t, teamLead: "ALL" } : t)));
                       }
                       if (setShifts && shifts) {
                         setShifts(
@@ -5405,163 +3018,6 @@ const SettingsMod = ({
                 icon: Trash2,
               },
               "Yes, Remove",
-            ),
-          ),
-        ),
-      ),
-    modal &&
-      modal.type === "editUser" &&
-      React.createElement(
-        "div",
-        {
-          style: {
-            position: "fixed",
-            inset: 0,
-            zIndex: 1001,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            background: "rgba(0,0,0,.55)",
-            backdropFilter: "blur(6px)",
-          },
-        },
-        React.createElement(
-          "div",
-          {
-            style: {
-              background: c.bgCard,
-              border: "1px solid " + c.border,
-              borderRadius: 12,
-              padding: 22,
-              width: 440,
-              maxHeight: "90vh",
-              overflowY: "auto",
-            },
-          },
-          React.createElement(
-            "div",
-            {
-              style: {
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                marginBottom: 12,
-              },
-            },
-            React.createElement(
-              "h3",
-              {
-                style: {
-                  color: c.text,
-                  fontSize: 15,
-                  margin: 0,
-                },
-              },
-              "Edit User",
-            ),
-            React.createElement(
-              "button",
-              {
-                onClick: () => setModal(null),
-                style: {
-                  background: "none",
-                  border: "none",
-                  cursor: "pointer",
-                  color: c.textSec,
-                },
-              },
-              React.createElement(X, {
-                size: 18,
-              }),
-            ),
-          ),
-          React.createElement(Inp, {
-            label: "Name",
-            value: form.name || "",
-            onChange: (v) =>
-              setForm({
-                ...form,
-                name: v,
-              }),
-          }),
-          React.createElement(Inp, {
-            label: "Email",
-            value: form.email || "",
-            onChange: (v) =>
-              setForm({
-                ...form,
-                email: v,
-              }),
-            type: "email",
-          }),
-          React.createElement(Inp, {
-            label: "Role",
-            value: form.role || "",
-            onChange: (v) =>
-              setForm({
-                ...form,
-                role: v,
-              }),
-            options: [
-              "Super Admin",
-              "Manager",
-              "Team Lead",
-              "Teacher",
-              "Accountant",
-              "Viewer",
-            ],
-          }),
-          React.createElement(Inp, {
-            label: "Status",
-            value: form.status || "active",
-            onChange: (v) =>
-              setForm({
-                ...form,
-                status: v,
-              }),
-            options: ["active", "inactive", "suspended"],
-          }),
-          React.createElement(
-            "div",
-            {
-              style: {
-                display: "flex",
-                justifyContent: "flex-end",
-                gap: 8,
-                marginTop: 14,
-              },
-            },
-            React.createElement(
-              Btn,
-              {
-                variant: "outline",
-                onClick: () => setModal(null),
-              },
-              "Cancel",
-            ),
-            React.createElement(
-              Btn,
-              {
-                icon: Check,
-                onClick: () => {
-                  setUsers(
-                    users.map((u) =>
-                      u.id === form.id
-                        ? {
-                            ...u,
-                            name: form.name,
-                            email: form.email,
-                            role: form.role,
-                            status: form.status,
-                          }
-                        : u,
-                    ),
-                  );
-                  setModal(null);
-                  notice("User updated.");
-                },
-              },
-              "Save",
             ),
           ),
         ),
@@ -5619,6 +3075,7 @@ const SettingsMod = ({
             React.createElement(
               "button",
               {
+                title: "Close",
                 onClick: () => setModal(null),
                 style: {
                   background: "none",
@@ -5749,12 +3206,19 @@ const SettingsMod = ({
                     notice("Role name is required.");
                     return;
                   }
-                  const trimmedName = String(form.roleName).trim();
+                  const trimmedName = llqaClean(form.roleName);
                   const editingId = form._editingId;
+                  // v93: checked when a role is edited too (two roles with one name: the sign-ins find the wrong one)
+                  const twin = rolesList.find((r) => r.id !== editingId && llqaNameKey(r.name) === llqaNameKey(trimmedName));
+                  if (twin) {
+                    notice('A role named "' + twin.name + '" already exists. Pick a different name.');
+                    return;
+                  }
                   if (editingId) {
+                    const old = rolesList.find((r) => r.id === editingId);
                     if (setCustomRoles)
-                      setCustomRoles(
-                        rolesList.map((r) =>
+                      setCustomRoles((prev) =>
+                        (prev || []).map((r) =>
                           r.id === editingId
                             ? {
                                 ...r,
@@ -5766,29 +3230,16 @@ const SettingsMod = ({
                             : r,
                         ),
                       );
+                    if (old && old.name !== trimmedName) llqaRoleRenamed(old.name, trimmedName); // v93: their people keep signing in
                     notice('Role "' + trimmedName + '" updated.');
                   } else {
-                    const exists = rolesList.find(
-                      (r) =>
-                        (r.name || "").trim().toLowerCase() ===
-                        trimmedName.toLowerCase(),
-                    );
-                    if (exists) {
-                      notice(
-                        'A role named "' +
-                          trimmedName +
-                          '" already exists. Pick a different name.',
-                      );
-                      return;
-                    }
-                    const newId =
-                      Math.max(0, ...rolesList.map((r) => r.id || 0)) + 1;
+                    const newId = Date.now(); // v93: two computers never give the same number
                     const permCount = Object.values(
                       form.permissions || {},
                     ).filter(Boolean).length;
                     if (setCustomRoles)
-                      setCustomRoles([
-                        ...rolesList,
+                      setCustomRoles((prev) => [
+                        ...(prev || []),
                         {
                           id: newId,
                           name: trimmedName,
@@ -5813,433 +3264,6 @@ const SettingsMod = ({
                 },
               },
               form._editingId ? "Save Changes" : "Create Role",
-            ),
-          ),
-        ),
-      ),
-    modal &&
-      modal.type === "editTemplate" &&
-      React.createElement(
-        "div",
-        {
-          style: {
-            position: "fixed",
-            inset: 0,
-            zIndex: 1001,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            background: "rgba(0,0,0,.55)",
-            backdropFilter: "blur(6px)",
-          },
-        },
-        React.createElement(
-          "div",
-          {
-            style: {
-              background: c.bgCard,
-              border: "1px solid " + c.border,
-              borderRadius: 12,
-              padding: 22,
-              width: 560,
-              maxHeight: "90vh",
-              overflowY: "auto",
-            },
-          },
-          React.createElement(
-            "div",
-            {
-              style: {
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                marginBottom: 12,
-              },
-            },
-            React.createElement(
-              "h3",
-              {
-                style: {
-                  color: c.text,
-                  fontSize: 15,
-                  margin: 0,
-                },
-              },
-              "Edit Email Template - " + (form.templateName || ""),
-            ),
-            React.createElement(
-              "button",
-              {
-                onClick: () => setModal(null),
-                style: {
-                  background: "none",
-                  border: "none",
-                  cursor: "pointer",
-                  color: c.textSec,
-                },
-              },
-              React.createElement(X, {
-                size: 18,
-              }),
-            ),
-          ),
-          React.createElement(Inp, {
-            label: "Subject Line",
-            value: form.templateSubject || "",
-            onChange: (v) =>
-              setForm({
-                ...form,
-                templateSubject: v,
-              }),
-            placeholder: "e.g. Welcome to LLQA",
-          }),
-          React.createElement(
-            "div",
-            {
-              style: {
-                marginBottom: 12,
-              },
-            },
-            React.createElement(
-              "label",
-              {
-                style: {
-                  display: "block",
-                  color: c.textSec,
-                  fontSize: 10,
-                  marginBottom: 4,
-                  fontWeight: 600,
-                  textTransform: "uppercase",
-                  letterSpacing: 0.5,
-                },
-              },
-              "Body",
-            ),
-            React.createElement("textarea", {
-              value: form.templateBody || "",
-              onChange: (e) =>
-                setForm({
-                  ...form,
-                  templateBody: e.target.value,
-                }),
-              rows: 8,
-              style: {
-                width: "100%",
-                padding: "8px 10px",
-                background: c.bgInput,
-                border: "1px solid " + c.border,
-                borderRadius: 6,
-                color: c.text,
-                fontSize: 12,
-                fontFamily: "inherit",
-                resize: "vertical",
-                boxSizing: "border-box",
-              },
-            }),
-          ),
-          React.createElement(
-            "div",
-            {
-              style: {
-                color: c.textSec,
-                fontSize: 10,
-                marginBottom: 8,
-              },
-            },
-            "Available variables: {{name}}, {{email}}, {{course}}, {{teacher}}, {{date}}, {{amount}}",
-          ),
-          React.createElement(
-            "div",
-            {
-              style: {
-                display: "flex",
-                justifyContent: "flex-end",
-                gap: 8,
-              },
-            },
-            React.createElement(
-              Btn,
-              {
-                variant: "outline",
-                onClick: () => setModal(null),
-              },
-              "Cancel",
-            ),
-            React.createElement(
-              Btn,
-              {
-                icon: Check,
-                onClick: () => {
-                  notice('Template "' + form.templateName + '" saved.');
-                  setModal(null);
-                },
-              },
-              "Save Template",
-            ),
-          ),
-        ),
-      ),
-    modal &&
-      modal.type === "editPrice" &&
-      React.createElement(
-        "div",
-        {
-          style: {
-            position: "fixed",
-            inset: 0,
-            zIndex: 1001,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            background: "rgba(0,0,0,.55)",
-            backdropFilter: "blur(6px)",
-          },
-        },
-        React.createElement(
-          "div",
-          {
-            style: {
-              background: c.bgCard,
-              border: "1px solid " + c.border,
-              borderRadius: 12,
-              padding: 22,
-              width: 420,
-            },
-          },
-          React.createElement(
-            "div",
-            {
-              style: {
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                marginBottom: 12,
-              },
-            },
-            React.createElement(
-              "h3",
-              {
-                style: {
-                  color: c.text,
-                  fontSize: 15,
-                  margin: 0,
-                },
-              },
-              "Edit Course Price",
-            ),
-            React.createElement(
-              "button",
-              {
-                onClick: () => setModal(null),
-                style: {
-                  background: "none",
-                  border: "none",
-                  cursor: "pointer",
-                  color: c.textSec,
-                },
-              },
-              React.createElement(X, {
-                size: 18,
-              }),
-            ),
-          ),
-          React.createElement(Inp, {
-            label: "Course Name",
-            value: form.courseName || "",
-            onChange: (v) =>
-              setForm({
-                ...form,
-                courseName: v,
-              }),
-          }),
-          React.createElement(
-            "div",
-            {
-              style: {
-                display: "grid",
-                gridTemplateColumns: "1fr 1fr",
-                gap: "0 14px",
-              },
-            },
-            React.createElement(Inp, {
-              label: "Price (USD)",
-              value: form.price || "",
-              onChange: (v) =>
-                setForm({
-                  ...form,
-                  price: v,
-                }),
-              type: "number",
-            }),
-            React.createElement(Inp, {
-              label: "Frequency",
-              value: form.frequency || "Monthly",
-              onChange: (v) =>
-                setForm({
-                  ...form,
-                  frequency: v,
-                }),
-              options: [
-                "Monthly",
-                "Quarterly",
-                "Half-yearly",
-                "Yearly",
-                "Per Class",
-              ],
-            }),
-          ),
-          React.createElement(
-            "div",
-            {
-              style: {
-                display: "flex",
-                justifyContent: "flex-end",
-                gap: 8,
-                marginTop: 14,
-              },
-            },
-            React.createElement(
-              Btn,
-              {
-                variant: "outline",
-                onClick: () => setModal(null),
-              },
-              "Cancel",
-            ),
-            React.createElement(
-              Btn,
-              {
-                icon: Check,
-                onClick: () => {
-                  notice(
-                    'Price for "' +
-                      form.courseName +
-                      '" updated to $' +
-                      form.price +
-                      " " +
-                      form.frequency +
-                      ".",
-                  );
-                  setModal(null);
-                },
-              },
-              "Save",
-            ),
-          ),
-        ),
-      ),
-    modal &&
-      modal.type === "editLocalPayment" &&
-      React.createElement(
-        "div",
-        {
-          style: {
-            position: "fixed",
-            inset: 0,
-            zIndex: 1001,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            background: "rgba(0,0,0,.55)",
-            backdropFilter: "blur(6px)",
-          },
-        },
-        React.createElement(
-          "div",
-          {
-            style: {
-              background: c.bgCard,
-              border: "1px solid " + c.border,
-              borderRadius: 12,
-              padding: 22,
-              width: 420,
-            },
-          },
-          React.createElement(
-            "div",
-            {
-              style: {
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                marginBottom: 12,
-              },
-            },
-            React.createElement(
-              "h3",
-              {
-                style: {
-                  color: c.text,
-                  fontSize: 15,
-                  margin: 0,
-                },
-              },
-              "Edit " + (form.methodName || "Payment Method"),
-            ),
-            React.createElement(
-              "button",
-              {
-                onClick: () => setModal(null),
-                style: {
-                  background: "none",
-                  border: "none",
-                  cursor: "pointer",
-                  color: c.textSec,
-                },
-              },
-              React.createElement(X, {
-                size: 18,
-              }),
-            ),
-          ),
-          React.createElement(Inp, {
-            label: "Account Title",
-            value: form.accountTitle || "",
-            onChange: (v) =>
-              setForm({
-                ...form,
-                accountTitle: v,
-              }),
-            placeholder: "e.g. Mohsin Sajjad",
-          }),
-          React.createElement(Inp, {
-            label: "Account / Mobile Number",
-            value: form.accountNumber || "",
-            onChange: (v) =>
-              setForm({
-                ...form,
-                accountNumber: v,
-              }),
-            placeholder: "e.g. 03124567890",
-          }),
-          React.createElement(
-            "div",
-            {
-              style: {
-                display: "flex",
-                justifyContent: "flex-end",
-                gap: 8,
-                marginTop: 14,
-              },
-            },
-            React.createElement(
-              Btn,
-              {
-                variant: "outline",
-                onClick: () => setModal(null),
-              },
-              "Cancel",
-            ),
-            React.createElement(
-              Btn,
-              {
-                icon: Check,
-                onClick: () => {
-                  notice(form.methodName + " account updated.");
-                  setModal(null);
-                },
-              },
-              "Save",
             ),
           ),
         ),
@@ -6295,6 +3319,7 @@ const SettingsMod = ({
             React.createElement(
               "button",
               {
+                title: "Close",
                 onClick: () => setModal(null),
                 style: {
                   background: "none",
@@ -6339,14 +3364,14 @@ const SettingsMod = ({
             }),
           ),
           React.createElement(Inp, {
-            label: "Status",
-            value: form.status || "all",
+            label: "Who",
+            value: form.who || "Everyone",
             onChange: (v) =>
               setForm({
                 ...form,
-                status: v,
+                who: v,
               }),
-            options: ["all", "success", "failed", "blocked"],
+            options: ["Everyone", ...LLQA_LOG_WHO],
           }),
           React.createElement(
             "div",
@@ -6371,626 +3396,11 @@ const SettingsMod = ({
               {
                 icon: Check,
                 onClick: () => {
-                  notice(
-                    "Filter applied: " +
-                      (form.fromDate || "any") +
-                      " to " +
-                      (form.toDate || "any") +
-                      ", status=" +
-                      form.status,
-                  );
+                  setLogF({ from: form.fromDate || "", to: form.toDate || "", who: form.who || "Everyone" }); // v93: it only said "applied"
                   setModal(null);
                 },
               },
               "Apply Filter",
-            ),
-          ),
-        ),
-      ),
-    modal &&
-      modal.type === "configureIntegration" &&
-      React.createElement(
-        "div",
-        {
-          style: {
-            position: "fixed",
-            inset: 0,
-            zIndex: 1001,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            background: "rgba(0,0,0,.55)",
-            backdropFilter: "blur(6px)",
-          },
-        },
-        React.createElement(
-          "div",
-          {
-            style: {
-              background: c.bgCard,
-              border: "1px solid " + c.border,
-              borderRadius: 12,
-              padding: 22,
-              width: 440,
-            },
-          },
-          React.createElement(
-            "div",
-            {
-              style: {
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                marginBottom: 12,
-              },
-            },
-            React.createElement(
-              "h3",
-              {
-                style: {
-                  color: c.text,
-                  fontSize: 15,
-                  margin: 0,
-                },
-              },
-              "Configure " +
-                ((modal.data && modal.data.name) ||
-                  form.serviceName ||
-                  "Integration"),
-            ),
-            React.createElement(
-              "button",
-              {
-                onClick: () => setModal(null),
-                style: {
-                  background: "none",
-                  border: "none",
-                  cursor: "pointer",
-                  color: c.textSec,
-                },
-              },
-              React.createElement(X, {
-                size: 18,
-              }),
-            ),
-          ),
-          React.createElement(Inp, {
-            label: "Client ID / API Key",
-            value: form.clientId || "",
-            onChange: (v) =>
-              setForm({
-                ...form,
-                clientId: v,
-              }),
-            placeholder: "Paste your client ID here",
-          }),
-          React.createElement(Inp, {
-            label: "Client Secret",
-            value: form.clientSecret || "",
-            onChange: (v) =>
-              setForm({
-                ...form,
-                clientSecret: v,
-              }),
-            type: "password",
-            placeholder: "Paste your secret here",
-          }),
-          React.createElement(
-            "div",
-            {
-              style: {
-                background: c.bgDeep,
-                padding: 10,
-                borderRadius: 6,
-                fontSize: 10,
-                color: c.textSec,
-                marginBottom: 6,
-              },
-            },
-            llqaLabel("\u2139\uFE0F Get these from your " +
-              ((modal.data && modal.data.name) || "") +
-              " account settings."),
-          ),
-          React.createElement(
-            "div",
-            {
-              style: {
-                display: "flex",
-                justifyContent: "flex-end",
-                gap: 8,
-                marginTop: 10,
-              },
-            },
-            React.createElement(
-              Btn,
-              {
-                variant: "outline",
-                onClick: () => setModal(null),
-              },
-              "Cancel",
-            ),
-            React.createElement(
-              Btn,
-              {
-                icon: Check,
-                onClick: () => {
-                  notice(
-                    ((modal.data && modal.data.name) || "Integration") +
-                      " configured.",
-                  );
-                  setModal(null);
-                },
-              },
-              "Save",
-            ),
-          ),
-        ),
-      ),
-    modal &&
-      modal.type === "addHoliday" &&
-      React.createElement(
-        "div",
-        {
-          style: {
-            position: "fixed",
-            inset: 0,
-            zIndex: 1001,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            background: "rgba(0,0,0,.55)",
-            backdropFilter: "blur(6px)",
-          },
-        },
-        React.createElement(
-          "div",
-          {
-            style: {
-              background: c.bgCard,
-              border: "1px solid " + c.border,
-              borderRadius: 12,
-              padding: 22,
-              width: 420,
-            },
-          },
-          React.createElement(
-            "div",
-            {
-              style: {
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                marginBottom: 12,
-              },
-            },
-            React.createElement(
-              "h3",
-              {
-                style: {
-                  color: c.text,
-                  fontSize: 15,
-                  margin: 0,
-                },
-              },
-              "Add Holiday",
-            ),
-            React.createElement(
-              "button",
-              {
-                onClick: () => setModal(null),
-                style: {
-                  background: "none",
-                  border: "none",
-                  cursor: "pointer",
-                  color: c.textSec,
-                },
-              },
-              React.createElement(X, {
-                size: 18,
-              }),
-            ),
-          ),
-          React.createElement(Inp, {
-            label: "Holiday Name *",
-            value: form.holidayName || "",
-            onChange: (v) =>
-              setForm({
-                ...form,
-                holidayName: v,
-              }),
-            placeholder: "e.g. Eid-ul-Fitr",
-          }),
-          React.createElement(
-            "div",
-            {
-              style: {
-                display: "grid",
-                gridTemplateColumns: "1fr 1fr",
-                gap: "0 14px",
-              },
-            },
-            React.createElement(Inp, {
-              label: "Date *",
-              value: form.holidayDate || "",
-              onChange: (v) =>
-                setForm({
-                  ...form,
-                  holidayDate: v,
-                }),
-              type: "date",
-            }),
-            React.createElement(Inp, {
-              label: "Type",
-              value: form.holidayType || "Public",
-              onChange: (v) =>
-                setForm({
-                  ...form,
-                  holidayType: v,
-                }),
-              options: ["Public", "Religious", "Academy", "Optional"],
-            }),
-          ),
-          React.createElement(
-            "div",
-            {
-              style: {
-                display: "flex",
-                justifyContent: "flex-end",
-                gap: 8,
-                marginTop: 14,
-              },
-            },
-            React.createElement(
-              Btn,
-              {
-                variant: "outline",
-                onClick: () => setModal(null),
-              },
-              "Cancel",
-            ),
-            React.createElement(
-              Btn,
-              {
-                icon: Check,
-                onClick: () => {
-                  if (!form.holidayName || !form.holidayDate) {
-                    notice("Name and date are required.");
-                    return;
-                  }
-                  notice(
-                    'Holiday "' +
-                      form.holidayName +
-                      '" added on ' +
-                      form.holidayDate +
-                      ".",
-                  );
-                  setModal(null);
-                },
-              },
-              "Add",
-            ),
-          ),
-        ),
-      ),
-    modal &&
-      (modal.type === "editAutomation" || modal.type === "newAutomation") &&
-      React.createElement(
-        "div",
-        {
-          style: {
-            position: "fixed",
-            inset: 0,
-            zIndex: 1001,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            background: "rgba(0,0,0,.55)",
-            backdropFilter: "blur(6px)",
-          },
-        },
-        React.createElement(
-          "div",
-          {
-            style: {
-              background: c.bgCard,
-              border: "1px solid " + c.border,
-              borderRadius: 12,
-              padding: 22,
-              width: 480,
-              maxHeight: "90vh",
-              overflowY: "auto",
-            },
-          },
-          React.createElement(
-            "div",
-            {
-              style: {
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                marginBottom: 12,
-              },
-            },
-            React.createElement(
-              "h3",
-              {
-                style: {
-                  color: c.text,
-                  fontSize: 15,
-                  margin: 0,
-                },
-              },
-              modal.type === "newAutomation"
-                ? "New Automation Rule"
-                : "Edit Automation",
-            ),
-            React.createElement(
-              "button",
-              {
-                onClick: () => setModal(null),
-                style: {
-                  background: "none",
-                  border: "none",
-                  cursor: "pointer",
-                  color: c.textSec,
-                },
-              },
-              React.createElement(X, {
-                size: 18,
-              }),
-            ),
-          ),
-          React.createElement(Inp, {
-            label: "Automation Name *",
-            value: form.automationName || "",
-            onChange: (v) =>
-              setForm({
-                ...form,
-                automationName: v,
-              }),
-            placeholder: "e.g. Auto-send fee reminder",
-          }),
-          React.createElement(Inp, {
-            label: "Trigger",
-            value: form.trigger || "",
-            onChange: (v) =>
-              setForm({
-                ...form,
-                trigger: v,
-              }),
-            options: [
-              "Fee overdue",
-              "Student enrolled",
-              "Class missed",
-              "Leave approved",
-              "Daily at 8 AM",
-              "Monthly summary",
-              "Salary day",
-            ],
-          }),
-          React.createElement(Inp, {
-            label: "Action",
-            value: form.action || "",
-            onChange: (v) =>
-              setForm({
-                ...form,
-                action: v,
-              }),
-            options: [
-              "Send email",
-              "Send SMS",
-              "Send WhatsApp",
-              "Create task",
-              "Notify admin",
-              "Export report",
-            ],
-          }),
-          React.createElement(
-            "div",
-            {
-              style: {
-                background: c.bgDeep,
-                padding: 10,
-                borderRadius: 6,
-                fontSize: 10,
-                color: c.textSec,
-                marginBottom: 6,
-              },
-            },
-            llqaLabel("\u26A1 Rule will run automatically when the trigger condition is met."),
-          ),
-          React.createElement(
-            "div",
-            {
-              style: {
-                display: "flex",
-                justifyContent: "flex-end",
-                gap: 8,
-                marginTop: 10,
-              },
-            },
-            React.createElement(
-              Btn,
-              {
-                variant: "outline",
-                onClick: () => setModal(null),
-              },
-              "Cancel",
-            ),
-            React.createElement(
-              Btn,
-              {
-                icon: Check,
-                onClick: () => {
-                  if (!form.automationName) {
-                    notice("Automation name is required.");
-                    return;
-                  }
-                  notice(
-                    'Automation "' +
-                      form.automationName +
-                      '" saved. Trigger: ' +
-                      form.trigger +
-                      ", Action: " +
-                      form.action,
-                  );
-                  setModal(null);
-                },
-              },
-              "Save",
-            ),
-          ),
-        ),
-      ),
-    modal &&
-      (modal.type === "configureGateway" || modal.type === "connectGateway") &&
-      React.createElement(
-        "div",
-        {
-          style: {
-            position: "fixed",
-            inset: 0,
-            zIndex: 1001,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            background: "rgba(0,0,0,.55)",
-            backdropFilter: "blur(6px)",
-          },
-        },
-        React.createElement(
-          "div",
-          {
-            style: {
-              background: c.bgCard,
-              border: "1px solid " + c.border,
-              borderRadius: 12,
-              padding: 22,
-              width: 440,
-            },
-          },
-          React.createElement(
-            "div",
-            {
-              style: {
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                marginBottom: 12,
-              },
-            },
-            React.createElement(
-              "h3",
-              {
-                style: {
-                  color: c.text,
-                  fontSize: 15,
-                  margin: 0,
-                },
-              },
-              (modal.type === "connectGateway" ? "Connect " : "Configure ") +
-                (form.gateway || "Payment Gateway"),
-            ),
-            React.createElement(
-              "button",
-              {
-                onClick: () => setModal(null),
-                style: {
-                  background: "none",
-                  border: "none",
-                  cursor: "pointer",
-                  color: c.textSec,
-                },
-              },
-              React.createElement(X, {
-                size: 18,
-              }),
-            ),
-          ),
-          React.createElement(Inp, {
-            label: "API Key",
-            value: form.apiKey || "",
-            onChange: (v) =>
-              setForm({
-                ...form,
-                apiKey: v,
-              }),
-            placeholder: "pk_live_...",
-          }),
-          React.createElement(Inp, {
-            label: "Secret Key",
-            value: form.secretKey || "",
-            onChange: (v) =>
-              setForm({
-                ...form,
-                secretKey: v,
-              }),
-            type: "password",
-            placeholder: "sk_live_...",
-          }),
-          React.createElement(Inp, {
-            label: "Mode",
-            value: form.mode || "test",
-            onChange: (v) =>
-              setForm({
-                ...form,
-                mode: v,
-              }),
-            options: ["test", "live"],
-          }),
-          React.createElement(
-            "div",
-            {
-              style: {
-                background: form.mode === "live" ? c.warnBg : c.bgDeep,
-                padding: 10,
-                borderRadius: 6,
-                fontSize: 10,
-                color: form.mode === "live" ? c.warn : c.textSec,
-                marginBottom: 6,
-              },
-            },
-            form.mode === "live"
-              ? llqaLabel("\u26A0 LIVE mode - real money will be processed")
-              : llqaLabel("\u2139\uFE0F TEST mode - no real charges"),
-          ),
-          React.createElement(
-            "div",
-            {
-              style: {
-                display: "flex",
-                justifyContent: "flex-end",
-                gap: 8,
-                marginTop: 10,
-              },
-            },
-            React.createElement(
-              Btn,
-              {
-                variant: "outline",
-                onClick: () => setModal(null),
-              },
-              "Cancel",
-            ),
-            React.createElement(
-              Btn,
-              {
-                icon: Check,
-                onClick: () => {
-                  notice(
-                    form.gateway +
-                      " " +
-                      (modal.type === "connectGateway"
-                        ? "connected"
-                        : "updated") +
-                      " in " +
-                      form.mode +
-                      " mode.",
-                  );
-                  setModal(null);
-                },
-              },
-              modal.type === "connectGateway" ? "Connect" : "Save",
             ),
           ),
         ),
@@ -7433,13 +3843,13 @@ const SettingsMod = ({
               {
                 icon: Check,
                 onClick: () => {
-                  setSettings({
-                    ...settings,
+                  setAppSettings((prev) => ({
+                    ...(prev || {}),
                     logoDataUrl: form.tempLogoUrl,
                     logoFileName: form.tempLogoFile,
                     logoFit: form.logoFit || "contain",
                     logoBg: form.logoBg || "#4a7aff",
-                  });
+                  }));
                   setModal(null);
                 },
               },

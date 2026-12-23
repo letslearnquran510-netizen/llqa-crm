@@ -349,6 +349,7 @@ const PayslipModal = ({ t, onClose, selectedMonth, appSettings }) => {
           React.createElement(
             "button",
             {
+              title: "Close",
               onClick: onClose,
               style: {
                 background: c.bgDeep,

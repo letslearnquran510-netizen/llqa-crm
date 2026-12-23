@@ -2045,8 +2045,7 @@ const PayrollMod = ({
                         color: c.textSec,
                       },
                     },
-                    y.months,
-                    " months",
+                    llqaMany(y.months, "month"),
                   ),
                   React.createElement(
                     "td",

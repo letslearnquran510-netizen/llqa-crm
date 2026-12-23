@@ -161,7 +161,12 @@ const llqaProcSet = (p, patch, what) => {
   ctx.setProcPurchases((prev) => (prev || []).map((x) => (x && x.id === p.id ? { ...x, ...patch, log: llqaProcLog(x, what) } : x)));
   return true;
 };
-const llqaProcApprove = (p) => {
+// v93: the order as it is now — two offices with the same window open received it twice (stock and bill doubled)
+const llqaPoNow = (p) => (p && ((LLQAApp.ctx || {}).procPurchases || []).find((x) => x && x.id === p.id)) || null;
+const LLQA_PO_GONE = "This order was deleted on another computer.";
+const llqaProcApprove = (p0) => {
+  const p = llqaPoNow(p0);
+  if (!p) return { ok: false, why: LLQA_PO_GONE };
   const ok = llqaProcCanApprove(p);
   if (!ok.ok) return ok;
   llqaProcSet(p, { status: "Approved", approvedBy: llqaPayActor(), approvedAt: new Date().toISOString() }, "approved" + (ok.over ? " (over the month's budget)" : ""));
@@ -170,10 +175,13 @@ const llqaProcApprove = (p) => {
 const llqaProcApCat = (cat) => (cat === "IT Equipment" || cat === "Furniture" ? "Equipment" : cat === "Software License" ? "Software/SaaS" : "Supplies");
 const llqaProcBill = (p) => (p && p.billId != null ? ((LLQAApp.ctx || {}).apLiabilities || []).find((x) => x && x.id === p.billId) || null : null);
 // received: stock up (average cost), the bill in Accounts Payable, the rest kept on order — { ok, why, bill, rest }
-const llqaProcReceive = (p, got, opt) => {
+const llqaProcReceive = (p0, got, opt) => {
   const o = opt || {};
   const ctx = LLQAApp.ctx;
-  if (!p || !["Approved", "Ordered", "Shipped"].includes(p.status)) return { ok: false, why: "Only an approved, ordered or shipped order is received." };
+  const p = llqaPoNow(p0);
+  if (!p) return { ok: false, why: LLQA_PO_GONE };
+  if (p.status === "Received") return { ok: false, why: p.poNum + " was already received" + (p.receivedBy ? " by " + p.receivedBy : "") + (llqaIsDay(p.receivedDate) ? " on " + llqaDateLabel(p.receivedDate) : "") + "." };
+  if (!["Approved", "Ordered", "Shipped"].includes(p.status)) return { ok: false, why: "Only an approved, ordered or shipped order is received." };
   if (typeof ctx.setProcInventory !== "function" || typeof ctx.setProcPurchases !== "function") return { ok: false, why: "Stock can't be changed from here." };
   const R = o.rates || llqaFinRates();
   const day = llqaIsDay(o.date) ? o.date : todayPK();
@@ -261,9 +269,11 @@ const llqaProcReceive = (p, got, opt) => {
   return { ok: true, bill, rest };
 };
 // a receipt undone: back out of stock, the unpaid bill removed (kept in Finance's removed bills), the order back to Ordered
-const llqaProcUnreceive = (p) => {
+const llqaProcUnreceive = (p0) => {
   const ctx = LLQAApp.ctx;
-  if (!p || p.status !== "Received" || !Array.isArray(p.stocked)) return { ok: false, why: "Only an order received since v83 can be undone (an older one: correct the stock in Inventory)." };
+  const p = llqaPoNow(p0);
+  if (!p) return { ok: false, why: LLQA_PO_GONE };
+  if (p.status !== "Received" || !Array.isArray(p.stocked)) return { ok: false, why: "Only an order received since v83 can be undone (an older one: correct the stock in Inventory)." };
   const bill = llqaProcBill(p);
   if (bill && llqaApPaid(bill) > 0) return { ok: false, why: "Its bill has payments — undo them in Accounts Payable first." };
   const rest = p.restId != null ? (ctx.procPurchases || []).find((x) => x && x.id === p.restId) : null;
@@ -459,7 +469,7 @@ const llqaProcPrint = (p) => {
       (vd.address ? "<div class='muted'>" + escHTML(vd.address) + "</div>" : "") +
       "<table><thead><tr><th>Item</th><th style='text-align:right'>Quantity</th><th style='text-align:right'>Unit cost</th><th style='text-align:right'>Total</th></tr></thead><tbody>" + rows +
       "<tr><td colspan='3' style='text-align:right'><b>Total</b></td><td style='text-align:right'><b>" + escHTML(llqaAmt(total, p.currency || "PKR")) + "</b></td></tr></tbody></table>" +
-      (llqaPN(vd.terms) > 0 ? "<p>Payment: " + llqaPN(vd.terms) + " days after delivery.</p>" : "") +
+      (llqaPN(vd.terms) > 0 ? "<p>Payment: " + llqaMany(llqaPN(vd.terms), "day") + " after delivery.</p>" : "") +
       (p.notes ? "<p>" + escHTML(p.notes) + "</p>" : "") +
       "<p class='muted' style='margin-top:28px'>Asked for by " + escHTML(p.requestedBy || "—") + (p.approvedBy ? " · approved by " + escHTML(p.approvedBy) : "") + "</p>",
   );
@@ -550,6 +560,8 @@ const ProcurementMod = ({ procInventory, setProcInventory, procPurchases, setPro
   const giveForm = (it) => ({ it, pick: it ? it.id : "", mode: "give", who: "", other: "", dueBack: "", condition: (it && it.condition) || "Good", date: today });
   const openReceive = (p) => open("receive", { p, got: Object.fromEntries(llqaPoLines(p).map((l) => [l.id, String(llqaPN(l.qty))])), date: today, paidNow: false, method: "Cash", keepRest: true });
 
+  const poForm = (p) => ({ ...p, lines: llqaPoLines(p).map((l) => ({ ...l, itemId: l.itemId != null ? String(l.itemId) : "", qty: String(l.qty), unitCost: String(l.unitCost) })) });
+
   /* ---------- an order's buttons ---------- */
   const actions = (p) => {
     const b = [];
@@ -567,7 +579,7 @@ const ProcurementMod = ({ procInventory, setProcInventory, procPurchases, setPro
     if (LLQA_PO_OPEN.includes(p.status)) b.push(llqaMini("Cancel order", () => open("reason", { p, kind: "cancel", why: "" }), { key: "cx" }));
     if (p.status === "Rejected" || p.status === "Cancelled") b.push(llqaMini("Ask again", () => llqaProcSet(p, { status: "Requested", requestedBy: llqaPayActor(), requestedAt: new Date().toISOString(), approvedBy: "", approvedAt: "", rejectWhy: "" }, "asked for again"), { key: "ag" }));
     b.push(llqaMini("🖨 Print", () => llqaProcPrint(p), { key: "pr", title: "A printable purchase order" }));
-    if (p.status !== "Received") b.push(llqaMini("Edit", () => open("po", { ...p, lines: llqaPoLines(p).map((l) => ({ ...l, itemId: l.itemId != null ? String(l.itemId) : "", qty: String(l.qty), unitCost: String(l.unitCost) })) }), { key: "ed" }));
+    if (p.status !== "Received") b.push(llqaMini("Edit", () => open("po", llqaFormOpen(poForm(p))), { key: "ed" }));
     if (p.status === "Requested" || p.status === "Rejected" || p.status === "Cancelled" || (boss && p.status !== "Received")) b.push(llqaMini("Delete", () => open("delPo", { p }), { key: "dl", tone: "danger" }));
     return btnRow(b);
   };
@@ -606,7 +618,7 @@ const ProcurementMod = ({ procInventory, setProcInventory, procPurchases, setPro
         btnRow([
           llqaPN(it.onHand) > 0 && it.custodyStatus !== "Issued" ? llqaMini("Take out", () => open("take", { it, qty: "", who: "", why: "", date: today }), { key: "t", title: "Stock used or given out" }) : null,
           !it.custodyStatus || it.custodyStatus === "In Store" || it.custodyStatus === "Returned" ? llqaMini("Hand out", () => open("give", giveForm(it)), { key: "g", title: "Give this asset to someone" }) : null,
-          llqaMini("Edit", () => open("item", { ...it, was: llqaPN(it.onHand) }), { key: "e" }),
+          llqaMini("Edit", () => open("item", llqaFormOpen(it)), { key: "e" }),
           llqaMini("Delete", () => open("delItem", { it }), { key: "d", tone: "danger" }),
         ]),
         "a",
@@ -762,7 +774,7 @@ const ProcurementMod = ({ procInventory, setProcInventory, procPurchases, setPro
                 llqaTd(
                   btnRow([
                     it.custodyStatus === "Issued" ? llqaMini("↩ Returned", () => open("give", { it, mode: "return", condition: it.condition || "Good", date: today }), { key: "r", tone: "success" }) : llqaMini("Hand out", () => open("give", giveForm(it)), { key: "g" }),
-                    llqaMini("Edit", () => open("item", { ...it, was: llqaPN(it.onHand) }), { key: "e" }),
+                    llqaMini("Edit", () => open("item", llqaFormOpen(it)), { key: "e" }),
                   ]),
                   "a",
                 ),
@@ -794,9 +806,9 @@ const ProcurementMod = ({ procInventory, setProcInventory, procPurchases, setPro
             return React.createElement(
               "tr",
               { key: v.name },
-              rowTitle(v.name, v.unsaved ? "no details kept yet" : [v.category, s.lead != null ? "delivers in " + s.lead + " days on average" : ""].filter(Boolean).join(" · "), "n"),
+              rowTitle(v.name, v.unsaved ? "no details kept yet" : [v.category, s.lead != null ? "delivers in " + llqaMany(s.lead, "day") + " on average" : ""].filter(Boolean).join(" · "), "n"),
               llqaTd([v.contact || "—", v.phone || v.email ? llqaSmall([v.phone, v.email].filter(Boolean).join(" · "), null, "p") : null], "c"),
-              llqaTd(llqaPN(v.terms) > 0 ? llqaPN(v.terms) + " days" : "on delivery", "t"),
+              llqaTd(llqaPN(v.terms) > 0 ? llqaMany(llqaPN(v.terms), "day") : "on delivery", "t"),
               llqaTd(s.n + (s.open ? " (" + s.open + " open)" : ""), "o"),
               llqaTd(llqaPKR(s.spend), "s"),
               llqaTd(React.createElement("span", { style: { color: s.owed > 0 ? c.warn : c.textSec, fontWeight: 700 } }, llqaPKR(s.owed)), "w"),
@@ -857,7 +869,7 @@ const ProcurementMod = ({ procInventory, setProcInventory, procPurchases, setPro
                     .slice(0, 8)
                     .map((k) => {
                       const ld = llqaProcLead(pos, k);
-                      return React.createElement("tr", { key: k }, llqaTd(k, "v"), llqaTd(llqaPKR(bySup[k]), "s"), llqaTd(ld == null ? "—" : ld + " days", "d"));
+                      return React.createElement("tr", { key: k }, llqaTd(k, "v"), llqaTd(llqaPKR(bySup[k]), "s"), llqaTd(ld == null ? "—" : llqaMany(ld, "day"), "d"));
                     }),
                 ),
               )
@@ -911,21 +923,24 @@ const ProcurementMod = ({ procInventory, setProcInventory, procPurchases, setPro
     };
     const total = lines.reduce((a, l) => a + llqaPN(l.qty) * llqaPN(l.unitCost), 0);
     const save = (asOrder) => {
-      const vendor = String(f.vendor || "").trim();
+      const old = f.id ? pos.find((x) => x.id === f.id) || null : null;
+      if (f.id && !old) return setErr(LLQA_PO_GONE);
+      if (old && old.status === "Received") return setErr(old.poNum + " was received meanwhile, so it can't be changed.");
+      const g = llqaFormNow(f, old && poForm(old)); // v93
+      const vendor = String(g.vendor || "").trim();
       if (!vendor) return setErr("Choose or type the supplier.");
-      const ok = lines.filter((l) => String(l.item || "").trim() && llqaPN(l.qty) > 0);
+      const ok = (g.lines && g.lines.length ? g.lines : lines).filter((l) => String(l.item || "").trim() && llqaPN(l.qty) > 0);
       if (!ok.length) return setErr("Add at least one item with a quantity.");
-      if (f.id) {
-        const old = pos.find((x) => x.id === f.id) || f;
+      if (g.id) {
         const nl = ok.map((l, i) => ({ id: l.id || "l" + (i + 1) + "_" + Date.now().toString(36), itemId: l.itemId !== "" && l.itemId != null ? (inv.find((x) => String(x.id) === String(l.itemId)) || {}).id || l.itemId : null, item: String(l.item).trim(), unit: l.unit || "", qty: llqaPN(l.qty), unitCost: llqaPN(l.unitCost) }));
-        const after = { ...old, lines: nl, currency: f.currency || "PKR" };
+        const after = { ...old, lines: nl, currency: g.currency || "PKR" };
         // changed after approval by someone other than the Super Admin, for more: it waits for approval again
         const up = !boss && old.status !== "Requested" && old.status !== "Rejected" && old.status !== "Cancelled" && (llqaPoPKR(after, R) == null ? Infinity : llqaPoPKR(after, R)) > (llqaPoPKR(old, R) || 0);
-        llqaProcSet(old, { vendor, category: f.category || "Other", currency: f.currency || "PKR", date: llqaIsDay(f.date) ? f.date : old.date, notes: String(f.notes || "").trim(), lines: nl, item: null, qty: null, unitCost: null, ...(up ? { status: "Requested", approvedBy: "", approvedAt: "" } : {}) }, up ? "changed for more — waits for approval again" : "changed");
+        llqaProcSet(old, { vendor, category: g.category || "Other", currency: g.currency || "PKR", date: llqaIsDay(g.date) ? g.date : old.date, notes: String(g.notes || "").trim(), lines: nl, item: null, qty: null, unitCost: null, ...(up ? { status: "Requested", approvedBy: "", approvedAt: "" } : {}) }, up ? "changed for more — waits for approval again" : "changed");
         close();
         return llqaToast({ kind: "info", ttl: 5000, text: up ? "✓ Changed — the total went up, so it waits for approval again." : "✓ Order changed." });
       }
-      const p = llqaProcRequest({ ...f, vendor, lines: ok, status: asOrder ? "Ordered" : "Requested" });
+      const p = llqaProcRequest({ ...g, vendor, lines: ok, status: asOrder ? "Ordered" : "Requested" });
       if (!p) return setErr("The request could not be saved.");
       close();
       llqaToast({ kind: "info", ttl: 5000, text: p.status === "Ordered" ? "✓ " + p.poNum + " ordered." : "✓ " + p.poNum + " sent for approval." });
@@ -997,6 +1012,9 @@ const ProcurementMod = ({ procInventory, setProcInventory, procPurchases, setPro
         () => {
           const w = String(form.why || "").trim();
           if (!w) return setErr("Give the reason.");
+          const now = llqaPoNow(p);
+          if (!now) return setErr(LLQA_PO_GONE);
+          if (rej ? now.status !== "Requested" : !LLQA_PO_OPEN.includes(now.status)) return setErr(p.poNum + " is " + String(now.status).toLowerCase() + " now, so it can't be " + (rej ? "rejected." : "cancelled."));
           llqaProcSet(p, rej ? { status: "Rejected", rejectedBy: llqaPayActor(), rejectedAt: new Date().toISOString(), rejectWhy: w } : { status: "Cancelled", cancelledBy: llqaPayActor(), cancelledAt: new Date().toISOString(), rejectWhy: w }, (rej ? "rejected: " : "cancelled: ") + w);
           close();
         },
@@ -1013,7 +1031,7 @@ const ProcurementMod = ({ procInventory, setProcInventory, procPurchases, setPro
     const part = ls.some((l) => llqaPN(form.got[l.id]) < llqaPN(l.qty));
     modal = llqaShell(
       "📦 Receive " + p.poNum,
-      "What came is added to stock; its bill goes to Accounts Payable, due " + (terms ? "in " + terms + " days (" + (p.vendor || "the supplier") + "'s terms)" : "on the day (no payment terms kept for " + (p.vendor || "this supplier") + ")") + ".",
+      "What came is added to stock; its bill goes to Accounts Payable, due " + (terms ? "in " + llqaMany(terms, "day") + " (" + (p.vendor || "the supplier") + "'s terms)" : "on the day (no payment terms kept for " + (p.vendor || "this supplier") + ")") + ".",
       [
         ...ls.map((l) => React.createElement(Inp, { key: l.id, label: (l.item || "Item") + " — ordered " + llqaPN(l.qty) + " (" + llqaAmt(l.unitCost, p.currency || "PKR") + " each): received", type: "number", value: form.got[l.id], onChange: (v) => setForm({ ...form, got: { ...form.got, [l.id]: v } }) })),
         llqaV77Grid([
@@ -1050,6 +1068,7 @@ const ProcurementMod = ({ procInventory, setProcInventory, procPurchases, setPro
       foot(
         "Delete",
         () => {
+          if (isPo && (llqaPoNow(x) || {}).status === "Received") return setErr(x.poNum + " was received meanwhile: its stock and bill are kept with it. Undo the receipt first.");
           if (isPo) setProcPurchases((prev) => (prev || []).filter((p) => !(p && p.id === x.id)));
           else setProcInventory((prev) => (prev || []).filter((it) => !(it && it.id === x.id)));
           close();
@@ -1061,13 +1080,15 @@ const ProcurementMod = ({ procInventory, setProcInventory, procPurchases, setPro
   } else if (win === "item") {
     const f = form;
     const save = () => {
-      if (!String(f.name || "").trim()) return setErr("Give the item a name.");
-      const isNew = !(f.id != null && inv.some((x) => x.id === f.id));
-      const { was, ...rest } = f;
-      const rec = { ...rest, name: String(f.name).trim(), onHand: llqaPN(f.onHand), reorderPoint: llqaPN(f.reorderPoint), reorderQty: llqaPN(f.reorderQty), unitValue: llqaPN(f.unitValue), updated: today };
-      if (!isNew && llqaPN(was) !== rec.onHand) rec.moves = llqaProcMoves(rec, llqaR2(rec.onHand - llqaPN(was)), "count corrected from " + llqaPN(was) + " to " + rec.onHand);
+      const cur = f.id != null ? inv.find((x) => x.id === f.id) || null : null;
+      if (f.id != null && !cur) return setErr("This item was deleted on another computer. Nothing was saved.");
+      const g = llqaFormNow(f, cur); // v93: stock taken out on another computer meanwhile stays taken out
+      if (!String(g.name || "").trim()) return setErr("Give the item a name.");
+      const isNew = !cur;
+      const rec = { ...g, name: String(g.name).trim(), onHand: llqaPN(g.onHand), reorderPoint: llqaPN(g.reorderPoint), reorderQty: llqaPN(g.reorderQty), unitValue: llqaPN(g.unitValue), updated: today };
+      if (cur && llqaPN(cur.onHand) !== rec.onHand) rec.moves = llqaProcMoves(cur, llqaR2(rec.onHand - llqaPN(cur.onHand)), "count corrected from " + llqaPN(cur.onHand) + " to " + rec.onHand);
       if (isNew) setProcInventory((prev) => [...(prev || []), { ...rec, id: llqaUid("it"), moves: rec.onHand ? llqaProcMoves({}, rec.onHand, "first count") : [] }]);
-      else setProcInventory((prev) => (prev || []).map((x) => (x && x.id === f.id ? rec : x)));
+      else setProcInventory((prev) => (prev || []).map((x) => (x && x.id === f.id ? { ...x, ...rec } : x)));
       close();
     };
     const moves = Array.isArray(f.moves) ? f.moves.slice(-6).reverse() : [];
@@ -1125,6 +1146,10 @@ const ProcurementMod = ({ procInventory, setProcInventory, procPurchases, setPro
     const it = form.it || inv.find((x) => String(x.id) === String(form.pick)) || null;
     const save = () => {
       if (!it) return setErr("Choose the item.");
+      const now0 = inv.find((x) => x.id === it.id); // v93: as it is now, not when the window was opened
+      if (!now0) return setErr("This item was deleted on another computer.");
+      if (!back && now0.custodyStatus === "Issued" && now0.issuedTo !== it.issuedTo) return setErr("It is with " + (now0.issuedTo || "someone") + " now. Take it back first.");
+      if (back && now0.custodyStatus !== "Issued") return setErr("It is already back (" + (now0.custodyStatus || "In Store") + ").");
       const now = new Date().toISOString();
       const clog = (x, what) => [...(Array.isArray(x.custodyLog) ? x.custodyLog : []), { at: now, by: llqaPayActor(), what }].slice(-30);
       if (back) {

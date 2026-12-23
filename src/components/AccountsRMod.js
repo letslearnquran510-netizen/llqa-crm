@@ -29,7 +29,7 @@ const AccountsRMod = ({ arPayments, appSettings }) => {
   const stLabel = (m) => (m.left === 0 && m.wo > 0 && m.paid < m.fee - 0.005 ? ["Written off", "textSec"] : LLQA_FEE_STATES[m.state] || [m.state, "textSec"]);
   const pill = (d) => llqaPill(d[0], c[d[1]] || c.textSec);
   const owed = llqaFinOwed(today);
-  const nameCell = (s, sub, k) => llqaTd([React.createElement("div", { key: "n", style: { fontWeight: 700 } }, s ? s.name : "—"), sub ? llqaSmall(sub, null, "s") : null], k || "n");
+  const nameCell = (s, sub, k) => llqaTd([React.createElement("div", { key: "n", style: { fontWeight: 700 } }, s ? llqaStuName(s) : "—"), sub ? llqaSmall(sub, null, "s") : null], k || "n");
   const actions = (kids) => React.createElement("div", { style: { display: "flex", gap: 4, flexWrap: "wrap" } }, kids.filter(Boolean));
   const payBtn = (s, ym) => llqaMini("💰 Record", () => llqaOpen("payment", { studentId: s.id, month: ym }), { key: "pay", tone: "success", title: "Record a payment" });
   const chaseBtn = (s) => llqaMini("💸 Fees owed…", () => llqaOpen("chase", { studentId: s.id }), { key: "ch", title: "Date the family will pay, stop or resume reminders, write off" });
@@ -111,7 +111,7 @@ const AccountsRMod = ({ arPayments, appSettings }) => {
     const paid = sumOf((x) => x.m.paid);
     const left = sumOf((x) => x.m.left);
     const rate = billed.pkr > 0 ? Math.round((Math.min(paid.pkr, billed.pkr) / billed.pkr) * 100) : 0;
-    csv = [["Student", "Parent", "Fee", "Paid", "Left", "Currency", "Status", "Due"], ...rows.map((x) => [x.s.name, x.s.parent || "", x.m.fee, x.m.paid, x.m.left, x.cy.cur, stLabel(x.m)[0], x.m.due])];
+    csv = [["Student", "Parent", "Fee", "Paid", "Left", "Currency", "Status", "Due"], ...rows.map((x) => [llqaStuName(x.s), x.s.parent || "", x.m.fee, x.m.paid, x.m.left, x.cy.cur, stLabel(x.m)[0], x.m.due])];
     content = [
       React.createElement("div", { key: "st", style: { display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 12 } }, [
         llqaStat("Billed for " + ML, llqaPKR(billed.pkr), llqaSumSub(billed) || bills.length + " famil" + (bills.length === 1 ? "y" : "ies"), null, "a"),
@@ -155,7 +155,7 @@ const AccountsRMod = ({ arPayments, appSettings }) => {
     const test = (F.find((x) => x[0] === rf) || F[0])[2];
     const rows = rf === "wo" ? [] : due.filter((r) => test(r) && hit(r.s.name, r.s.parent, r.s.code, r.s.phone));
     const total = due.reduce((a, r) => a + r.pkr, 0);
-    csv = [["Student", "Parent", "Status", "Owed", "Currency", "PKR", "Oldest due", "Days late", "Reminders"], ...due.map((r) => [r.s.name, r.s.parent || "", r.gone ? "Left " + String(r.s.qDate).slice(0, 10) : "With the academy", r.left, r.cur, Math.round(r.pkr), r.oldest.due, r.days, llqaChaseText(r.s, today) || stageNote(r)])];
+    csv = [["Student", "Parent", "Status", "Owed", "Currency", "PKR", "Oldest due", "Days late", "Reminders"], ...due.map((r) => [llqaStuName(r.s), r.s.parent || "", r.gone ? "Left " + String(r.s.qDate).slice(0, 10) : "With the academy", r.left, r.cur, Math.round(r.pkr), r.oldest.due, r.days, llqaChaseText(r.s, today) || stageNote(r)])];
     content = [
       React.createElement("div", { key: "st", style: { display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 12 } }, [
         llqaStat("Recovered — " + ML, llqaPKR(rsum.pkr), "fees paid after they were overdue", c.success, "a"),
@@ -193,9 +193,9 @@ const AccountsRMod = ({ arPayments, appSettings }) => {
                   React.createElement(
                     "tr",
                     { key: r.s.id },
-                    llqaTd([React.createElement("div", { key: "n", style: { fontWeight: 700 } }, r.s.name), llqaSmall([r.s.parent, r.gone ? "left " + llqaDateLabel(String(r.s.qDate).slice(0, 10)) : "with the academy", r.s.phone].filter(Boolean).join(" · "), r.gone ? c.warn : null, "s")], "n"),
+                    llqaTd([React.createElement("div", { key: "n", style: { fontWeight: 700 } }, llqaStuName(r.s)), llqaSmall([r.s.parent, r.gone ? "left " + llqaDateLabel(String(r.s.qDate).slice(0, 10)) : "with the academy", r.s.phone].filter(Boolean).join(" · "), r.gone ? c.warn : null, "s")], "n"),
                     llqaTd([React.createElement("div", { key: "a", style: { fontWeight: 700 } }, llqaAmt(r.left, r.cur)), llqaSmall(r.open.map((m) => llqaMonthLabel(m.ym)).reverse().join(", ") + " · " + llqaPKR(r.pkr), null, "m")], "o"),
-                    llqaTd(r.days + " days", "d", { whiteSpace: "nowrap", color: r.days > 60 ? c.danger : c.warn }),
+                    llqaTd(llqaMany(r.days, "day"), "d", { whiteSpace: "nowrap", color: r.days > 60 ? c.danger : c.warn }),
                     llqaTd([chaseNote(r.s), llqaSmall(stageNote(r), null, "st")], "r"),
                     llqaTd(actions([payBtn(r.s, r.oldest.ym), chaseBtn(r.s)]), "x"),
                   ),
@@ -232,7 +232,7 @@ const AccountsRMod = ({ arPayments, appSettings }) => {
     content = [
       React.createElement("div", { key: "st", style: { display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 12 } }, [
         llqaStat("Days with payments", days.length, ML, null, "a"),
-        llqaStat("Month total", llqaPKR(tot), mPays.length + " payments", c.success, "b"),
+        llqaStat("Month total", llqaPKR(tot), llqaMany(mPays.length, "payment"), c.success, "b"),
         llqaStat("Best day", best ? llqaDateLabel(best.date) : "—", best ? llqaPKR(best.sum) : "", null, "c"),
         llqaStat("Daily average", llqaPKR(days.length ? tot / days.length : 0), "on days with payments", null, "d"),
       ]),
@@ -302,7 +302,7 @@ const AccountsRMod = ({ arPayments, appSettings }) => {
     const late = bills.filter((x) => x.m.left > 0 && x.m.due <= today);
     const rows = late.filter((x) => hit(x.s.name, x.s.parent, x.s.code, x.s.phone)).sort((a, b) => (b.m.state === "overdue") - (a.m.state === "overdue") || String(a.s.name).localeCompare(String(b.s.name)));
     const lsum = llqaSumPKR(late, R, (x) => ({ amount: x.m.left, currency: x.cy.cur, fallback: "USD" }));
-    csv = [["Student", "Parent", "Phone", "Left for " + month, "Currency", "All owed", "Days late", "Status", "Reminders"], ...rows.map((x) => [x.s.name, x.s.parent || "", x.s.phone || "", x.m.left, x.cy.cur, x.cy.left, llqaDays(x.m.due, today), stLabel(x.m)[0], llqaChaseText(x.s, today) || stageNote(x)])];
+    csv = [["Student", "Parent", "Phone", "Left for " + month, "Currency", "All owed", "Days late", "Status", "Reminders"], ...rows.map((x) => [llqaStuName(x.s), x.s.parent || "", x.s.phone || "", x.m.left, x.cy.cur, x.cy.left, llqaDays(x.m.due, today), stLabel(x.m)[0], llqaChaseText(x.s, today) || stageNote(x)])];
     content = [
       React.createElement("div", { key: "st", style: { display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 12 } }, [
         llqaStat("Not paid — " + ML, late.length, late.filter((x) => x.m.state === "overdue").length + " overdue · " + llqaPKR(lsum.pkr), late.length ? c.danger : c.success, "a"),
@@ -320,7 +320,7 @@ const AccountsRMod = ({ arPayments, appSettings }) => {
                   nameCell(x.s, [x.s.parent, x.gone ? "left " + llqaDateLabel(String(x.s.qDate).slice(0, 10)) : ""].filter(Boolean).join(" · ")),
                   llqaTd(llqaAmt(x.m.left, x.cy.cur), "l", { whiteSpace: "nowrap", fontWeight: 700 }),
                   llqaTd(llqaAmt(x.cy.left, x.cy.cur), "o", { whiteSpace: "nowrap" }),
-                  llqaTd((llqaDays(x.m.due, today) || 0) + " days", "d", { whiteSpace: "nowrap" }),
+                  llqaTd(llqaMany(llqaDays(x.m.due, today) || 0, "day"), "d", { whiteSpace: "nowrap" }),
                   llqaTd(pill(stLabel(x.m)), "s"),
                   llqaTd([chaseNote(x.s), llqaSmall(stageNote(x), null, "sn")], "r"),
                   llqaTd(x.s.phone || "—", "c", { whiteSpace: "nowrap", fontSize: 11 }),

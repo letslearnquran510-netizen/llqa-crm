@@ -222,10 +222,6 @@ const AttendanceMod = ({
       };
     });
   };
-  const openCalendar = (teacherId) => {
-    setSelectedTeacher(teacherId);
-    setTab("calendar");
-  };
   const openRegularize = (teacherId, date) => {
     // v72: correcting a day is for an admin (or a role given "Mark Attendance")
     if (!llqaCanMarkAll(user)) {
@@ -2111,6 +2107,7 @@ const AttendanceMod = ({
                     React.createElement(
                       "button",
                       {
+                        title: "This teacher's calendar",
                         onClick: () => {
                           setSelectedTeacher(t.id);
                           setTab("calendar");
@@ -2432,7 +2429,7 @@ const AttendanceMod = ({
             { style: { marginTop: 14 } },
             React.createElement(LLQAOfficeCard, {
               settings: fineSet() || DEFAULT_SETTINGS,
-              update: (k, v) => setAppSettings({ ...(fineSet() || DEFAULT_SETTINGS), [k]: v }),
+              update: (k, v) => setAppSettings((prev) => ({ ...(prev || {}), [k]: v })), // v93: only this one
               teachers,
               setTeachers,
             }),
@@ -3454,6 +3451,7 @@ const AttendanceMod = ({
             React.createElement(
               "button",
               {
+                title: "Close",
                 onClick: () => setModal(null),
                 style: {
                   background: "none",

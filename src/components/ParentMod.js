@@ -71,25 +71,6 @@ const ParentMod = ({
   const attendancePct =
     last30.length > 0 ? Math.round((presentDays / last30.length) * 100) : null;
   const teacherRec = (teachers || []).find((t) => t.name === stu.teacher);
-  const addNote = () => {
-    if (!noteText.trim()) return;
-    const newNote = {
-      id: Date.now(),
-      studentId: stu.id,
-      teacherName: stu.teacher,
-      author: isParent ? user.name || "Parent" : "Admin",
-      authorRole: isParent ? "parent" : "admin",
-      text: noteText.trim(),
-      createdAt: new Date().toISOString(),
-    };
-    setParentNotes([newNote, ...(parentNotes || [])]);
-    setNoteText("");
-  };
-  const deleteNote = (id) => {
-    if (!confirm("Delete this note?")) return;
-    setParentNotes((parentNotes || []).filter((n) => n.id !== id));
-  };
-
   const addFeedback = () => {
     const finalFb = fbCat === "Custom" ? fbCustom.trim() : fbCat;
     if (!finalFb) return;
@@ -109,23 +90,12 @@ const ParentMod = ({
     llqaConfirm("Delete this feedback?", () => setTeacherFeedback((prev) => (prev || []).filter((n) => n.id !== id)), { yes: "Delete", title: "Feedback" }); // v80: the CRM's window
   };
   const generateParentId = () => {
-    const existing = new Set(
-      allStudents.map((s) => s.parentId).filter(Boolean),
-    );
-    let id;
-    do {
-      id = "P-" + Math.random().toString(36).substring(2, 7).toUpperCase();
-    } while (existing.has(id));
-    setStudents(
-      allStudents.map((s) =>
-        s.id === stu.id
-          ? {
-              ...s,
-              parentId: id,
-            }
-          : s,
-      ),
-    );
+    // v93: a brother's or sister's ID is the family's (asked when only the group's name is the same)
+    const others = [...allStudents, ...((LLQAApp.ctx || {}).salesMasterData || [])].filter((s) => s && String(s.id) !== String(stu.id));
+    const kin = llqaKinOf(stu, [others]);
+    const fam = kin.sib || (kin.ask && confirm(llqaFamilyAsk(stu, kin.ask) + "Cancel = another family: " + stu.name + " gets an own Parent ID.") ? kin.ask : null);
+    const id = fam ? fam.parentId : LLQABooking.newParentId(others);
+    setStudents((prev) => (prev || []).map((s) => (s.id === stu.id ? { ...s, parentId: id } : s)));
     llqaToast({ kind: "info", ttl: 15000, text: "🆔 Parent ID made: " + id + " — share it with the parent; they sign in with it." }); // v80
   };
   const printInvoice = (inv) => {
@@ -188,7 +158,7 @@ const ParentMod = ({
         escHTML(stu.age || "-") +
         "<br>" +
         "<strong>Course:</strong> " +
-        escHTML(stu.course || "-") +
+        escHTML(llqaCourseOf(stu)) + // v93: "Math", not "Subject"
         "<br>" +
         "<strong>Country:</strong> " +
         escHTML(stu.country || "-") +
@@ -203,7 +173,7 @@ const ParentMod = ({
       "<tr><td>" +
         "<strong>Monthly Tuition Fee</strong><br>" +
         "<span style='color:#444;font-size:13px;'>Course: " +
-        escHTML(stu.course || "Quran") +
+        escHTML(llqaCourseOf(stu)) +
         "</span><br>" +
         "<span style='font-size:12px;color:#666;'>Assigned Teacher: " +
         escHTML(stu.teacher || "Pending") +
@@ -600,7 +570,7 @@ const ParentMod = ({
                                 color: c.textMuted,
                               },
                             },
-                            "\u2022 " + stu.course,
+                            "\u2022 " + llqaCourseOf(stu),
                           )
                         : null,
                     ),
@@ -1016,11 +986,11 @@ const ParentMod = ({
                 key: s.id,
                 value: s.id,
               },
-              s.name +
+              llqaStuName(s) +
                 " (parent: " +
                 (s.parent || "-") +
                 ")" +
-                (s.parentId ? " \u2022 ID: " + s.parentId : " \u2022 No ID"),
+                (!llqaCanManage() ? "" : s.parentId ? " \u2022 ID: " + s.parentId : " \u2022 No ID"), // v93: the office only
             ),
           ),
         ),
@@ -1269,7 +1239,7 @@ const ParentMod = ({
                     stu.parentId,
                   ),
                 )
-              : !isParent
+              : llqaCanManage()
                 ? React.createElement(
                     "button",
                     {
@@ -1316,7 +1286,7 @@ const ParentMod = ({
                 stu.age ? stu.age + (stu.age === 1 ? " yr" : " yrs") : "-",
               ],
               stu.gender ? ["Gender", stu.gender] : null,
-              ["Course", stu.course || "-"],
+              ["Course", llqaCourseOf(stu)],
               ["Location", location],
               ["Joined", joinedDate],
               dobDate ? ["Date of Birth", dobDate] : null,
@@ -1813,7 +1783,7 @@ const ParentMod = ({
                   : attendancePct >= 70
                     ? c.warn
                     : c.danger,
-            sub: last30.length + " classes logged",
+            sub: llqaMany(last30.length, "class") + " logged",
           }),
           React.createElement(SC, {
             label: "Present Days",
@@ -2412,7 +2382,7 @@ const ParentMod = ({
                 },
                 totalLogged === 0
                   ? "No classes yet"
-                  : totalLogged + " classes total",
+                  : llqaMany(totalLogged, "class") + " total",
               ),
             ),
             React.createElement(

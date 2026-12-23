@@ -98,6 +98,7 @@ const StudentDetailC = ({ s, onClose, onP, pp, bc, teacherFeedback }) =>
         React.createElement(
           "button",
           {
+            title: "Close",
             onClick: onClose, // v70: a dead duplicate onClick (undefined "t") removed
             style: {
               background: "none",
