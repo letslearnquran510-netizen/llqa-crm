@@ -1,4 +1,4 @@
-const Toggle = ({ value, onChange, size = "md" }) => {
+const Toggle = ({ value, onChange, size = "md", label, disabled }) => {
   const w = size === "sm" ? 32 : 40,
     h = size === "sm" ? 18 : 22;
   return React.createElement(
@@ -7,6 +7,8 @@ const Toggle = ({ value, onChange, size = "md" }) => {
       onClick: () => onChange(!value),
       role: "switch", // v85: a glass switch in Liquid glass (and read out as a switch)
       "aria-checked": !!value,
+      "aria-label": label, // v94: read out with what it switches
+      disabled: !!disabled,
       className: "llqa-switch",
       style: {
         width: w,

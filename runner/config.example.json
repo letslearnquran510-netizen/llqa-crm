@@ -1,5 +1,6 @@
 {
   "crmUrl": "https://letslearnquran510-netizen.github.io/llqa-crm/index.html",
+  "adminLogin": "Runner",
   "adminPassword": "",
   "port": 8787,
   "host": "127.0.0.1",

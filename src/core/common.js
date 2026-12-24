@@ -3389,7 +3389,7 @@ const LLQAAppearance = ({ settings, update, setTheme }) => {
   const row = (key, title, desc, control) =>
     React.createElement(
       "div",
-      { key, style: { display: "grid", gridTemplateColumns: "minmax(170px, 230px) minmax(0, 1fr)", gap: 18, padding: "16px 0", borderBottom: "1px solid " + c.border, alignItems: "start" } },
+      { key, className: "llqa-look-row", style: { display: "grid", gridTemplateColumns: "minmax(170px, 230px) minmax(0, 1fr)", gap: 18, padding: "16px 0", borderBottom: "1px solid " + c.border, alignItems: "start" } },
       React.createElement(
         "div",
         null,
@@ -9497,6 +9497,12 @@ const tenureYears = (joinDate) => {
 
 const SETTINGS_SECTIONS = [
   {
+    id: "account", // v94: an admin's own sign-in, codes and protection
+    label: "My Account",
+    icon: makeIcon("user-round"),
+    color: "accent",
+  },
+  {
     id: "profile",
     label: "Academy Profile",
     icon: BookOpen,
@@ -11884,9 +11890,44 @@ const LLQAAuth = (() => {
       } catch (e) {}
       return;
     }
-    if (!LLQAQuick.confirm(u.uid, acct)) return; // v82: an instant sign-in is confirmed here (or refused: the CRM starts again)
-    llqaAdoptOwner(u.uid, acct);
-    set({ status: "in", uid: u.uid, acct, error: "" });
+    // v94: two-step sign-in — a trusted computer proves itself; any other one needs the code first (nothing is loaded before)
+    let step = "ok";
+    try {
+      step = await LLQAGuard.second(u, acct);
+    } catch (e) {
+      step = "later";
+    }
+    if (fb.auth.currentUser !== u) return;
+    if (step === "later") {
+      set({ status: "out", uid: "", acct: null, error: "The cloud did not answer — check the internet and try again." });
+      try {
+        await fb.auth.signOut();
+      } catch (e) {}
+      return;
+    }
+    if (step === "code") {
+      set({ status: "code", uid: u.uid, acct, error: "" });
+      return;
+    }
+    enter(u.uid, acct);
+  };
+  const enter = (uid, acct) => {
+    if (!LLQAQuick.confirm(uid, acct)) return; // v82: an instant sign-in is confirmed here (or refused: the CRM starts again)
+    llqaAdoptOwner(uid, acct);
+    set({ status: "in", uid, acct, error: "" });
+    // v94: this sign-in can be ended from another computer; a new email's last steps; old notes go
+    setTimeout(() => {
+      try {
+        LLQAGuard.watch(uid, acct);
+        llqaMailSettled(uid, acct);
+        if (acct.two) LLQAGuard.tidy(uid);
+      } catch (e) {}
+    }, 2500);
+  };
+  // v94: the code (or a recovery code) was right: the sign-in goes on
+  const pass = () => {
+    if (st.status === "code") enter(st.uid, st.acct);
+    return st;
   };
   const start = () => {
     if (started) return;
@@ -11913,6 +11954,7 @@ const LLQAAuth = (() => {
       hold = !!on;
     },
     recheck: () => check(fb.auth && fb.auth.currentUser),
+    pass, // v94
     refresh: async () => {
       if (st.status !== "in") return null;
       try {
@@ -11967,6 +12009,8 @@ const llqaAuthMsg = (e) => {
   if (/weak-password/.test(c)) return "Use at least 6 characters.";
   if (/email-already-in-use/.test(c)) return "That email already has a sign-in.";
   if (/permission-denied/.test(c)) return "The cloud refused this — only the office can do it.";
+  if (/requires-recent-login|credential-too-old/.test(c)) return "Sign in again first, then try once more."; // v94
+  if (/user-token-expired/.test(c)) return "Your sign-in is no longer valid. Sign in again.";
   return (e && (e.message || e.code)) || "Sign-in failed.";
 };
 // what: "PIN" or "password" (for the message)
@@ -11990,7 +12034,13 @@ const llqaEarlyStart = (uid, tok) => {
   try {
     const acct = llqaRestGet("accounts/" + encodeURIComponent(uid), tok);
     acct.catch(() => {});
-    llqaEarly = { uid, at: Date.now(), acct, seed: llqaSeedStart(T.key, Promise.resolve(tok)) };
+    // v94: two-step sign-in on a trusted computer: its proof first, the lists right behind it
+    const proof = LLQATrust.get(uid) ? LLQATrust.prove(uid, tok) : null;
+    llqaEarlyTrust = proof ? { uid, p: proof } : null;
+    const ready = proof ? proof.then(() => tok) : Promise.resolve(tok);
+    // v94: signed in with an email this computer doesn't know: whose lists to ask for is known with the account
+    const seed = T.key === "mail" ? acct.then((a) => llqaSeedStart((a && a.key) || "", ready)).catch(() => null) : llqaSeedStart(T.key, ready);
+    llqaEarly = { uid, at: Date.now(), acct, seed };
   } catch (e) {}
 };
 (() => {
@@ -12028,7 +12078,9 @@ const llqaWarm = (() => {
     } catch (e) {}
   };
 })();
-const llqaSignIn = async (key, secret, what) => {
+// v94: mail — the email itself signs in (an admin, or anyone whose sign-in has a real one); key: whose it is, when this
+// computer knows ("mail" when it doesn't)
+const llqaSignIn = async (key, secret, what, mail) => {
   llqaSignT = { at: Date.now(), p0: performance.now(), t00: 0, key: String(key) };
   llqaEarly = null;
   LLQAAuth.start();
@@ -12037,8 +12089,8 @@ const llqaSignIn = async (key, secret, what) => {
   try {
     // v81.2: looked up ahead while the person was being chosen (one trip to the cloud less after Sign In)
     // v81.5: usable for 5 minutes (it is refreshed while the person types); kept for a second try after a wrong password
-    const ah = llqaLoginAhead.get(String(key));
-    L = ah && Date.now() - ah.at < 300000 ? await ah.p.catch(() => llqaLoginGet(key)) : await llqaLoginGet(key);
+    const ah = mail ? null : llqaLoginAhead.get(String(key));
+    L = mail ? { email: mail } : ah && Date.now() - ah.at < 300000 ? await ah.p.catch(() => llqaLoginGet(key)) : await llqaLoginGet(key);
     if (!L || !L.email) llqaLoginAhead.delete(String(key));
   } catch (e) {
     // v81.1: the list of sign-ins is refused before a sign-in only while Firebase still has the old access rules
@@ -12053,30 +12105,33 @@ const llqaSignIn = async (key, secret, what) => {
     llqaSignMark("auth");
   } catch (e) {
     const m = llqaAuthMsg(e);
-    return { error: m === "wrong" ? "Wrong " + (what || "password") + "." : m };
+    return { error: m === "wrong" ? (mail ? "Wrong email or password." : "Wrong " + (what || "password") + ".") : m };
   }
   const u = fb.auth.currentUser;
   // v81.4: the dashboard's lists, straight away (with the account read); v81.5: already asked for at Google's answer
   const early = llqaEarly && u && llqaEarly.uid === u.uid ? llqaEarly : null;
-  const seedP = early ? early.seed : llqaSeedStart(key);
+  let seedP = early ? early.seed : key === "mail" ? null : llqaSeedStart(key);
   const res = await new Promise((resolve) => {
     const s0 = LLQAAuth.get();
-    if (s0.status === "in" && u && s0.uid === u.uid) return resolve(s0);
+    if ((s0.status === "in" || s0.status === "code") && u && s0.uid === u.uid) return resolve(s0);
     let off = () => {};
     const t = setTimeout(() => {
       off();
       resolve(LLQAAuth.get());
     }, 20000);
     off = LLQAAuth.sub((s) => {
-      if ((s.status === "in" && u && s.uid === u.uid) || (s.status === "out" && s.error)) {
+      if (((s.status === "in" || s.status === "code") && u && s.uid === u.uid) || (s.status === "out" && s.error)) {
         clearTimeout(t);
         off();
         resolve(s);
       }
     });
   });
+  if (res.status === "code") return { code: true, acct: res.acct, mail: L.email }; // v94: the second step
   if (res.status !== "in") return { error: res.error || "Sign-in failed." };
   llqaSignMark("acct");
+  if (seedP && typeof seedP.then === "function") seedP = await seedP; // v94: with an email
+  if (!seedP && key === "mail") seedP = llqaSeedStart(res.acct.key);
   // v81.4: a moment at most for the dashboard's first numbers (fetched above, with the account), so it opens complete
   if (seedP) await Promise.race([seedP.core, new Promise((r) => setTimeout(r, 1000))]); // v81.5: 1 s at most (was 1.5 s)
   llqaSignMark("seed");
@@ -12098,6 +12153,9 @@ const llqaSignOutAll = async () => {
   } catch (e) {}
   try {
     LLQAPending.flush(); // what could not be sent stays on this computer for this person
+  } catch (e) {}
+  try {
+    await Promise.race([LLQAGuard.leave(), new Promise((r) => setTimeout(r, 1500))]); // v94: the note that this sign-in was proven
   } catch (e) {}
   llqaWipeCaches();
   try {
@@ -12342,7 +12400,12 @@ const LLQAQuick = (() => {
       });
     }
   } catch (e) {}
-  return { can, unlock, keep, begin, confirm, save, held: () => llqaQuickHeld, forget: (key) => del(String(key)).catch(() => {}) };
+  // v94: the password was changed: the copy goes, and none is kept again in this sign-in (its lock was the old password)
+  const end = (key) => {
+    session = null;
+    return del(String(key)).catch(() => {});
+  };
+  return { can, unlock, keep, begin, confirm, save, end, held: () => llqaQuickHeld, forget: (key) => del(String(key)).catch(() => {}) };
 })();
 // the first Super Admin sign-in (the owner): only while none exists
 const llqaOwnerSetup = async (pw, email) => {
@@ -12351,7 +12414,8 @@ const llqaOwnerSetup = async (pw, email) => {
   const has = await llqaOwnerExists();
   if (has === null) return { error: "No connection to the cloud — check the internet." };
   if (has) return { error: "The Super Admin sign-in is already set up." };
-  const em = String(email || "").trim() || "owner-" + llqaRandStr(5, "abcdefghjkmnpqrstuvwxyz23456789") + "@" + LLQA_ACCT_DOMAIN;
+  const em = llqaMailNorm(email);
+  if (!llqaMailOk(em)) return { error: "Write your email: you sign in with it." }; // v94
   LLQAAuth.hold(true);
   let uid = "";
   try {
@@ -12363,8 +12427,8 @@ const llqaOwnerSetup = async (pw, email) => {
     await fb.db.runTransaction(async (tx) => {
       const s = await tx.get(lref);
       if (s.exists) throw { code: "llqa/already" };
-      tx.set(fb.db.collection("accounts").doc(uid), { id: uid, role: "superadmin", key: "owner", name: "Mohsin", active: true, createdAt: now, createdBy: "first sign-in", realEmail: !!String(email || "").trim() });
-      tx.set(lref, { id: "owner", email: em, uid, at: now });
+      tx.set(fb.db.collection("accounts").doc(uid), { id: uid, role: "superadmin", key: "owner", name: "Super Admin", active: true, createdAt: now, createdBy: "first sign-in", realEmail: true });
+      tx.set(lref, { id: "owner", uid, at: now, byMail: true }); // v94: the email is not kept where everyone can read it
     });
   } catch (e) {
     LLQAAuth.hold(false);
@@ -12380,14 +12444,17 @@ const llqaOwnerSetup = async (pw, email) => {
   return s.status === "in" ? { ok: true, acct: s.acct } : { error: s.error || "Sign-in failed." };
 };
 // the owner's password reset email (only when a real email was given at the first sign-in)
-const llqaOwnerReset = async () => {
+// v94: to the email on the sign-in page. Whether that email has a sign-in is not said (it would tell strangers who has one)
+const llqaMailReset = async (mail) => {
+  const m = llqaMailNorm(mail);
+  if (!llqaMailOk(m)) return { error: "Type your email first." };
+  if (llqaMailMadeUp(m)) return { error: "This sign-in has no email that can receive a link. The Super Admin can give a new password." };
   try {
-    const L = await llqaLoginGet("owner");
-    if (!L || !L.email) return { error: "The Super Admin sign-in is not set up yet." };
-    if (String(L.email).endsWith("@" + LLQA_ACCT_DOMAIN)) return { error: "No recovery email was given. In the Firebase console, Authentication → Users, the owner's sign-in can be deleted and set up again." };
-    await fb.auth.sendPasswordResetEmail(L.email);
-    return { ok: true, email: L.email.replace(/^(.).*(@.*)$/, "$1…$2") };
+    if (!initFirebase() || !fb.auth) return { error: llqaNoCloudText() };
+    await llqaSendWithUrl((s) => fb.auth.sendPasswordResetEmail(m, s));
+    return { ok: true, email: m };
   } catch (e) {
+    if (/user-not-found/.test(String((e && e.code) || ""))) return { ok: true, email: m };
     return { error: llqaAuthMsg(e) };
   }
 };
@@ -12770,7 +12837,9 @@ const llqaDirectoryOf = (accounts, ctx) => {
         return o;
       })
       .sort((x, y) => String(x.name).localeCompare(String(y.name)) || String(x.key).localeCompare(String(y.key)));
-  const out = { admins: pick("superadmin"), teamLeads: pick("teamlead"), teachers: pick("teacher"), staff: pick("staff") };
+  // v94: the admins are not on the public list any more (their names and that they are admins were there for everyone to
+  // read): they sign in with their email or login name
+  const out = { admins: [], teamLeads: pick("teamlead"), teachers: pick("teacher"), staff: pick("staff") };
   // the academy's logo on the sign-in screen (when it is small enough to load before signing in)
   const set = (ctx && ctx.appSettings) || {};
   const logo = String(set.logoDataUrl || "");

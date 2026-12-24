@@ -22,6 +22,7 @@ mkdir -p "$DIR/data"
 cp runner.js package.json "$DIR"/
 [ -f "$DIR/config.json" ] || cp config.example.json "$DIR/config.json"
 chown -R llqa:llqa "$DIR"
+chmod 600 "$DIR/config.json" # it holds the runner's password
 
 say "Packages and Chromium"
 cd "$DIR"

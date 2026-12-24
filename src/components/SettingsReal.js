@@ -320,6 +320,7 @@ const LLQABackupManual = () => {
     llqaOpen("restore", { data: await LLQABackup.load(h), label: llqaCopyWhen(h.at) });
   });
   const down = (h) => run(h.id, async () => {
+    if (!(await llqaCodeFor("copy", "downloading a copy of the data"))) return; // v94
     llqaSaveJson("LLQA-Copy-" + String(h.at).slice(0, 10) + ".json", await LLQABackup.load(h));
     return "✓ Downloaded. It holds families' phone numbers and pay: keep the file private.";
   });
@@ -371,6 +372,7 @@ const LLQABackupFiles = () => {
   const tile = (title, sub, col, onClick) =>
     React.createElement("button", { key: title, onClick, disabled: busy || !llqaIsAdmin(), style: { background: c.bgDeep, border: "1px dashed " + col, borderRadius: 8, cursor: "pointer", padding: "18px 16px", color: c.text, textAlign: "center" } }, React.createElement(Download, { size: 20, color: col }), React.createElement("div", { style: { fontSize: 12, fontWeight: 600, marginTop: 6 } }, title), React.createElement("div", { style: { fontSize: 10, color: c.textSec, marginTop: 2 } }, sub));
   const exp = async () => {
+    if (!(await llqaCodeFor("copy", "downloading a copy of the data"))) return; // v94
     setBusy(true);
     try {
       const d = await LLQABackup.collect();
@@ -407,6 +409,7 @@ const LLQARestoreWin = ({ data, label, onClose }) => {
     if (how === "exact" && chosen.some(pair)) ["students", "teachers"].forEach((k) => chosen.includes(k) || chosen.push(k));
     if (!chosen.length) return setSay("⚠ Choose what to put back.");
     if (how === "exact" && prompt("This makes " + chosen.map((k) => LLQABackup.names[k]).join(", ") + " exactly as in the copy: records added since are REMOVED.\n\nType RESTORE to go on.") !== "RESTORE") return;
+    if (!(await llqaCodeFor("restore", "restoring a backup"))) return; // v94
     setBusy(true);
     try {
       await LLQABackup.make("before"); // the state just before, in case this was the wrong copy
@@ -483,6 +486,7 @@ const llqaClearLocal = () => {
 const LLQA_SET_OWN = ["academyName", "tagline", "website", "email", "phone", "whatsapp", "address", "timezone", "regNumber", "ntnNumber", "facebook", "instagram", "youtube", "logoDataUrl", "logoFileName", "logoFit", "logoBg", "familyPayInfo", "fxRates", "courseFees", "currency"];
 const llqaResetSettings = async (setSettings, say) => {
   if (prompt("Fines, office times, bonuses, working days, switches and the look go back to the defaults. The academy's details, payment details, exchange rates and course fees stay.\n\nA copy of everything is kept first (Backup & Data).\n\nType RESET to confirm:") !== "RESET") return;
+  if (!(await llqaCodeFor("restore", "resetting the settings"))) return; // v94
   try {
     await LLQABackup.make("before");
   } catch (e) {

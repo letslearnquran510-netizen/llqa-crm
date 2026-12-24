@@ -16,7 +16,15 @@ inquiries in as Leads.
   - The same WhatsApp number already open as a lead gets a note instead of a second lead.
   - Each inquiry is queued on disk first, so none is lost while the CRM tab restarts.
 
-Needs CRM v67.3 or newer.
+Needs CRM v94 or newer.
+
+## Its own sign-in
+
+Make a Super Admin just for the runner, so your own password and codes stay yours:
+1. CRM → Settings → Users & Team → "+ Admin": name "Runner". The CRM shows its first password.
+2. Sign in once as "Runner" in a private window and choose a long password (the CRM asks for a new one).
+3. Leave two-step sign-in off for this one: nobody is there to type a code.
+4. Write the name and the password in `config.json` (below).
 
 ## Install (Hostinger VPS, Ubuntu, as root)
 
@@ -32,7 +40,7 @@ Needs CRM v67.3 or newer.
    You should see `"ok":true`. The CRM Dashboard should show the runner as online.
 
 Settings are in `/opt/llqa-runner/config.json`. After changing them, run `systemctl restart llqa-runner`.
-- `adminPassword`: the Super Admin password, once it is no longer blank.
+- `adminLogin`, `adminPassword`: the runner's own Super Admin (above). Without them it can't sign in.
 - `allowedOrigins`: the websites allowed to send inquiries.
 - `leadToken`: a shared secret, for posts from another server (header `X-LLQA-Token`).
 

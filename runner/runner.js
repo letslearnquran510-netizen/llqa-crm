@@ -26,7 +26,8 @@ const CFG_FILE = process.env.LLQA_RUNNER_CONFIG || path.join(HERE, 'config.json'
 const CFG = Object.assign(
   {
     crmUrl: 'https://letslearnquran510-netizen.github.io/llqa-crm/index.html',
-    adminPassword: '', // the Super Admin password (blank while it is unchanged)
+    adminLogin: '', // the runner's own Super Admin (Settings → Users & Team): the name or email it signs in with
+    adminPassword: '',
     port: 8787,
     host: '127.0.0.1', // Caddy / nginx in front for HTTPS; '0.0.0.0' to expose directly
     allowedOrigins: ['https://letslearnquran.net', 'https://www.letslearnquran.net'],
@@ -55,11 +56,26 @@ const status = { state: 'starting', since: new Date().toISOString(), restarts: 0
 async function signIn() {
   const role = await withTimeout(page.evaluate(() => (typeof LLQAApp !== 'undefined' && LLQAApp.ctx.user && LLQAApp.ctx.user.role) || ''), 20000, 'reading the user');
   if (role === 'superadmin') return;
-  await page.getByText('Super Admin', { exact: true }).first().click({ timeout: 30000 });
-  await sleep(800);
-  if (CFG.adminPassword) await page.locator('input[type="password"]').first().fill(String(CFG.adminPassword));
-  await page.getByText('Sign In as Super Admin').click({ timeout: 15000 });
-  await page.waitForFunction(() => LLQAApp.ctx.user && LLQAApp.ctx.user.role === 'superadmin', null, { timeout: 30000 });
+  if (!CFG.adminLogin || !CFG.adminPassword) throw new Error('config.json needs adminLogin and adminPassword');
+  // v94: the one sign-in page for everyone: email and password
+  await page.locator('#lgn-who').waitFor({ timeout: 45000 });
+  if (await page.locator('.lgn-x').count()) await page.locator('.lgn-x').first().click();
+  await page.locator('#lgn-who').fill(String(CFG.adminLogin));
+  await page.locator('#lgn-pass').fill(String(CFG.adminPassword));
+  await page.locator('button.lgn-go').click({ timeout: 15000 });
+  const got = await (
+    await page.waitForFunction(
+      () => {
+        if (LLQAApp.ctx.user) return LLQAApp.ctx.user.role === 'superadmin' ? 'in' : 'this sign-in is not a Super Admin';
+        if (document.getElementById('lgn-pin')) return 'two-step sign-in is on for this account: the runner needs its own Super Admin without it';
+        const a = document.querySelector('#llqa-login .lgn-err');
+        return (a && a.textContent.trim()) || '';
+      },
+      null,
+      { timeout: 60000 },
+    )
+  ).jsonValue();
+  if (got !== 'in') throw new Error('sign-in: ' + got);
   log('signed in as Super Admin');
 }
 
