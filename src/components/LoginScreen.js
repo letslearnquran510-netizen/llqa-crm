@@ -1643,9 +1643,10 @@ const LoginScreen = ({ onLogin, appSettings: llqaSet0 }) => {
     v81Set({ busy: false, secret: "" });
     if (!u) return setError("This sign-in isn't linked to anyone in the CRM yet — ask the office.");
     const byMail = !!p.mail && ((!!over && !!over.who && over.who.kind === "mail") || !llqaMailMadeUp(p.mail));
-    if (over && over.who) llqaLgnLast.set(byMail ? llqaLgnMail(p.mail, r.acct.key) : over.who); // v87: this computer remembers who signed in (the name only; v94: an admin's email only)
-    if (p.mail || coded) LLQAQuick.keep(r.acct.key, p.secret); // v94: whose copy it is, is known now
-    llqaPcSeen(r.acct, coded);
+    if (over && over.who && !r.acct.spare) llqaLgnLast.set(byMail ? llqaLgnMail(p.mail, r.acct.key) : over.who); // v87: this computer remembers who signed in (the name only; v94: an admin's email only)
+    if ((p.mail || coded) && !r.acct.spare) LLQAQuick.keep(r.acct.key, p.secret); // v94: whose copy it is, is known now
+    if (r.acct.spare) llqaSpareUsed(r.acct); // v94.2: the emergency sign-in: no computer keeps anything of it, and the owner hears of it
+    else llqaPcSeen(r.acct, coded);
     if (r.acct.mustChange) return v81Set({ change: { role, u, old: p.secret } });
     v81Go(p.mail ? (r.acct.role === "staff" ? "custom" : r.acct.role) : role, u);
   };

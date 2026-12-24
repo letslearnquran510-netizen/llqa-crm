@@ -385,7 +385,7 @@ const llqaProcPeople = () => {
     if (n && !has(n)) out.push({ id: "tl:" + n, name: n, role: "Team Lead" });
   });
   (ctx.accounts || []).forEach((a) => {
-    if (!a || a.active === false || !a.name || !["superadmin", "staff", "teamlead"].includes(a.role) || has(a.name)) return;
+    if (!a || a.active === false || a.spare || !a.name || !["superadmin", "staff", "teamlead"].includes(a.role) || has(a.name)) return;
     out.push({ id: "a:" + (a.uid || a.id || a.key), name: a.name, role: a.role === "superadmin" ? "Admin" : a.role === "teamlead" ? "Team Lead" : "Staff" });
   });
   return out.sort((a, b) => String(a.name).localeCompare(String(b.name)));
