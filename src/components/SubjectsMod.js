@@ -3431,7 +3431,7 @@ const SubjectsMod = ({
                 ...f,
                 p: v,
               }),
-            placeholder: "e.g. Ibrahim Ghaleb C/O...",
+            placeholder: "e.g. Ahmed Khan",
           }),
           React.createElement(
             "div",

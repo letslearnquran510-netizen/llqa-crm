@@ -3144,7 +3144,7 @@ const TimetableMod = ({
                 ...bookForm,
                 l: v,
               }),
-            placeholder: "e.g. Ibrahim Ghaleb C/O...",
+            placeholder: "e.g. Ahmed Khan",
           }),
           React.createElement(
             "div",
