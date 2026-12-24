@@ -1866,7 +1866,7 @@ const SettingsMod = ({
           ),
           // v91: checks made from the real records (the old score and its ticks were fixed text)
           (() => {
-            const acc = ((LLQAApp.ctx && LLQAApp.ctx.accounts) || []).filter((a) => a && a.key && a.role !== "mailer"); // v94: not the mail service's own
+            const acc = ((LLQAApp.ctx && LLQAApp.ctx.accounts) || []).filter((a) => a && a.key && a.role !== "mailer" && !a.spare); // v94: not the mail service's own, nor (v94.2) the owner's emergency sign-in
             const on = acc.filter((a) => a.active !== false);
             const temp = on.filter((a) => a.mustChange === true);
             const admins = on.filter((a) => a.role === "superadmin");

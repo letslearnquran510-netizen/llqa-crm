@@ -397,6 +397,7 @@ const LLQAMyAccount = () => {
   }, [watching, !!wait]);
   if (S.status !== "in") return null;
   if (a.role !== "superadmin") return React.createElement(LLQASignInSettings, {});
+  if (a.spare) return React.createElement(LLQAAccSpareSelf, {});
   const rec = sec && sec.rec ? Object.keys(sec.rec).length : 0;
   const steps = [
     ["mail", "Your official email", mail.ok && !wait, mail.ok ? mail.mail : wait ? "Waiting: press the link in " + wait.mail : "Change the temporary email to your official one, or confirm the one you have."],
@@ -441,6 +442,7 @@ const LLQAMyAccount = () => {
     React.createElement(LLQAAccSignIn, { key: "in", a, mail, wait, setWait, open, setOpen, look }),
     a.codes ? null : React.createElement(LLQAAccService, { key: "svc", a, mail, sec, rules, open, setOpen }),
     React.createElement(LLQAAccTwo, { key: "two", a, uid, sec, rules, open, setOpen, rec }),
+    a.key === "owner" ? React.createElement(LLQAAccSpare, { key: "spare", sec, rules }) : null,
     React.createElement(LLQAAccOuts, { key: "outs", a, uid, proofs, at, sec, rules }),
     React.createElement(LLQAAccProtect, { key: "prot", a, sec, rules }),
     a.codes ? React.createElement(LLQAAccService, { key: "svc", a, mail, sec, rules, open, setOpen }) : null,
@@ -803,6 +805,114 @@ const LLQAAccTwo = ({ a, uid, sec, rules, open, setOpen, rec }) => {
         ),
       },
       codes ? null : llqaAccBtn(busy === "rec" ? "Making…" : rec ? "Make new ones" : "Make 10 codes", make, { key: "m", solid: open === "rec" && !rec, tone: open === "rec" && !rec ? "accent" : "", disabled: !!busy || rules !== true, title: rules === false ? LLQA_ACC_SOON : ""}),
+    ),
+  );
+};
+// v94.2: the emergency sign-in: a spare admin only the owner knows. It is set once: this card is there until then, and
+// never again after it (the password is shown a single time)
+const llqaSpareText = (mail, pw) => "LLQA CRM: emergency sign-in\n\nEmail:     " + mail + "\nPassword:  " + pw + "\n\nMade " + llqaAccDay(Date.now()) + ". It opens the CRM without a code.\nKeep this paper where only you can reach it.\n";
+const LLQAAccSpareMade = ({ mail, pw, done }) => {
+  const print = () => {
+    const w = window.open("", "_blank", "width=560,height=460");
+    if (!w) return;
+    w.document.write("<title>LLQA CRM emergency sign-in</title><pre style=\"font:17px/1.8 monospace;padding:30px\">" + llqaSpareText(mail, pw).replace(/&/g, "&amp;").replace(/</g, "&lt;") + "</pre>");
+    w.document.close();
+    w.focus();
+    w.print();
+  };
+  const line = (l, v) =>
+    React.createElement(
+      "div",
+      { key: l, style: { display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "2px 12px" } },
+      React.createElement("span", { style: { color: c.textSec, fontSize: 12, width: 70 } }, l),
+      React.createElement("code", { style: { color: c.text, fontSize: 15, fontWeight: 600, overflowWrap: "anywhere" } }, v),
+    );
+  return llqaAccBox([
+    line("Email", mail),
+    line("Password", pw),
+    llqaAccText("Write it on paper now. Google keeps the password scrambled: nobody can read it later, not even you.", null, "t"),
+    llqaAccLine([llqaAccBtn("Print", print, { key: "p", icon: "printer" }), llqaAccBtn("Copy", () => llqaCopyText(llqaSpareText(mail, pw)).then(() => llqaToast({ kind: "info", ttl: 4000, text: "✓ Copied." })), { key: "c", icon: "copy" }), llqaAccBtn("I wrote it down", done, { key: "k", solid: true, tone: "accent" })], "b"),
+  ]);
+};
+const LLQAAccSpare = ({ sec, rules }) => {
+  const [mail, setMail] = useState("");
+  const [pw, setPw] = useState(llqaSpareNew);
+  const [made, setMade] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  if (!made && (!sec || sec.spare || rules !== true)) return null; // set already: nothing of it stays here
+  const save = async () => {
+    setBusy(true);
+    setMsg(null);
+    const to = llqaMailNorm(mail);
+    const r = await llqaSpareMake(to, pw);
+    setBusy(false);
+    if (r.ok) return setMade({ mail: to, pw });
+    if (r.error) setMsg({ t: r.error });
+  };
+  return React.createElement(
+    SettingCard,
+    { title: "Emergency sign-in", icon: llqaIcon("key-round"), color: c.accent },
+    React.createElement(
+      "div",
+      { id: "acc-spare", style: { paddingTop: 12 } },
+      llqaAccText(made ? "This is shown only once. Afterwards this card is gone." : "A spare admin for the day you can't get in. You set it once: afterwards this card is gone, and only you know the login.", c.text, "t", { marginBottom: 10 }),
+      made
+        ? React.createElement(LLQAAccSpareMade, { ...made, done: () => setMade(null) })
+        : llqaAccBox([
+            llqaAccGrid(
+              [
+                React.createElement(LLQAAccField, { label: "Email", type: "email", value: mail, onChange: setMail, hint: "One that no other sign-in uses." }),
+                React.createElement(LLQAAccField, { label: "Password", value: pw, onChange: setPw, max: 128, onEnter: save, hint: "Made for you. You can type your own: at least 14 characters." }),
+              ],
+              "g",
+            ),
+            React.createElement(LLQAAccStrength, { key: "s", pw, words: llqaSpareWords(mail) }),
+            llqaAccText("It opens everything without a code, so this password is its only lock.", null, "l"),
+            llqaAccMsg(msg),
+            llqaAccLine([llqaAccBtn(busy ? "Saving…" : "Save for always", save, { key: "s", solid: true, tone: "accent", disabled: busy || !mail || !pw }), llqaAccBtn("Another password", () => setPw(llqaSpareNew()), { key: "a", disabled: busy })], "b"),
+          ]),
+    ),
+  );
+};
+// what the emergency sign-in itself sees in My Account: what it is, and its password (the only place to change it)
+const LLQAAccSpareSelf = () => {
+  const mail = llqaMyMail().mail;
+  const [f, setF] = useState(null); // {old, pw}
+  const [made, setMade] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  const save = async () => {
+    setBusy(true);
+    setMsg(null);
+    const r = await llqaSparePass({ mail }, f.old, f.pw);
+    setBusy(false);
+    if (r.ok) return setMade(f.pw);
+    if (r.error) setMsg({ t: r.error });
+  };
+  const out = () => {
+    try {
+      if (made) sessionStorage.setItem("llqa_signin_msg", "✓ The password is changed. Sign in with the new one.");
+    } catch (e) {}
+    llqaSignOutAll();
+  };
+  return React.createElement(
+    SettingCard,
+    { title: "Emergency sign-in", icon: llqaIcon("key-round"), color: c.accent },
+    React.createElement(
+      "div",
+      { style: { paddingTop: 12 } },
+      llqaAccText("You are signed in with the emergency sign-in. It opens everything, and the owner is told that it was used. Use your own account for the daily work.", c.text, "t", { marginBottom: 12 }),
+      made
+        ? React.createElement(LLQAAccSpareMade, { mail, pw: made, done: out })
+        : f
+          ? llqaAccBox([
+              llqaAccGrid([React.createElement(LLQAAccPass, { label: "Present password", value: f.old, onChange: (v) => setF({ ...f, old: v }) }), React.createElement(LLQAAccField, { label: "New password", value: f.pw, onChange: (v) => setF({ ...f, pw: v }), max: 128, onEnter: save })], "g"),
+              React.createElement(LLQAAccStrength, { key: "s", pw: f.pw, words: llqaSpareWords(mail) }),
+              llqaAccMsg(msg),
+              llqaAccLine([llqaAccBtn(busy ? "Saving…" : "Save", save, { key: "s", solid: true, tone: "accent", disabled: busy || !f.old || !f.pw }), llqaAccBtn("Another password", () => setF({ ...f, pw: llqaSpareNew() }), { key: "a", disabled: busy }), llqaAccBtn("Cancel", () => { setF(null); setMsg(null); }, { key: "x" })], "b"),
+            ])
+          : llqaAccLine([llqaAccBtn("Sign out", out, { key: "o", solid: true, tone: "accent" }), llqaAccBtn("Change its password", () => setF({ old: "", pw: llqaSpareNew() }), { key: "p" })]),
     ),
   );
 };

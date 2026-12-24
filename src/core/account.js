@@ -139,6 +139,7 @@ const LLQA_CODE_SAY = {
 const LLQAGuard = (() => {
   let given = { at: 0, until: 0 }; // the last right code in this sign-in
   let off = [];
+  let turn = 0;
   const tok = async (fresh) => fb.auth.currentUser.getIdToken(!!fresh);
   const urlOk = (u) => /^https:\/\/script\.google\.com\/(a\/macros\/[\w.-]+|macros)\/s\/[\w-]+\/exec$/.test(String(u || "")) || (!!window.__LLQA_EMU && /^http:\/\/127\.0\.0\.1:\d+\//.test(String(u || "")));
   // one request to the mail service: {ok, …} or {error, say}
@@ -231,6 +232,8 @@ const LLQAGuard = (() => {
       llqaSignOutAll();
     };
     let proof = false;
+    const now = turn;
+    if (acct.key === "owner") llqaSpareWatch((f) => (now === turn ? off.push(f) : f())).catch(() => {});
     try {
       off.push(
         fb.db.collection("accounts").doc(uid).onSnapshot(LLQA_META, (s) => {
@@ -266,6 +269,7 @@ const LLQAGuard = (() => {
     } catch (e) {}
   };
   const stop = () => {
+    turn++;
     off.forEach((f) => {
       try {
         f();
@@ -616,6 +620,98 @@ const llqaLoginNameSet = async (name) => {
   } catch (e) {
     return { error: llqaAuthMsg(e) };
   }
+};
+/* ---------- v94.2: the emergency sign-in ----------
+   A spare admin of the owner's for the day they can't get in (the mailbox lost, no codes coming): an email and a password
+   that is hard to guess. It opens the CRM without a code, so the password is its only lock. Google keeps it scrambled:
+   nobody can read it, and it is in no file. It is set once: nothing in the CRM shows it afterwards, no list and no
+   computer; which one it is stands in the owner's private settings, and the owner is told when it was used. */
+const LLQA_SPARE_SEEN = "llqa_spare_seen_v1";
+const llqaSpareNew = () => [0, 1, 2, 3].map(() => llqaRandStr(5, "abcdefghjkmnpqrstuvwxyz23456789")).join("-");
+const llqaSpareWeak = (pw, words) => (String(pw || "").length < 14 || llqaPassStrength(pw, words)[0] < 3 ? "Too easy to guess for a sign-in that opens everything. Take the suggested one, or five words that don't belong together." : "");
+const llqaSpareWords = (mail) => [String(mail || "").split("@")[0], (llqaAcct() || {}).name];
+const llqaSpareMake = async (mail, pw) => {
+  const s = LLQAAuth.get();
+  const a = s.acct || {};
+  const to = llqaMailNorm(mail);
+  if (a.key !== "owner") return { error: "Only the owner can make it." };
+  if (!llqaMailOk(to) || llqaMailMadeUp(to)) return { error: "Write the whole email address." };
+  if (to === llqaMailNorm(llqaMyMail().mail)) return { error: "That is your own sign-in. Use another email for this one." };
+  const weak = llqaSpareWeak(pw, llqaSpareWords(to));
+  if (weak) return { error: weak };
+  if (!(await llqaAskCode("an emergency sign-in"))) return { error: "" };
+  const A = llqaMaker();
+  let made = null;
+  try {
+    made = await A.createUserWithEmailAndPassword(to, String(pw));
+    const uid = made.user.uid;
+    const b = fb.db.batch();
+    b.set(fb.db.collection("accounts").doc(uid), { id: uid, role: "superadmin", key: "a-" + llqaRandStr(8, "abcdefghjkmnpqrstuvwxyz23456789"), name: "Super Admin", active: true, spare: true, createdAt: new Date().toISOString() });
+    b.set(fb.db.collection("adminSecure").doc(s.uid), { spare: { uid, mail: to, at: Date.now() } }, { merge: true });
+    await b.commit();
+    LLQAGuard.watch(s.uid, a);
+    return { ok: true };
+  } catch (e) {
+    try {
+      if (made) await made.user.delete();
+    } catch (x) {}
+    return { error: /email-already-in-use/.test(String((e && e.code) || "")) ? "This email has a sign-in already. Use another one." : llqaAuthMsg(e) };
+  } finally {
+    try {
+      await A.signOut();
+    } catch (x) {}
+  }
+};
+// its password: the present one, then the new one
+const llqaSparePass = async (sp, old, pw) => {
+  const weak = llqaSpareWeak(pw, llqaSpareWords(sp.mail));
+  if (weak) return { error: weak };
+  if (!(await llqaAskCode("the emergency password"))) return { error: "" };
+  const A = llqaMaker();
+  try {
+    const r = await A.signInWithEmailAndPassword(sp.mail, String(old));
+    await r.user.updatePassword(String(pw));
+    return { ok: true };
+  } catch (e) {
+    const m = llqaAuthMsg(e);
+    return { error: m === "wrong" ? "Its present password is wrong." : m };
+  } finally {
+    try {
+      await A.signOut();
+    } catch (x) {}
+  }
+};
+const llqaSpareUsed = (acct) => fb.db.collection("accounts").doc(acct.uid || acct.id).set({ usedAt: Date.now(), usedOn: llqaThisPc() }, { merge: true }).catch(() => {});
+// the owner is told once on each computer that it was used, and can switch it off there (nothing of it stands in the CRM)
+const llqaSpareOff = async (sp) => {
+  if (!confirm("Switch the emergency sign-in off? It opens nothing any more, and whoever uses it now is signed out. You can then set a new one in My Account.")) return;
+  if (!(await llqaAskCode("switching the emergency sign-in off"))) return;
+  const s = LLQAAuth.get();
+  try {
+    const b = fb.db.batch();
+    b.set(fb.db.collection("accounts").doc(sp.uid), { active: false }, { merge: true });
+    b.update(fb.db.collection("adminSecure").doc(s.uid), { spare: firebase.firestore.FieldValue.delete() });
+    await b.commit();
+    llqaToast({ kind: "info", ttl: 9000, text: "✓ The emergency sign-in is off." });
+  } catch (e) {
+    llqaToast({ kind: "warn", ttl: 9000, text: "It was not switched off: " + llqaAuthMsg(e) });
+  }
+};
+const llqaSpareWatch = async (keep) => {
+  const s = await llqaSecureGet();
+  const sp = s && s.spare;
+  if (!sp || !sp.uid) return;
+  keep(
+    fb.db.collection("accounts").doc(sp.uid).onSnapshot((d) => {
+      const x = d.exists ? d.data() || {} : {};
+      if (d.metadata.fromCache || !x.usedAt || x.active === false || x.usedAt < Date.now() - 30 * 86400000) return;
+      try {
+        if (x.usedAt <= Number(localStorage.getItem(LLQA_SPARE_SEEN) || 0)) return;
+        localStorage.setItem(LLQA_SPARE_SEEN, String(x.usedAt));
+      } catch (e) {}
+      llqaToast({ kind: "warn", key: "spare", sticky: true, text: "The emergency sign-in was used: " + llqaAccWhen(x.usedAt) + (x.usedOn ? ", " + x.usedOn : "") + ". Was it you?", actions: [{ label: "It was me", tone: "accent", run: () => {} }, { label: "No, switch it off", tone: "danger", run: () => llqaSpareOff(sp) }] });
+    }, () => {}),
+  );
 };
 // after a sign-in with a new email: the login name points to it, the codes go to it, the owner's public note keeps no email
 const llqaMailSettled = async (uid, acct) => {

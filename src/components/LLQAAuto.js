@@ -12806,7 +12806,7 @@ const LLQASignInSettings = () => {
   const [mine, setMine] = React.useState(null); // {old, n1, n2, msg}
   if (!me) return null;
   const pins = new Map((ctx.accountPins || []).filter((p) => p && p.id).map((p) => [String(p.id), p]));
-  const all = (ctx.accounts || []).filter((a) => a && a.key);
+  const all = (ctx.accounts || []).filter((a) => a && a.key && !a.spare); // v94.2: the emergency sign-in stands only in the owner's My Account
   const list = all
     .filter((a) => a.role === kind)
     .filter((a) => !q || (String(a.name) + " " + llqaAcctKeyLabel(a)).toLowerCase().includes(q.toLowerCase()))
