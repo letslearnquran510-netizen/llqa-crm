@@ -1,7 +1,7 @@
 /* ============================================================
    v94: Settings → My Account — an admin's own sign-in, all in one place
    The email, a login name, the password, two-step sign-in, recovery codes, the computers, alerts and what asks for a
-   code; and the two things that make codes work: the newest database rules and the academy's mail service.
+   code; and what makes codes work, the academy's mail service. (The database's rules stand in System Health.)
    ============================================================ */
 const llqaAccBtn = (label, onClick, opt) => llqaMini(label, onClick, { big: true, ...(opt || {}) });
 const llqaAccText = (t, col, key, st) => React.createElement("div", { key, style: { color: col || c.textSec, fontSize: 12, lineHeight: 1.55, ...(st || {}) } }, t);
@@ -340,6 +340,7 @@ const llqaUseProofs = (uid, on) => {
 };
 
 /* ---------- the section ---------- */
+const LLQA_ACC_SOON = "This starts once the CRM's security update is done."; // the newest database rules aren't in Firebase yet
 const LLQAMyAccount = () => {
   const S = llqaUseAuth();
   const a = S.acct || {};
@@ -375,7 +376,7 @@ const LLQAMyAccount = () => {
   useEffect(() => {
     askRules();
     LLQAGuard.tok().then((t) => setAt(Number(llqaClaims(t).auth_time)), () => {});
-    // back from Firebase or the mailbox: what was done there is seen at once
+    // back from the mailbox: what was done there is seen at once
     const back = () => {
       if (document.hidden) return;
       askRules();
@@ -399,7 +400,6 @@ const LLQAMyAccount = () => {
   const rec = sec && sec.rec ? Object.keys(sec.rec).length : 0;
   const steps = [
     ["mail", "Your official email", mail.ok && !wait, mail.ok ? mail.mail : wait ? "Waiting: press the link in " + wait.mail : "Change the temporary email to your official one, or confirm the one you have."],
-    ["rules", "Newest database rules", rules === true, rules === true ? "They are in Firebase." : "Copy them here, paste them in Firebase."],
     ["codes", "Codes by email", !!a.codes, a.codes ? "Codes go to " + llqaMailMask((sec && sec.mail) || mail.mail) + "." : "A small script in your Google account sends them. About 3 minutes, once."],
     ["two", "Two-step sign-in", !!a.two, a.two ? (a.two === "always" ? "Every sign-in asks for a code." : "New computers ask for a code.") : "A stolen password alone opens nothing."],
     ["rec", "Recovery codes", rec > 0, rec ? rec + " left" : "For the day your mailbox can't be reached."],
@@ -413,7 +413,7 @@ const LLQAMyAccount = () => {
       if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
     }, 80);
   };
-  const need = { rules: "", mail: "", codes: rules !== true ? "Publish the database rules first." : !mail.ok ? "Confirm your email first." : "", two: !a.codes ? "Set up codes by email first." : "", rec: rules !== true ? "Publish the database rules first." : "" };
+  const need = { mail: "", codes: !mail.ok ? "Confirm your email first." : rules === false ? LLQA_ACC_SOON : "", two: !a.codes ? "Set up codes by email first." : "", rec: rules === false ? LLQA_ACC_SOON : "" };
   return React.createElement(
     React.Fragment,
     null,
@@ -431,7 +431,7 @@ const LLQAMyAccount = () => {
                 { key: k, style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12, padding: "11px 0", borderBottom: i < steps.length - 1 ? "1px solid " + c.border : "none" } },
                 React.createElement("span", { "aria-hidden": true, style: { width: 26, height: 26, borderRadius: 13, flexShrink: 0, display: "grid", placeItems: "center", fontSize: 12, fontWeight: 700, background: ok ? c.successBg : nextStep && nextStep[0] === k ? c.accentFill : c.bgDeep, color: ok ? c.success : nextStep && nextStep[0] === k ? c.accentText : c.textSec, border: "1px solid " + (ok ? llqaAlpha(c.success, "55") : nextStep && nextStep[0] === k ? "transparent" : c.border) } }, ok ? React.createElement(Check, { size: 14 }) : i + 1),
                 React.createElement("div", { style: { flex: "1 1 190px", minWidth: 0 } }, React.createElement("div", { style: { color: c.text, fontSize: 13, fontWeight: 600 } }, label, ok ? React.createElement("span", { style: { position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" } }, " (done)") : null), llqaAccText(need[k] && !ok ? need[k] : note, null, "n", { fontSize: 11.5, marginTop: 1, overflowWrap: "anywhere" })),
-                ok ? null : llqaAccBtn({ mail: "Set the email", rules: "Copy the rules", codes: "Set it up", two: "Switch it on", rec: "Make the codes" }[k], () => jump(k), { key: "o", solid: nextStep && nextStep[0] === k, tone: nextStep && nextStep[0] === k ? "accent" : "", disabled: !!need[k], title: need[k] || label }),
+                ok ? null : llqaAccBtn({ mail: "Set the email", codes: "Set it up", two: "Switch it on", rec: "Make the codes" }[k], () => jump(k), { key: "o", solid: nextStep && nextStep[0] === k, tone: nextStep && nextStep[0] === k ? "accent" : "", disabled: !!need[k] || (rules !== true && (k === "codes" || k === "rec")), title: need[k] || label }),
               ),
             ),
           ),
@@ -439,13 +439,11 @@ const LLQAMyAccount = () => {
       : null,
     // what still has to be set up stands in the order of the steps; once done it goes to the end
     React.createElement(LLQAAccSignIn, { key: "in", a, mail, wait, setWait, open, setOpen, look }),
-    rules === true ? null : React.createElement(LLQAAccRules, { key: "rules", rules, askRules }),
     a.codes ? null : React.createElement(LLQAAccService, { key: "svc", a, mail, sec, rules, open, setOpen }),
     React.createElement(LLQAAccTwo, { key: "two", a, uid, sec, rules, open, setOpen, rec }),
     React.createElement(LLQAAccOuts, { key: "outs", a, uid, proofs, at, sec, rules }),
     React.createElement(LLQAAccProtect, { key: "prot", a, sec, rules }),
     a.codes ? React.createElement(LLQAAccService, { key: "svc", a, mail, sec, rules, open, setOpen }) : null,
-    rules === true ? React.createElement(LLQAAccRules, { key: "rules", rules, askRules }) : null,
   );
 };
 // the person: photo, name, title, phone, and how far the account's safety is
@@ -748,7 +746,7 @@ const LLQAAccTwo = ({ a, uid, sec, rules, open, setOpen, rec }) => {
     React.createElement(
       "div",
       { id: "acc-two", style: { padding: "12px 0 14px", borderBottom: "1px solid " + c.border } },
-      llqaAccText(ready ? "After the password, the CRM asks for a 6-digit code from your email. Without it the database gives nothing." : "This needs codes by email: set them up below first.", ready ? null : c.warn, "t", { marginBottom: 12 }),
+      llqaAccText(ready ? "After the password, the CRM asks for a 6-digit code from your email. Without it the database gives nothing." : "This needs codes by email. Set them up first.", ready ? null : c.warn, "t", { marginBottom: 12 }),
       React.createElement("div", { role: "radiogroup", "aria-label": "Two-step sign-in", style: { display: "flex", gap: 10, flexWrap: "wrap" } }, choice("new", "On new computers", "A trusted computer is asked once every 30 days. Recommended."), choice("always", "At every sign-in", "Also after each refresh of the page."), choice("", "Off", "The password alone opens the CRM.")),
       msg && msg.at !== "rec" ? React.createElement("div", { style: { marginTop: 10 } }, llqaAccMsg(msg)) : null,
     ),
@@ -804,7 +802,7 @@ const LLQAAccTwo = ({ a, uid, sec, rules, open, setOpen, rec }) => {
               : null,
         ),
       },
-      codes ? null : llqaAccBtn(busy === "rec" ? "Making…" : rec ? "Make new ones" : "Make 10 codes", make, { key: "m", solid: open === "rec" && !rec, tone: open === "rec" && !rec ? "accent" : "", disabled: !!busy || rules !== true, title: rules === true ? "" : "Publish the database rules first" }),
+      codes ? null : llqaAccBtn(busy === "rec" ? "Making…" : rec ? "Make new ones" : "Make 10 codes", make, { key: "m", solid: open === "rec" && !rec, tone: open === "rec" && !rec ? "accent" : "", disabled: !!busy || rules !== true, title: rules === false ? LLQA_ACC_SOON : ""}),
     ),
   );
 };
@@ -858,7 +856,7 @@ const LLQAAccOuts = ({ a, uid, proofs, at, sec, rules }) => {
             ],
             "a",
           )
-        : React.createElement(React.Fragment, null, msg ? React.createElement("div", { style: { marginBottom: 8 } }, llqaAccMsg(msg)) : null, llqaAccLine([llqaAccBtn("Sign out everywhere else", () => setAsk(true), { key: "o", tone: "danger", disabled: rules !== true, title: rules === true ? "" : "Publish the database rules first" }), llqaAccBtn("Sign-in log", () => { window.__llqaSettingsSection = "security"; window.dispatchEvent(new Event("llqa-settings")); }, { key: "l" })], "ln")),
+        : React.createElement(React.Fragment, null, msg ? React.createElement("div", { style: { marginBottom: 8 } }, llqaAccMsg(msg)) : null, llqaAccLine([llqaAccBtn("Sign out everywhere else", () => setAsk(true), { key: "o", tone: "danger", disabled: rules !== true, title: rules === false ? LLQA_ACC_SOON : "" }), llqaAccBtn("Sign-in log", () => { window.__llqaSettingsSection = "security"; window.dispatchEvent(new Event("llqa-settings")); }, { key: "l" })], "ln")),
     ),
   );
 };
@@ -989,7 +987,7 @@ const LLQAAccService = ({ a, mail, sec, rules, open, setOpen }) => {
           icon: "mail",
           label: "Mail service",
           value: a.codes ? "On" : "Not set up yet",
-          note: a.codes ? "Codes go to " + llqaMailMask((sec && sec.mail) || mail.mail) + "." : !can ? (rules !== true ? "Publish the database rules first." : "Confirm your email first.") : "About 3 minutes, once.",
+          note: a.codes ? "Codes go to " + llqaMailMask((sec && sec.mail) || mail.mail) + "." : !mail.ok ? "Confirm your email first." : rules === false ? LLQA_ACC_SOON : "About 3 minutes, once.",
           tone: a.codes ? c.success : c.warn,
           open: on ? guide : msg && !sm ? llqaAccBox([llqaAccMsg(msg)], "m") : null,
         },
@@ -1022,63 +1020,41 @@ const LLQAAccService = ({ a, mail, sec, rules, open, setOpen }) => {
     ),
   );
 };
-// the newest database rules: copied here with the owner's own number in them, pasted in Firebase, checked from here
-const LLQAAccRules = ({ rules, askRules }) => {
+// Settings → Advanced → System Health: the database's rules (who may read and change what). They are published by the
+// CRM's developer; when newer ones wait, this window gives them, with the owner's own number in them
+const LLQARulesWin = ({ onClose }) => {
   const [text, setText] = useState("");
   const [msg, setMsg] = useState(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    if (rules !== false || text) return;
     llqaRulesText().then(setText, (e) => setMsg({ t: (e && e.message) || "The rules could not be read. Check the internet." }));
-  }, [rules]);
+  }, []);
   const check = async () => {
     setBusy(true);
-    const r = await askRules();
+    const r = await llqaRulesCheck();
     setBusy(false);
-    setMsg(r === true ? null : r === null ? { t: "No answer from the cloud. Try again." } : { t: "Not there yet. Paste them, press Publish, and wait a minute." });
+    setMsg(r === true ? { ok: true, t: "✓ Up to date." } : { t: r === null ? "No answer from the cloud. Try again." : "Not there yet. Publishing takes up to a minute." });
   };
   const url = "https://console.firebase.google.com/project/" + firebaseConfig.projectId + "/firestore/databases/-default-/rules";
-  return React.createElement(
-    SettingCard,
-    { title: "Database rules", icon: llqaIcon("lock"), color: rules === true ? c.success : c.warn },
+  return llqaShell(
+    "Database rules",
+    "Newer rules wait to be published in Firebase.",
     React.createElement(
       "div",
-      { id: "acc-rules" },
-      React.createElement(
-        LLQAAccRow,
-        {
-          icon: "shield",
-          label: "Who may read and change what, checked by the database itself",
-          value: rules === null ? "Asking…" : rules ? "The newest rules are in Firebase" : "The newest rules are not in Firebase yet",
-          tone: c.warn,
-          last: true,
-          open:
-            rules === false
-              ? llqaAccBox(
-                  [
-                    React.createElement(
-                      "ol",
-                      { key: "o", style: { margin: 0, paddingLeft: 20, color: c.textSec, fontSize: 12.5, lineHeight: 1.7 } },
-                      React.createElement("li", null, "Reload every open CRM tab first."),
-                      React.createElement("li", null, "Press “Copy the rules”, then “Open Firebase”."),
-                      React.createElement("li", null, "Delete everything in the box there, paste, and press Publish."),
-                      React.createElement("li", null, "Come back to this page: it checks by itself."),
-                    ),
-                    llqaAccLine(
-                      [
-                        llqaAccBtn(text ? "Copy the rules" : "Loading…", () => llqaCopyText(text).then(() => setMsg({ ok: true, t: "Copied. Now paste them in Firebase." })), { key: "c", solid: true, tone: "accent", icon: "copy", disabled: !text }),
-                        React.createElement("a", { key: "f", href: url, target: "_blank", rel: "noopener noreferrer", style: { display: "inline-flex", alignItems: "center", gap: 6, padding: "8px 14px", borderRadius: 7, border: "1px solid " + llqaAlpha(c.accent, "55"), color: c.accent, fontSize: 12, fontWeight: 700, textDecoration: "none" } }, "Open Firebase", React.createElement(llqaIcon("external-link"), { size: 13, "aria-hidden": true })),
-                        llqaAccBtn(busy ? "Checking…" : "Check now", check, { key: "k", disabled: busy }),
-                      ],
-                      "b",
-                    ),
-                    llqaAccMsg(msg),
-                  ],
-                  "r",
-                )
-              : null,
-        },
+      { style: { display: "grid", gap: 12 } },
+      llqaAccText("Copy them, open Firebase, replace everything in the box there, and press Publish."),
+      llqaAccLine(
+        [
+          llqaAccBtn(text ? "Copy the rules" : "Loading…", () => llqaCopyText(text).then(() => setMsg({ ok: true, t: "Copied." })), { key: "c", solid: true, tone: "accent", icon: "copy", disabled: !text }),
+          llqaAccBtn("Open Firebase", () => window.open(url, "_blank", "noopener"), { key: "f", icon: "external-link" }),
+          llqaAccBtn(busy ? "Checking…" : "Check", check, { key: "k", disabled: busy }),
+        ],
+        "b",
       ),
+      llqaAccMsg(msg),
     ),
+    null,
+    { onClose, width: 520 },
   );
 };
+Object.assign(LLQA_MODALS3, { dbRules: LLQARulesWin });
