@@ -84,7 +84,10 @@ function App() {
     document.documentElement.style.setProperty("--llqaZoom", dMap[d] || "1"); // v70: full-height layout at every Density
   }, [llqaLookS && llqaLookS.density, llqaLookS && llqaLookS.fontSize]);
   const [page, setPage] = useState("dashboard");
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(() => !llqaIsPhone()); // v93: on a phone the menu is closed at first and slides over the page
+  React.useEffect(() => {
+    if (llqaIsPhone()) setOpen(false);
+  }, [page]);
   const [expandedGroups, setExpandedGroups] = useState({});
   // v75: a salary change is kept on the teacher (from its day), and the leaving date when one resigns or is terminated
   const [teachers, setTeachers] = useFirestoreCollection("teachers", initTeachers, llqaTeachersChanged); // v93: followed in the store
@@ -484,7 +487,7 @@ function App() {
               setAutoAttendance([
                 ...(autoAttendance || []),
                 {
-                  id: Date.now() + Math.floor(Math.random() * 1000),
+                  id: llqaNewNum(),
                   userId: uid,
                   userName: u.name,
                   role: u.role,
@@ -571,18 +574,17 @@ function App() {
     ? (a) =>
         setTeachers(_mb(teachers, typeof a === "function" ? a(scTeachers) : a))
     : setTeachers;
+  // v93: everyone they teach: also a subject student whose other classes are with somebody else, and whoever stands in their Timetable
+  const mySids = _isT ? llqaClsTeacherSids(user, teachers, students) : null;
   const scStudents = _isT
-    ? students.filter(
-        (s) =>
-          String(s.teacher || "").trim() === String(user.name || "").trim(),
-      )
+    ? students.filter((s) => s && mySids.has(String(s.id)))
     : students;
   const scSetStudents = _isT
     ? (a) =>
         setStudents(_mb(students, typeof a === "function" ? a(scStudents) : a))
     : setStudents;
   // v65: what the automation screens and pop-ups read
-  LLQAApp.set({ procInventory, setProcInventory, procPurchases, setProcPurchases, /* v83: procurement */ reportsDoc, setReportsDoc, /* v84: reports */ views, setViews, accounts, accountPins, autoAttendance, setAutoAttendance, /* v81 */ trainingPrograms, setTrainingPrograms, parentNotes, setParentNotes, setTeacherFeedback, /* v80: training, families' messages and ratings */ teacherFeedback, hrHiring, setHrHiring, /* v78: parents' feedback (the score), new hires */ apLiabilities, setApLiabilities, finance, setFinance, /* v77: bills, the finance document */ user, setPage, page, teachers, setTeachers, students, setStudents, salesMasterData, upsertSalesMaster, dailyProgress, setDailyProgress, arPayments, waitlist, setWaitlist, messageLog, setMessageLog, messaging, setMessaging, automation, setAutomation, leaves, setLeaves, covers, setCovers, parentRequests, setParentRequests, calendar, setCalendar, setArPayments, teamLeads, makeups, setMakeups, leads, setLeads, rewards, setRewards, salesReferrals, setSalesReferrals, pages: visibleNav.map((n) => n.id), runnerInfo, setRunnerInfo, attendanceHistory, appSettings, attNeed, clsNeed, shifts, setShifts, payrollHistory, setPayrollHistory, qcViolations, setQcViolations, /* v93 */ setAppSettings }); // v75: payroll (month close, reminders, My pay) // v74: shifts (handover, feedback) // v73: clsNeed (older months of class records) // v72: attNeed (older months on request) // v71: appSettings (exchange rates for the Autopilot) // v68: Dashboard "Teachers in today"
+  LLQAApp.set({ procInventory, setProcInventory, procPurchases, setProcPurchases, /* v83: procurement */ reportsDoc, setReportsDoc, /* v84: reports */ views, setViews, accounts, accountPins, autoAttendance, setAutoAttendance, /* v81 */ trainingPrograms, setTrainingPrograms, parentNotes, setParentNotes, setTeacherFeedback, /* v80: training, families' messages and ratings */ teacherFeedback, hrHiring, setHrHiring, /* v78: parents' feedback (the score), new hires */ apLiabilities, setApLiabilities, finance, setFinance, /* v77: bills, the finance document */ user, setPage, page, teachers, setTeachers, students, setStudents, salesMasterData, upsertSalesMaster, dailyProgress, setDailyProgress, arPayments, waitlist, setWaitlist, messageLog, setMessageLog, messaging, setMessaging, automation, setAutomation, leaves, setLeaves, covers, setCovers, parentRequests: llqaReqsNow(parentRequests) /* v93: with the families' answers */, setParentRequests, calendar, setCalendar, setArPayments, teamLeads, makeups, setMakeups, leads, setLeads, rewards, setRewards, salesReferrals, setSalesReferrals, pages: visibleNav.map((n) => n.id), runnerInfo, setRunnerInfo, attendanceHistory, appSettings, attNeed, clsNeed, shifts, setShifts, payrollHistory, setPayrollHistory, qcViolations, setQcViolations, /* v93 */ setAppSettings, customRoles /* Sign-ins → + Staff sign-in (it never saw the roles: no staff member could get a sign-in) */ }); // v75: payroll (month close, reminders, My pay) // v74: shifts (handover, feedback) // v73: clsNeed (older months of class records) // v72: attNeed (older months on request) // v71: appSettings (exchange rates for the Autopilot) // v68: Dashboard "Teachers in today"
   const render = () => {
     switch (page) {
       case "dashboard":
@@ -782,7 +784,7 @@ function App() {
         : user.role && user.role.indexOf("custom:") === 0
           ? "warn"
           : "success";
-  const userInitial = user.name.charAt(0).toUpperCase();
+  const userInitial = llqaTxt(user.name).charAt(0).toUpperCase();
   return React.createElement(
     "div",
     {
@@ -799,7 +801,7 @@ function App() {
       {
         // v69: "Always dark" sidebar — its own theme scope, colours tuned for dark
         ...(llqaSideDark ? { "data-theme": "dark", "data-backdrop": llqaBack } : {}),
-        className: "lq-rail", // v85: the menu (glass in Liquid glass)
+        className: "lq-rail" + (open ? " is-open" : ""), // v85: the menu (glass in Liquid glass)
         style: {
           ...(llqaSideDark ? llqaVarStyle(llqaSideVars) : {}),
           width: open ? 210 : 54,
@@ -1201,6 +1203,7 @@ function App() {
         ),
       ),
     ),
+    open && React.createElement("div", { className: "llqa-rail-back", onClick: () => setOpen(false) }), // v93: phones only (index.html)
     React.createElement(
       "div",
       {
@@ -1286,10 +1289,14 @@ function App() {
             },
             user.teacherCode,
           ),
-          React.createElement(Badge, {
-            text: user.display,
-            color: roleBadgeColor,
-          }),
+          React.createElement(
+            "span",
+            { className: "llqa-top-name", style: { display: "contents" } },
+            React.createElement(Badge, {
+              text: user.display,
+              color: roleBadgeColor,
+            }),
+          ),
           React.createElement(
             "button",
             {
@@ -1385,7 +1392,7 @@ function App() {
           },
         },
         React.createElement(ErrorBoundary, { key: page }, render()),
-        React.createElement(LLQAHost, null),
+        React.createElement(ErrorBoundary, { key: "win", win: true }, React.createElement(LLQAHost, null)), // v93: a window that fails is closed, the CRM goes on
       ),
     ),
   );

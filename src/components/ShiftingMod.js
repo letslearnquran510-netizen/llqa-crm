@@ -40,7 +40,7 @@ const ShiftingMod = ({
       );
     if (fReason !== "all")
       d = d.filter((s) =>
-        s.reason.toLowerCase().includes(fReason.toLowerCase()),
+        llqaTxt(s.reason).toLowerCase().includes(fReason.toLowerCase()),
       );
     if (fSps !== "all")
       d = d.filter((s) => (fSps === "yes" ? s.sps === "yes" || s.sps === "na" : s.sps !== "yes" && s.sps !== "na")); // v74: Not Required is done
@@ -56,7 +56,7 @@ const ShiftingMod = ({
       d = d.filter(
         (s) => (today - new Date(s.date)) / (1000 * 60 * 60 * 24) <= 365,
       );
-    return d.sort((a, b) => new Date(b.date) - new Date(a.date));
+    return d.slice().sort((a, b) => llqaTxt(b.date).localeCompare(llqaTxt(a.date)));
   }, [shifts, search, fReason, fSps, fDate]);
   const stats = useMemo(() => {
     const last30 = shifts.filter(
@@ -78,17 +78,18 @@ const ShiftingMod = ({
   const rc = useMemo(() => {
     const g = {};
     shifts.forEach((s) => {
-      const k = s.reason.includes("Resign")
+      const why = String(s.reason || "");
+      const k = why.includes("Resign")
         ? "Resignation"
-        : s.reason.includes("Terminated") || s.reason.includes("Fired")
+        : why.includes("Terminated") || why.includes("Fired")
           ? "Terminated"
-          : s.reason.includes("Leave") || s.reason.includes("sick")
+          : why.includes("Leave") || why.includes("sick")
             ? "Leave/Sick"
-            : s.reason.includes("Ramadan")
+            : why.includes("Ramadan")
               ? "Ramadan"
-              : s.reason.includes("Time")
+              : why.includes("Time")
                 ? "Time Change"
-                : s.reason.includes("Parent") || s.reason.includes("Request")
+                : why.includes("Parent") || why.includes("Request")
                   ? "Parent Req"
                   : "Other";
       g[k] = (g[k] || 0) + 1;
@@ -98,9 +99,11 @@ const ShiftingMod = ({
   const tT = useMemo(() => {
     const out = {},
       inn = {};
+    // v93: a change of time only is not a student given away and received; a move of two teachers' classes counts for each
     shifts.forEach((s) => {
-      out[s.fromT] = (out[s.fromT] || 0) + 1;
-      inn[s.toT] = (inn[s.toT] || 0) + 1;
+      const a = String(s.fromT || "").split(", ").filter(Boolean), b = String(s.toT || "").split(", ").filter(Boolean);
+      a.filter((x) => !b.includes(x)).forEach((x) => (out[x] = (out[x] || 0) + 1));
+      b.filter((x) => !a.includes(x)).forEach((x) => (inn[x] = (inn[x] || 0) + 1));
     });
     return {
       top_out: Object.entries(out)
@@ -114,7 +117,7 @@ const ShiftingMod = ({
   const monthly = useMemo(() => {
     const g = {};
     shifts.forEach((s) => {
-      const m = s.date.substring(0, 7);
+      const m = String(s.date || "").substring(0, 7);
       g[m] = (g[m] || 0) + 1;
     });
     return Object.entries(g)
@@ -154,6 +157,8 @@ const ShiftingMod = ({
       type: "bulk",
     });
   };
+  // v93: a move the CRM recorded itself says what happened in the Timetable (what was typed over it was dropped when saving)
+  const locked = modal && modal.type === "edit" && modal.data && modal.data.auto ? "The CRM recorded this move from the Timetable: the student, the teachers and the times stay as they are." : "";
   const save = () => {
     if (!f.student || !f.fromT || !f.toT) return;
     // v74: classes are moved with Change classes and Move students; this window edits the record only. (v93: the code from
@@ -197,14 +202,14 @@ const ShiftingMod = ({
           : s,
       ),
     );
-  const rColor = (r) =>
-    r.includes("Resign") || r.includes("Terminated") || r.includes("Fired")
+  const rColor = (why) =>
+    llqaTxt(why).includes("Resign") || llqaTxt(why).includes("Terminated") || llqaTxt(why).includes("Fired")
       ? "danger"
-      : r.includes("Ramadan")
+      : llqaTxt(why).includes("Ramadan")
         ? "purple"
-        : r.includes("Leave") || r.includes("sick")
+        : llqaTxt(why).includes("Leave") || llqaTxt(why).includes("sick")
           ? "warn"
-          : r.includes("Parent") || r.includes("Request")
+          : llqaTxt(why).includes("Parent") || llqaTxt(why).includes("Request")
             ? "accent"
             : "cyan";
   return React.createElement(
@@ -718,9 +723,9 @@ const ShiftingMod = ({
                     },
                     React.createElement(Badge, {
                       text:
-                        s.reason.length > 20
+                        llqaTxt(s.reason).length > 20
                           ? s.reason.substring(0, 18) + ".."
-                          : s.reason,
+                          : llqaTxt(s.reason),
                       color: rColor(s.reason),
                     }),
                   ),
@@ -1742,9 +1747,9 @@ const ShiftingMod = ({
                   },
                   React.createElement(Badge, {
                     text:
-                      s.reason.length > 25
+                      llqaTxt(s.reason).length > 25
                         ? s.reason.substring(0, 23) + ".."
-                        : s.reason,
+                        : llqaTxt(s.reason),
                     color: rColor(s.reason),
                   }),
                   s.sps === "yes" &&
@@ -1850,7 +1855,7 @@ const ShiftingMod = ({
                 fontSize: 11,
               },
             },
-            "Record a class transfer from one teacher to another. Both teachers and time slots required.",
+            locked ? locked + " Use “Change classes” to move classes." : "Record a class transfer from one teacher to another. Both teachers and time slots required.",
           ),
           React.createElement(
             "div",
@@ -1908,6 +1913,8 @@ const ShiftingMod = ({
             ),
             React.createElement("input", {
               list: "stuShiftOptions",
+              disabled: !!locked,
+              title: locked || undefined,
               value: f.student || "",
               onChange: (e) => {
                 const v = e.target.value;
@@ -2020,6 +2027,8 @@ const ShiftingMod = ({
               React.createElement(
                 NativeSelectWrapper,
                 {
+                  disabled: !!locked,
+                  title: locked,
                   value: f.fromT || "",
                   onChange: (e) => {
                     const v = e.target.value;
@@ -2078,6 +2087,7 @@ const ShiftingMod = ({
             ),
             React.createElement(Inp, {
               label: "Current Time",
+              disabled: locked,
               value: f.fromTime || "",
               onChange: (v) =>
                 setF({
@@ -2146,6 +2156,8 @@ const ShiftingMod = ({
               React.createElement(
                 NativeSelectWrapper,
                 {
+                  disabled: !!locked,
+                  title: locked,
                   value: f.toT || "",
                   onChange: (e) => {
                     const v = e.target.value;
@@ -2204,6 +2216,7 @@ const ShiftingMod = ({
               ),
             ),
             (() => {
+              if (locked) return React.createElement(Inp, { label: "New Time", value: f.toTime || "", onChange: () => {}, disabled: locked });
               if (!f.toT)
                 return React.createElement(Inp, {
                   label: "New Time",
@@ -2227,42 +2240,8 @@ const ShiftingMod = ({
                     }),
                   placeholder: "e.g. 0430 PM",
                 });
-              let tShift = toTeacher.shift || "Night";
-              let baseSched = null;
-              for (const sh of ["Morning", "Evening", "Night", "Weekend"]) {
-                const found = (TT_DATA[sh].teachers || []).find(
-                  (x) => x.name === toTeacher.name || x.code === toTeacher.code,
-                );
-                if (found) {
-                  tShift = sh;
-                  baseSched = found.schedule || {};
-                  break;
-                }
-              }
-              const shiftSlots = (TT_DATA[tShift] || {}).slots || [];
-              const daysForShift =
-                tShift === "Weekend"
-                  ? ["Sat", "Sun"]
-                  : ["Mon", "Tue", "Wed", "Thu", "Fri"];
-              const overlay = toTeacher._ttSchedule || null;
-              const allFreeOpts = [];
-              daysForShift.forEach((day) => {
-                shiftSlots.forEach((pktSlot) => {
-                  const baseVal = baseSched
-                    ? (baseSched[day] || {})[pktSlot]
-                    : undefined;
-                  const ovrVal = overlay
-                    ? (overlay[day] || {})[pktSlot]
-                    : undefined;
-                  const effective = ovrVal !== undefined ? ovrVal : baseVal;
-                  if (!effective || effective === "F") {
-                    allFreeOpts.push({
-                      value: day + "|" + pktSlot,
-                      label: day + " \u00B7 " + to12h(pktSlot) + " PKT",
-                    });
-                  }
-                });
-              });
+              // v93: every shift the teacher works (a teacher on two shifts had "no free slots")
+              const allFreeOpts = LLQABooking.freeSlots(toTeacher).map((x) => ({ value: x.day + "|" + x.slot, label: x.day + " \u00B7 " + to12h(x.slot) + " PKT" }));
               if (allFreeOpts.length === 0) {
                 return React.createElement(
                   "div",
@@ -3011,67 +2990,11 @@ const ShiftingMod = ({
     modal &&
       modal.type === "bulk" &&
       (() => {
-        const fromBookings = (() => {
-          if (!f.bulkFromT) return [];
-          const t = (teachers || []).find((x) => x.name === f.bulkFromT);
-          if (!t) return [];
-          let tShift = t.shift || "Night";
-          let baseSched = null;
-          for (const sh of ["Morning", "Evening", "Night", "Weekend"]) {
-            const found = (TT_DATA[sh].teachers || []).find(
-              (x) => x.name === t.name || x.code === t.code,
-            );
-            if (found) {
-              tShift = sh;
-              baseSched = found.schedule || {};
-              break;
-            }
-          }
-          const slots = (TT_DATA[tShift] || {}).slots || [];
-          const days =
-            tShift === "Weekend"
-              ? ["Sat", "Sun"]
-              : ["Mon", "Tue", "Wed", "Thu", "Fri"];
-          const overlay = t._ttSchedule || null;
-          const out = [];
-          days.forEach((day) => {
-            slots.forEach((slot) => {
-              const baseVal = baseSched
-                ? (baseSched[day] || {})[slot]
-                : undefined;
-              const ovrVal = overlay ? (overlay[day] || {})[slot] : undefined;
-              const effective = ovrVal !== undefined ? ovrVal : baseVal;
-              if (effective && typeof effective === "object" && effective.s) {
-                out.push({
-                  day: day,
-                  slot: slot,
-                  cell: effective,
-                });
-              }
-            });
-          });
-          return out;
-        })();
-        const checkConflict = (toTeacher, day, slot) => {
-          if (!toTeacher) return false;
-          let tShift = toTeacher.shift || "Night";
-          let baseSched = null;
-          for (const sh of ["Morning", "Evening", "Night", "Weekend"]) {
-            const found = (TT_DATA[sh].teachers || []).find(
-              (x) => x.name === toTeacher.name || x.code === toTeacher.code,
-            );
-            if (found) {
-              tShift = sh;
-              baseSched = found.schedule || {};
-              break;
-            }
-          }
-          const overlay = toTeacher._ttSchedule || null;
-          const baseVal = baseSched ? (baseSched[day] || {})[slot] : undefined;
-          const ovrVal = overlay ? (overlay[day] || {})[slot] : undefined;
-          const effective = ovrVal !== undefined ? ovrVal : baseVal;
-          return effective && typeof effective === "object" && effective.s;
-        };
+        // v93: what the move will do, from the booking engine: every shift, student by student (see llqaBulkPlan)
+        const plan = llqaCached("bulk:" + f.bulkFromT + ">" + f.bulkToT, [teachers, LLQAApp.ctx.students], () => llqaBulkPlan(f.bulkFromT, f.bulkToT));
+        const staying = new Map(plan.failed.map((x) => [String(x.s.id), x.why]));
+        const fromBookings = f.bulkFromT ? plan.cells : [];
+        const going = fromBookings.filter((b) => b.stu && !staying.has(String(b.stu.id))).length;
         // v74: through the booking engine — each student's classes go to the new teacher at the family's same times,
         // nothing is overwritten; a class the new teacher can't take is listed; every move is recorded with the reason
         const doBulkShift = () => {
@@ -3165,7 +3088,7 @@ const ShiftingMod = ({
                   lineHeight: 1.5,
                 },
               },
-              "Use when a teacher resigns or leaves. ALL their booked classes will transfer to the new teacher in one operation. Slot conflicts will be skipped and reported.",
+              "Use when a teacher resigns or leaves. ALL their booked classes will transfer to the new teacher in one operation. A student the new teacher can't take at the same times stays where they are; the list below says why.",
             ),
             React.createElement(
               "div",
@@ -3225,8 +3148,8 @@ const ShiftingMod = ({
                   ),
                   (teachers || []) // v78: a teacher who left with classes still booked is here too
                     .map((t) => {
-                      const cf = computeFree(t);
-                      const booked = cf.total - cf.free;
+                      let booked = 0; // v93: counted in the Timetable (a teacher who left counts no slots: they were missing here)
+                      LLQABooking.eachBooked([t], () => booked++);
                       if (booked === 0) return null;
                       return React.createElement(
                         "option",
@@ -3342,7 +3265,7 @@ const ShiftingMod = ({
                       marginBottom: 6,
                     },
                   },
-                  "Classes to transfer (" + fromBookings.length + ")",
+                  "Classes to transfer (" + going + (going < fromBookings.length ? " of " + fromBookings.length : "") + ")",
                   fromBookings.length === 0
                     ? React.createElement(
                         "span",
@@ -3399,12 +3322,7 @@ const ShiftingMod = ({
                       "tbody",
                       null,
                       fromBookings.map((b, i) => {
-                        const toTe = (teachers || []).find(
-                          (x) => x.name === f.bulkToT,
-                        );
-                        const conflict = toTe
-                          ? checkConflict(toTe, b.day, b.slot)
-                          : false;
+                        const why = !b.stu ? "a name only, not a student in Students: move it by hand" : staying.get(String(b.stu.id)) || "";
                         return React.createElement(
                           "tr",
                           {
@@ -3460,27 +3378,31 @@ const ShiftingMod = ({
                                 padding: "4px 6px",
                               },
                             },
-                            conflict
+                            why
                               ? React.createElement(
                                   "span",
                                   {
+                                    title: why,
                                     style: {
                                       color: c.danger,
                                       fontWeight: 700,
                                     },
                                   },
-                                  llqaLabel("\u26A0 SKIP"),
+                                  llqaLabel("\u26A0 Stays: "),
+                                  React.createElement("span", { style: { fontWeight: 400 } }, why),
                                 )
-                              : React.createElement(
-                                  "span",
-                                  {
-                                    style: {
-                                      color: c.success,
-                                      fontWeight: 600,
+                              : f.bulkToT
+                                ? React.createElement(
+                                    "span",
+                                    {
+                                      style: {
+                                        color: c.success,
+                                        fontWeight: 600,
+                                      },
                                     },
-                                  },
-                                  "\u2713 OK",
-                                ),
+                                    "\u2713 OK",
+                                  )
+                                : "\u2014",
                           ),
                         );
                       }),
@@ -3567,12 +3489,12 @@ const ShiftingMod = ({
                   onClick: doBulkShift,
                   icon: ArrowRightLeft,
                   disabled:
-                    !f.bulkFromT || !f.bulkToT || fromBookings.length === 0,
+                    !f.bulkFromT || !f.bulkToT || going === 0,
                 },
                 "Transfer " +
-                  (fromBookings.length || "0") +
+                  going +
                   " Class" +
-                  (fromBookings.length === 1 ? "" : "es"),
+                  (going === 1 ? "" : "es"),
               ),
             ),
           ),

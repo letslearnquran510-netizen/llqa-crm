@@ -66,7 +66,7 @@ const QCMod = ({ teachers, qcViolations, setQcViolations }) => {
     const now = llqaFormNow(form, cur); // v93: "Resolved" on another computer meanwhile stays
     const rec = { ...now, fine: num(now.fine) };
     if (cur) setQcViolations((prev) => (prev || []).map((v) => (v.id === rec.id ? { ...v, ...rec } : v)));
-    else setQcViolations((prev) => [...(prev || []), { ...rec, id: Date.now() }]);
+    else setQcViolations((prev) => [...(prev || []), { ...rec, id: llqaNewNum() }]);
     setModal(null);
   };
   const oDel = (v) =>

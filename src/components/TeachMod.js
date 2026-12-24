@@ -65,7 +65,7 @@ const TeachMod = ({
         .sort((a, b) => b.perfRating - a.perfRating)
         .slice(0, 10)
         .map((t) => ({
-          name: t.name.split(" ").pop(),
+          name: llqaTxt(t.name).split(" ").pop(),
           rating: t.perfRating,
           completion: t.classCompletion,
         })),
@@ -197,11 +197,12 @@ const TeachMod = ({
       attendanceRate: now.attendanceRate || 0,
     };
     if (modal.type === "add") {
-      t.id = Date.now() * 10 + Math.floor(Math.random() * 10); // v93: two office computers never give the same number
+      t.id = llqaNewNum(); // v93: two office computers never give the same number
       t.sno = llqaNextSno(teachers);
       setTeachers((prev) => [...(prev || []), t]);
     } else setTeachers((prev) => (prev || []).map((x) => (x.id === was.id ? { ...x, ...t, ...(x._ttSchedule ? { _ttSchedule: x._ttSchedule } : {}) } : x)));
     if (was) llqaTeacherSaved(was, { ...was, ...t }); // v93: a new name goes to their students, classes and records
+    llqaTwoShiftNote(was, { ...(was || {}), ...t }); // v93
     if (modal.type === "add" && form._hireId != null) llqaHireLink(form._hireId, t.id); // v78: HR's new hire is now a teacher
     if ((t.status === "resigned" || t.status === "terminated") && !(modal.type === "edit" && llqaTeacherGone(modal.data))) {
       // v78: a teacher leaving with students booked — move them
@@ -227,7 +228,7 @@ const TeachMod = ({
     setLeaves([
       ...leaves,
       {
-        id: Date.now(),
+        id: llqaNewNum(),
         ...llqaFormClean(form),
         to,
         days: form.halfDay ? 0.5 : (llqaDays(form.from, to) || 0) + 1,
@@ -1024,9 +1025,9 @@ const TeachMod = ({
                     },
                     React.createElement(Badge, {
                       text: l.type,
-                      color: l.type.includes("Sick")
+                      color: llqaTxt(l.type).includes("Sick")
                         ? "danger"
-                        : l.type.includes("Ramadan")
+                        : llqaTxt(l.type).includes("Ramadan")
                           ? "purple"
                           : "accent",
                     }),
@@ -1253,7 +1254,7 @@ const TeachMod = ({
                       {
                         style: { color: c.textSec, fontSize: 10 },
                       },
-                      new Date(f.createdAt).toLocaleDateString(),
+                      llqaWhenText(f.createdAt),
                     ),
                   ),
                   React.createElement(

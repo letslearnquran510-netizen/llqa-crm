@@ -95,7 +95,7 @@ const AttendanceMod = ({
     const pms = llqaHrPayMap(selectedMonth); // v78: Payroll's net pay
     teachers.forEach((t) => {
       const recs = (history[t.id] || []).filter((h) =>
-        h.date.startsWith(selectedMonth),
+        llqaTxt(h.date).startsWith(selectedMonth),
       );
       const present = recs.filter((r) => r.status === "Present").length;
       const late = recs.filter((r) => r.status === "Late").length;
@@ -130,8 +130,8 @@ const AttendanceMod = ({
     if (search)
       d = d.filter(
         (t) =>
-          t.name.toLowerCase().includes(search.toLowerCase()) ||
-          t.code.includes(search),
+          llqaTxt(t.name).toLowerCase().includes(search.toLowerCase()) ||
+          llqaTxt(t.code).includes(search),
       );
     return d;
   }, [teachers, search, fShift]);
@@ -1493,7 +1493,7 @@ const AttendanceMod = ({
               );
               const sum = monthlySummary[t.id];
               const recs = (history[t.id] || []).filter((h) =>
-                h.date.startsWith(selectedMonth),
+                llqaTxt(h.date).startsWith(selectedMonth),
               );
               return React.createElement(
                 "div",

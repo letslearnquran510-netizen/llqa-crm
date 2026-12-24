@@ -444,7 +444,7 @@ const ViewDetail = ({
                                       fontSize: 9,
                                     },
                                   },
-                                  new Date(f.createdAt).toLocaleDateString(),
+                                  llqaWhenText(f.createdAt),
                                 ),
                               ),
                               React.createElement(

@@ -153,6 +153,7 @@ const llqaProcRequest = (f) => {
     return [...list, p];
   });
   llqaPoLastNum = Math.max(llqaPoLastNum, parseInt(String(p.poNum).slice(3), 10) || 0);
+  setTimeout(llqaNoTwice, 6000); // v93
   return added ? p : null;
 };
 const llqaProcSet = (p, patch, what) => {

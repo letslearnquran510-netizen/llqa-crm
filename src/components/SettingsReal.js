@@ -289,7 +289,7 @@ const LLQABackupAuto = ({ settings, update }) => {
     { title: "Automatic Backup", icon: Download, color: c.success },
     React.createElement(SettingRow, { label: "Auto Backup", desc: "A full copy of the CRM's records in the cloud, made by the first office computer that is open when it is due" }, React.createElement(Toggle, { value: settings.autoBackup !== false, onChange: (v) => update("autoBackup", v) })),
     React.createElement(SettingRow, { label: "Backup Frequency" }, React.createElement(NativeSelectWrapper, { value: settings.backupFreq || "Daily", onChange: (e) => update("backupFreq", e.target.value), style: { padding: "6px 10px", background: c.bgInput, border: "1px solid " + c.border, borderRadius: 5, color: c.text, fontSize: 12 } }, ["Hourly", "Daily", "Weekly"].map((x) => React.createElement("option", { key: x }, x)))),
-    React.createElement(SettingRow, { label: "Data Retention (days)", desc: "Older copies are removed by themselves (the newest three always stay). Hourly copies: one a day after two days." }, React.createElement("input", { type: "number", min: 1, value: settings.retentionDays, onChange: (e) => update("retentionDays", e.target.value), style: { width: 70, padding: "6px 10px", background: c.bgInput, border: "1px solid " + c.border, borderRadius: 5, color: c.text, fontSize: 12, textAlign: "center" } })),
+    React.createElement(SettingRow, { label: "Data Retention (days)", desc: "Older copies are removed by themselves (the newest three always stay). Hourly copies: one a day after two days." }, React.createElement(LLQANum, { type: "number", min: 1, value: settings.retentionDays, onChange: (e) => update("retentionDays", e.target.value), style: { width: 70, padding: "6px 10px", background: c.bgInput, border: "1px solid " + c.border, borderRadius: 5, color: c.text, fontSize: 12, textAlign: "center" } })),
     React.createElement(
       SettingRow,
       { label: "Last Backup", desc: last ? llqaBackupWhat(last) + " · by " + (last.by || "the CRM") : err || (list ? "" : "Looking…") },
@@ -611,7 +611,7 @@ const LLQASetPrices = ({ settings, update }) => {
         React.createElement(
           "div",
           { style: { display: "flex", gap: 6 } },
-          React.createElement("input", { type: "number", min: 0, "aria-label": k + " fee", placeholder: "not set", value: f.amount || "", onChange: (e) => put({ amount: e.target.value }), style: { width: 80, padding: "6px 10px", background: c.bgInput, border: "1px solid " + c.border, borderRadius: 5, color: c.text, fontSize: 12, textAlign: "right" } }),
+          React.createElement(LLQANum, { type: "number", min: 0, "aria-label": k + " fee", placeholder: "not set", value: f.amount || "", onChange: (e) => put({ amount: e.target.value }), style: { width: 80, padding: "6px 10px", background: c.bgInput, border: "1px solid " + c.border, borderRadius: 5, color: c.text, fontSize: 12, textAlign: "right" } }),
           React.createElement(NativeSelectWrapper, { value: f.currency || "USD", onChange: (e) => put({ currency: e.target.value }), style: { padding: "6px 10px", background: c.bgInput, border: "1px solid " + c.border, borderRadius: 5, color: c.text, fontSize: 12 } }, LLQA_FEE_CURRENCIES.map((x) => React.createElement("option", { key: x }, x))),
         ),
       );

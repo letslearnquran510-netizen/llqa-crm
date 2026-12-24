@@ -429,7 +429,7 @@ const FinanceMod = () => {
             React.createElement(
               "div",
               { key: "c", style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" } },
-              React.createElement("input", { type: "number", "aria-label": "Amount to convert", value: conv.amount, onChange: (e) => setConv({ ...conv, amount: e.target.value }), style: { ...llqaSelectStyle, width: 110 } }),
+              React.createElement(LLQANum, { type: "number", "aria-label": "Amount to convert", value: conv.amount, onChange: (e) => setConv({ ...conv, amount: e.target.value }), style: { ...llqaSelectStyle, width: 110 } }),
               llqaSel(conv.from, (v) => setConv({ ...conv, from: v }), Object.keys(R).length ? Object.keys(R) : ["USD"], { key: "f", title: "Currency" }),
               React.createElement("span", { style: { fontSize: 13, fontWeight: 700 } }, "= " + (toPKR.how === "missing" ? "no rate set" : llqaPKR(toPKR.pkr))),
             ),

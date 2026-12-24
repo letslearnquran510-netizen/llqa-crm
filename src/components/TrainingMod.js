@@ -92,7 +92,7 @@ const TrainingMod = ({ teachers, trainingPrograms, setTrainingPrograms }) => {
     }
     const rec = llqaTrainPrep(llqaFormClean(now), cur);
     if (cur) setTrainingPrograms((prev) => (prev || []).map((p) => (p.id === rec.id ? { ...p, ...rec } : p)));
-    else setTrainingPrograms((prev) => [...(prev || []), { ...rec, id: Date.now() }]);
+    else setTrainingPrograms((prev) => [...(prev || []), { ...rec, id: llqaNewNum() }]);
     setModal(null);
   };
   const oDel = (p) =>
@@ -1640,7 +1640,8 @@ const TrainingMod = ({ teachers, trainingPrograms, setTrainingPrograms }) => {
             }),
             React.createElement(Inp, {
               label: "Duration (hours)",
-              value: form.duration || "",
+              value: llqaTrainHours(form) != null ? String(llqaTrainHours(form)) : form.duration || "", // v93: the times say it (what was typed here was replaced when saving)
+              disabled: llqaTrainHours(form) != null ? "Worked out from the start and the end time" : false,
               onChange: (v) =>
                 setForm({
                   ...form,

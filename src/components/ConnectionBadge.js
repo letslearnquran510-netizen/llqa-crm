@@ -405,6 +405,7 @@ const ConnectionBadge = (props) => {
   const pill = React.createElement(
     "div",
     {
+      className: "llqa-conn" + (v.key === "live" ? " is-live" : ""), // v93: only its dot on a phone while all is well
       title: v.title + " — " + v.text,
       onClick: () => setOpen(!open),
       style: {

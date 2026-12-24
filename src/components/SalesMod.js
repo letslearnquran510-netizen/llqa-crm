@@ -28,10 +28,10 @@ const SalesMod = ({
   const masterRemoved = master.filter((m) => m._inSystem === false);
   const teacherOpts = [
     "all",
-    ...Array.from(new Set(master.map((m) => m.teacher).filter(Boolean))).sort(),
+    ...Array.from(new Set([...master, ...current].flatMap((m) => [m.teacher, ...llqaTeachersOf(m)]).filter(Boolean))).sort(), // v93: each teacher of a subject student
   ];
   const matchSearch = (o, ql) =>
-    [o.name, o.code, o.parent, o.course, o.teacher, o.country, o.state].some(
+    [o.name, o.code, o.parent, o.course, o.teacher, llqaTeacherText(o, ""), o.country, o.state].some(
       (v) =>
         String(v || "")
           .toLowerCase()
@@ -44,7 +44,7 @@ const SalesMod = ({
         fStatus === "removed"
           ? d.filter((m) => m._inSystem === false)
           : d.filter((m) => m.status === fStatus);
-    if (fTeacher !== "all") d = d.filter((m) => m.teacher === fTeacher);
+    if (fTeacher !== "all") d = d.filter((m) => m.teacher === fTeacher || llqaTeachesStu({ name: fTeacher }, m));
     if (search) {
       const ql = search.toLowerCase();
       d = d.filter((m) => matchSearch(m, ql));
@@ -54,7 +54,7 @@ const SalesMod = ({
   const filteredCurrent = useMemo(() => {
     let d = current;
     if (fStatus !== "all") d = d.filter((s) => s.status === fStatus);
-    if (fTeacher !== "all") d = d.filter((s) => s.teacher === fTeacher);
+    if (fTeacher !== "all") d = d.filter((s) => s.teacher === fTeacher || llqaTeachesStu({ name: fTeacher }, s));
     if (search) {
       const ql = search.toLowerCase();
       d = d.filter((s) => matchSearch(s, ql));
@@ -233,7 +233,7 @@ const SalesMod = ({
       if (s && by && by !== llqaClean(s.referredBy)) llqaStuPatch(s, { referredBy: by }); // v93: their record says the same
       setSalesReferrals((prev) => (prev || []).map((r) => (r.id === g.id ? { ...r, ...g, ...(s ? { studentName: s.name } : {}) } : r)));
     } else {
-      setSalesReferrals((prev) => [...(prev || []), { ...refForm, id: Date.now() }]);
+      setSalesReferrals((prev) => [...(prev || []), { ...refForm, id: llqaNewNum() }]);
     }
     setModal(null);
   };
@@ -329,7 +329,7 @@ const SalesMod = ({
         r.code,
         r.parent,
         r.course,
-        r.teacher,
+        llqaTeacherText(r, ""),
         r.country,
         r.state,
         r.dor,
@@ -354,7 +354,7 @@ const SalesMod = ({
         r.code,
         r.parent,
         r.course,
-        r.teacher,
+        llqaTeacherText(r, ""),
         r.country,
         r.state,
         r.time,
@@ -555,7 +555,7 @@ const SalesMod = ({
                         color: c.textSec,
                       },
                     },
-                    r.teacher,
+                    llqaTeacherText(r, ""),
                   ),
                   React.createElement(
                     "td",

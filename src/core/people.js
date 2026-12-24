@@ -121,6 +121,18 @@ const llqaTeacherCheck = (f, teachers, was) => {
 // the next S/No (after a teacher was deleted, "how many + 1" was a number already in use)
 const llqaNextSno = (teachers) => (teachers || []).reduce((m, t) => Math.max(m, Number(t && t.sno) || 0), 0) + 1;
 
+// a team lead's name: their sign-in is made from its letters a–z and numbers, so "Ali Khan" and "Ali-Khan", or any two
+// names in Urdu letters, would be one sign-in (the second person silently got none). → what is wrong, or ""
+const llqaLeadNameBad = (name, list, id) => {
+  const n = llqaClean(name), key = (v) => llqaLoginKey("teamlead", v);
+  if (!n) return "Name is required.";
+  const others = (list || []).filter((t) => t && t.name && String(t.id) !== String(id));
+  if (others.some((t) => llqaNameKey(t.name) === llqaNameKey(n))) return "A team lead with this name already exists.";
+  if (!/[a-z0-9]/i.test(n)) return "Write the name in English letters: the team lead's sign-in is made from it.";
+  const x = others.find((t) => key(t.name) === key(n));
+  return x ? "“" + n + "” and “" + x.name + "” would have the same sign-in. Write the name differently, for example with a middle name." : "";
+};
+
 /* ---------- a teacher's or a team lead's name was changed ---------- */
 // everything that names the teacher follows: the students and their classes, moves, leave, cover, make-ups, quality,
 // ratings (records that hold the teacher's number are matched by it)
@@ -144,9 +156,12 @@ const llqaTeacherRenamed = (t, from, to) => {
     const next = rows.map((r) => (r && mine(r) ? { ...r, teacher: to } : r));
     const hit = next.some((r, i) => r !== rows[i]);
     const top = s.teacher === from && (rows.length ? hit : !twin);
-    if (!hit && !top) return s;
-    n++;
-    return { ...s, ...(top ? { teacher: to } : {}), ...(hit ? { schedule: next } : {}) };
+    // the classes kept for past days (scores and reports are by the teacher's name)
+    const old = (x) => x && x.teacher === from && (x.teacherId == null || x.teacherId === "" ? !twin : String(x.teacherId) === String(t.id));
+    const past = Array.isArray(s.clsHist) && s.clsHist.some((h) => h && Array.isArray(h.cells) && h.cells.some(old)) ? s.clsHist.map((h) => (h && Array.isArray(h.cells) ? { ...h, cells: h.cells.map((x) => (old(x) ? { ...x, teacher: to } : x)) } : h)) : null;
+    if (!hit && !top && !past) return s;
+    if (hit || top) n++;
+    return { ...s, ...(top ? { teacher: to } : {}), ...(hit ? { schedule: next } : {}), ...(past ? { clsHist: past } : {}) };
   };
   if (typeof ctx.setStudents === "function") llqaWithRename([[from, to]], () => ctx.setStudents((prev) => (prev || []).map(fix)));
   const swap = (set, f) => typeof set === "function" && set((prev) => {
@@ -158,16 +173,25 @@ const llqaTeacherRenamed = (t, from, to) => {
     });
     return ch ? out : prev;
   });
-  const id = String(t.id);
+  const id = String(t.id), none = (v) => v == null || v === "";
+  const its = (r, k) => (none(r.teacherId) ? !twin && r[k] === from : String(r.teacherId) === id) && !!r[k] && r[k] !== to; // by the number; records from before v77 have the name only
   if (!twin) {
-    swap(ctx.setShifts, (r) => (r.fromT === from || r.toT === from ? { ...r, ...(r.fromT === from ? { fromT: to } : {}), ...(r.toT === from ? { toT: to } : {}) } : r));
+    const rows = (l) => (Array.isArray(l) && l.some((x) => x && x.teacher === from) ? l.map((x) => (x && x.teacher === from ? { ...x, teacher: to } : x)) : l);
+    const names = (v) => (v === from ? to : String(v || "").includes(", ") ? String(v).split(", ").map((x) => (x === from ? to : x)).join(", ") : v); // "A, B": the classes of two teachers moved together
+    swap(ctx.setShifts, (r) => {
+      const a = rows(r.from), z = rows(r.to), f = names(r.fromT), g = names(r.toT);
+      return f !== r.fromT || g !== r.toT || a !== r.from || z !== r.to ? { ...r, ...(f !== r.fromT ? { fromT: f } : {}), ...(g !== r.toT ? { toT: g } : {}), ...(a !== r.from ? { from: a } : {}), ...(z !== r.to ? { to: z } : {}) } : r;
+    });
     swap(ctx.setTeacherFeedback, (r) => (r.teacherName === from ? { ...r, teacherName: to } : r));
+    swap(ctx.setParentNotes, (r) => (r.teacherName === from ? { ...r, teacherName: to } : r));
     swap(ctx.setWaitlist, (r) => (r.teacher === from ? { ...r, teacher: to } : r)); // the teacher a waiting family asked for
   }
-  swap(ctx.setLeaves, (r) => (String(r.teacherId) === id && r.teacherName !== to ? { ...r, teacherName: to } : r));
-  swap(ctx.setCovers, (r) => (String(r.teacherId) === id || String(r.coverId) === id ? { ...r, ...(String(r.teacherId) === id && r.teacherName ? { teacherName: to } : {}), ...(String(r.coverId) === id && r.coverName ? { coverName: to } : {}) } : r));
-  swap(ctx.setQcViolations, (r) => (r.teacherId != null && String(r.teacherId) === id && r.teacher && r.teacher !== to ? { ...r, teacher: to } : r));
-  swap(ctx.setMakeups, (r) => (String(r.teacherId) === id && r.teacher && r.teacher !== to ? { ...r, teacher: to } : r));
+  swap(ctx.setLeaves, (r) => (its(r, "teacherName") ? { ...r, teacherName: to } : r));
+  swap(ctx.setCovers, (r) => (String(r.teacherId) === id || String(r.coverId) === id ? { ...r, ...(String(r.teacherId) === id && r.teacher ? { teacher: to } : {}), ...(String(r.coverId) === id && r.cover ? { cover: to } : {}) } : r));
+  swap(ctx.setQcViolations, (r) => (its(r, "teacher") ? { ...r, teacher: to } : r));
+  swap(ctx.setMakeups, (r) => (its(r, "teacher") ? { ...r, teacher: to } : r));
+  swap(ctx.setTrainingPrograms, (r) => (Array.isArray(r.attendees) && r.attendees.some((x) => x && its(x, "name")) ? { ...r, attendees: r.attendees.map((x) => (x && its(x, "name") ? { ...x, name: to } : x)) } : r));
+  swap(ctx.setProcInventory, (r) => (r.issuedToId === "t:" + id && r.issuedTo && r.issuedTo !== to ? { ...r, issuedTo: to } : r));
   return n;
 };
 // saving the Teachers form
@@ -175,6 +199,47 @@ const llqaTeacherSaved = (was, now) => {
   if (!was || !now || was.name === now.name) return;
   const n = llqaTeacherRenamed({ ...was, ...now }, was.name, now.name);
   llqaToast({ kind: "info", key: "renamed-" + was.id, ttl: 12000, text: "✓ " + was.name + " is now " + now.name + (n ? " — " + n + " student" + (n === 1 ? "" : "s") + " and their classes follow" : "") + "." });
+};
+// two weekday shifts and no office hours of their own: only the first shift's hours count, so a sign-in for the other one alone
+// is an absence with its fine. Said when the teacher is saved (it stood only in Settings)
+const llqaTwoShiftNote = (was, now) => {
+  const two = (t) => (t && !llqaTeacherGone(t) && !llqaOkHours(t.officeStart, t.officeEnd) ? llqaShiftsOf(t).filter((k) => k !== "Weekend") : []);
+  const l = two(now);
+  if (l.length < 2 || (was && two(was).join() === l.join())) return;
+  const o = llqaOffice({ ...now, shift: l[0] }, (LLQAApp.ctx || {}).appSettings);
+  llqaToast({
+    kind: "info", key: "twoshift-" + now.id, ttl: 30000,
+    text: "⏱ " + now.name + " works " + llqaAnd(l) + ", but only the " + l[0] + " hours (" + llqaHm12(o.start) + " – " + llqaHm12(o.end) + ") count for attendance: signing in only for the other shift is marked absent and fined. Give them office hours of their own in Settings → HR & Attendance.",
+    actions: [{ label: "Set their hours", run: () => llqaOpenSettings("hr"), tone: "success" }],
+  });
+};
+/* ---------- a child who learns Quran and a subject has two records, and goes away once ---------- */
+// The leave of one is offered for the other (else those classes went on: "not logged", absences and messages to a family on
+// holiday), and so is the early return. fields = what the first record got
+const llqaLeaveOther = (s, fields) => {
+  const ctx = LLQAApp.ctx || {};
+  if (!s || !fields || typeof ctx.setStudents !== "function") return;
+  const back = fields.status === "active" && !fields.lvPlanned;
+  LLQABooking.childOther(s)
+    .filter((x) => llqaKind(x) !== llqaKind(s) && !x.feeHold && x.lvType !== "Fee hold" && llqaRowsSafe(x).length)
+    .forEach((x) => {
+      const a = llqaLvSpan(x);
+      if (back ? !(x.status === "leave" && a && a.from === (s.lvFrom || "")) : !!a) return; // (away or planned already: the same days, or days of its own)
+      const put = () => {
+        const ok = (y) => y && String(y.id) === String(x.id) && y.status !== "quit";
+        ctx.setStudents((prev) => (prev || []).map((y) => (ok(y) ? { ...y, ...fields } : y)));
+        const now = (LLQAApp.ctx.students || []).find(ok);
+        if (now && typeof ctx.upsertSalesMaster === "function") ctx.upsertSalesMaster([{ ...now, ...fields }]);
+        llqaToast({ kind: "info", ttl: 8000, text: "✓ " + x.name + " — " + llqaCourseOf(x) + ": " + (back ? "active again." : "the same leave.") });
+      };
+      llqaToast({
+        kind: "info", key: "lvother-" + x.id, ttl: 60000,
+        text: back
+          ? "🏖 " + x.name + " is still on leave in " + llqaCourseOf(x) + (a.to ? " (to " + llqaDateLabel(a.to) + ")" : "") + "."
+          : "🏖 " + x.name + " also learns " + llqaCourseOf(x) + " with " + llqaAnd(llqaTeachersOf(x)) + ". Those classes go on: put the same leave there (" + llqaRangeLabel(fields.lvFrom, fields.lvTo || "") + (fields.lvTo ? "" : ", no last day yet") + ")?",
+        actions: [{ label: back ? "Back there too" : "Same leave there", run: put, tone: "success" }],
+      });
+    });
 };
 // deleting a teacher: not while students are booked with them
 const llqaTeacherBooked = (t) => {
@@ -267,16 +332,22 @@ const llqaStudentTwin = (r, list, id) => {
   return { same, both: same ? null : mine[0] || null, name: hits[0] || null };
 };
 const llqaBothAsk = (r, x) =>
-  "“" + x.name + "” (parent " + (x.parent || "—") + ") is a student already: " + llqaCourseOf(x) + (x.teacher && x.teacher !== "Unassigned" ? " with " + x.teacher : "") + (x.status === "quit" ? " (quit)" : "") + ".\n\n" +
+  "“" + x.name + "” (parent " + (x.parent || "—") + ") is a student already: " + llqaCourseOf(x) + (llqaTeachersOf(x).length ? " with " + llqaAnd(llqaTeachersOf(x)) : "") + (x.status === "quit" ? " (quit)" : "") + ".\n\n" +
   "OK = the same child also starts " + llqaCourseOf(r) + ": a second record with its own teacher, classes and fee. The parents see both with one Parent ID.\nCancel = go back.";
 const llqaTwinText = (r, x) => '⚠ This student already exists.\n\n"' + r.name + '" with parent/lead "' + r.parent + '" is already in the system (' + llqaCourseOf(x) + ")" + (x.status === "quit" ? " (quit" + (x.qDate ? " on " + llqaDateYear(x.qDate) : "") + ") — bring them back instead: Students → Resume, or Sales → Win-back" : "") + ".\n\nIf this is a different person, please update the parent/lead name to distinguish them.";
 const llqaTwinAsk = (r, x) => {
   const cc = (y) => llqaPhone(y.phone, y.country);
   return (
-    '⚠ A student with the name "' + r.name + '" already exists (parent: ' + (x.parent || "—") + ", teacher: " + (x.teacher || "—") + ")." +
+    '⚠ A student with the name "' + r.name + '" already exists (parent: ' + (x.parent || "—") + ", teacher: " + llqaTeacherText(x) + ")." +
     (cc(r) && cc(r) === cc(x) ? "\n\nThey also have the SAME phone number — this looks like the same child." : "") +
     "\n\nClick OK to save anyway (different person with same name), or Cancel to go back."
   );
+};
+// a student's code that another child has already (it is typed by hand): asked, so two children never share one unseen
+const llqaCodeAsk = (r, list, id) => {
+  const k = llqaNameKey(r.code), same = (x) => llqaNameKey(x.name) === llqaNameKey(r.name) && llqaNameKey(x.parent) === llqaNameKey(r.parent);
+  const x = k && (list || []).find((s) => s && String(s.id) !== String(id) && s.status !== "quit" && llqaNameKey(s.code) === k && !same(s));
+  return !x || confirm("The student code “" + r.code + "” is already " + x.name + "'s (parent " + (x.parent || "—") + ").\n\nOK = save with the same code anyway.\nCancel = go back and write another code.");
 };
 // a brother or sister shares the family's Parent ID (v67): the same WhatsApp number, or the same family group. v93: the
 // name of a group alone ("Khan Family") can be two families, and one Parent ID shows each the other's children: unless
@@ -314,6 +385,7 @@ const llqaStudentAdd = (form, o) => {
   const twin = llqaStudentTwin(r, list);
   if (twin.same) return { error: llqaTwinText(r, twin.same) };
   if (twin.both ? !confirm(llqaBothAsk(r, twin.both)) : twin.name && !confirm(llqaTwinAsk(r, twin.name))) return { cancelled: true };
+  if (!llqaCodeAsk(r, list)) return { cancelled: true };
   const base = sib || twin.both; // whose family it is
   const kin = base ? { sib: base } : llqaKinOf(r, [list, master]);
   if (kin.ask && !confirm(llqaFamilyAsk(r, kin.ask) + "Cancel = another family: go back and write another group name (for example “" + r.family + " – " + r.parent + "”).")) return { cancelled: true };
@@ -442,6 +514,42 @@ const llqaRefFollow = (s, now) => {
       .map((r) => (!mine(r) ? r : { ...r, ...(named ? { studentName: now.name } : {}), ...(moved && by ? { referredBy: now.referredBy, referrerId: "" } : {}) })),
   );
 };
+// v93: a child's or a parent's new name follows in every record that has the child's number: payments, moves, leave cover,
+// make-ups, requests, ratings, the message log, rewards (a search by the new name found none of them)
+const llqaNamesFollow = (was, now) => {
+  const ctx = LLQAApp.ctx || {}, id = String(was.id), t = llqaClean;
+  const kid = t(now.name) && t(now.name) !== t(was.name), par = t(now.parent) && t(was.parent) && t(now.parent) !== t(was.parent);
+  if (!kid && !par) return;
+  const swap = (set, key, kidIn, parentIn) => {
+    if (typeof set !== "function") return;
+    set((prev) => {
+      let any = false;
+      const out = (prev || []).map((r) => {
+        if (!r || r[key] == null || String(r[key]) !== id) return r;
+        const n = {};
+        if (par) (parentIn || []).forEach((f) => { if (t(r[f]) === t(was.parent)) n[f] = now.parent; });
+        if (kid) kidIn.forEach((f) => { if (t(r[f]) === t(was.name)) n[f] = now.name; else if (r[f] === "Parent of " + was.name) n[f] = "Parent of " + now.name; });
+        if (!Object.keys(n).length) return r;
+        any = true;
+        return { ...r, ...n };
+      });
+      return any ? out : prev;
+    });
+  };
+  swap(ctx.setArPayments, "studentId", ["studentName"], ["parent", "payer"]);
+  swap(ctx.setShifts, "studentId", ["student"], ["lead"]);
+  swap(ctx.setCovers, "sid", ["student"]);
+  swap(ctx.setMakeups, "sid", ["student"], ["parent"]);
+  swap(ctx.setParentRequests, "studentId", ["student"], ["parent"]);
+  swap(ctx.setTeacherFeedback, "studentId", ["author"], ["author"]);
+  swap(ctx.setParentNotes, "studentId", ["author"], ["author"]);
+  swap(ctx.setMessageLog, "studentId", ["name"]);
+  swap(ctx.setWaitlist, "studentId", ["name"], ["parent"]);
+  swap(ctx.setLeads, "studentId", ["name"], ["parent"]);
+  swap(ctx.setRewards, "referredId", ["referred"]);
+  swap(ctx.setRewards, "referrerId", ["referrer"]);
+  swap(ctx.setSalesReferrals, "referrerId", ["referrer"], ["referrer"]);
+};
 // v93: the same child's other record (Quran and a subject): the name, the parent, the contact and the place follow
 const llqaChildFollow = (was, now) => {
   const eq = (a, b) => llqaClean(a) === llqaClean(b), place = !eq(was.country, now.country) || !eq(was.state, now.state);
@@ -474,6 +582,7 @@ const llqaStudentEdit = (id, form, second) => {
     if (twin.same) return { error: llqaTwinText(r, twin.same) };
     if (!twin.both && twin.name && llqaNameKey(r.name) !== llqaNameKey(s.name) && !confirm(llqaTwinAsk(r, twin.name))) return { cancelled: true };
   }
+  if (llqaNameKey(r.code) !== llqaNameKey(s.code) && !llqaCodeAsk(r, ctx.students, id)) return { cancelled: true };
   const has = (k) => Object.prototype.hasOwnProperty.call(form, k);
   const pick = {};
   ["name", "gender", "parent", "family", "country", "state", "course", "fee", "phone", "email", "classType", "fee_amount", "currency", "notes", "code", "referredBy", "status"].forEach((k) => {
@@ -513,6 +622,7 @@ const llqaStudentEdit = (id, form, second) => {
   ctx.setStudents((prev) => (prev || []).map((x) => (x && String(x.id) === String(id) ? { ...x, ...saved } : x)));
   if (typeof ctx.upsertSalesMaster === "function") ctx.upsertSalesMaster([{ ...s, ...saved }]);
   llqaRefFollow(s, { ...s, ...saved });
+  llqaNamesFollow(s, { ...s, ...saved });
   if (list && typeof llqaWaitCheck === "function" && (misfit.length || fields.schedule)) llqaWaitCheck(teachers, list);
   if (after) setTimeout(after, 0);
   if (!second) llqaChildFollow(s, { ...s, ...saved });
@@ -635,14 +745,15 @@ const llqaTwinToast = (list) => ({
   text: "👥 Check these: " + list.slice(0, 3).map((x) => llqaFew([...new Set(x.list.map((y) => y.name))], 3) + " (" + x.why + ")").join("; ") + (list.length > 3 ? " and " + (list.length - 3) + " more" : "") + ".",
   actions: [{ label: "Review", run: () => llqaOpen("twins", {}) }],
 });
-// what hangs on a student: the copy with the most is the one to keep
+// what hangs on a student. The copy with the booked classes stays: its payments, logs and messages follow by themselves,
+// classes don't (they are freed); then the one with the most payments and logs, then the older one
 const llqaTwinHas = (s) => {
   const ctx = LLQAApp.ctx || {};
   return { rows: llqaRowsOf(s), pays: (ctx.arPayments || []).filter((p) => p && String(p.studentId) === String(s.id)).length, logs: llqaDpOf(ctx.dailyProgress || [], s.id).length };
 };
 const llqaTwinKeep = (list) => {
-  const n = (s) => { const h = llqaTwinHas(s); return h.pays * 1000 + h.logs * 10 + h.rows.length; };
-  return list.slice().sort((a, b) => n(b) - n(a))[0];
+  const n = (s) => { const h = llqaTwinHas(s); return (s.status === "quit" ? 0 : 1e9) + h.rows.length * 1e6 + h.pays * 1000 + h.logs * 10; };
+  return list.slice().sort((a, b) => n(b) - n(a) || String(a.addedAt || a.dor || "").localeCompare(String(b.addedAt || b.dor || "")))[0];
 };
 // the other copy goes: what was kept under its number (payments, class logs, messages, requests, the referral) goes to
 // the one that stays; its own classes are freed. Classes typed by name only that are in neither record stay, as theirs
@@ -732,6 +843,40 @@ const LLQATwinsWin = ({ onClose }) => {
   );
 };
 Object.assign(LLQA_MODALS3, { twins: LLQATwinsWin });
+// Two offices that save in the same second take the same next number (a receipt, a purchase order). The later one gets
+// a new number within seconds, and the office is told. Only what is new (three days); every computer finds the same answer
+const llqaNoTwice = () => {
+  const ctx = LLQAApp.ctx || {}, told = [];
+  if (!ctx.user || !llqaCanManage()) return 0;
+  const run = (coll, key, at, next, set, free) => {
+    if (typeof set !== "function" || !llqaReadyFor([coll])) return;
+    const from = llqaAddDays(todayPK(), -3), by = new Map();
+    (ctx[coll] || []).forEach((p) => p && p[key] && by.set(p[key], (by.get(p[key]) || []).concat(p)));
+    const first = (a, b) => at(a).localeCompare(at(b)) || String(a.id).localeCompare(String(b.id));
+    const late = [...by.values()].flatMap((g) => (g.length > 1 ? g.sort(first).slice(1) : [])).filter((p) => at(p).slice(0, 10) >= from && free(p)).sort(first);
+    if (!late.length) return;
+    let list = ctx[coll];
+    const now = new Map();
+    late.forEach((p) => {
+      const no = next(list, p);
+      now.set(String(p.id), { was: p[key], no });
+      list = list.map((x) => (x === p ? { ...x, [key]: no } : x));
+    });
+    set((prev) => (prev || []).map((x) => { const n = x && now.get(String(x.id)); return n && x[key] === n.was ? { ...x, [key]: n.no } : x; }));
+    late.forEach((p) => told.push({ p, ...now.get(String(p.id)) }));
+  };
+  run("arPayments", "receiptNo", (p) => String(p.postedAt || ""), (l, p) => llqaNextReceipt(p.paidDate, l), ctx.setArPayments, () => true);
+  told.forEach(({ p, was, no }) => // the family's own request that names the receipt
+    typeof ctx.setParentRequests === "function" && (ctx.parentRequests || []).some((r) => r && r.receiptNo === was && String(r.studentId) === String(p.studentId)) &&
+      ctx.setParentRequests((prev) => (prev || []).map((r) => (r && r.receiptNo === was && String(r.studentId) === String(p.studentId) ? { ...r, receiptNo: no, reply: String(r.reply || "").replace(was, no) } : r))));
+  run("procPurchases", "poNum", (p) => String(p.requestedAt || ""), (l) => llqaPoNext(l), ctx.setProcPurchases, (p) => p.status !== "Received");
+  const sent = told.slice();
+  // a teacher's S/No in the list (their number is made of the moment they were added)
+  run("teachers", "sno", (t) => (llqaNumMs(t.id) ? new Date(llqaNumMs(t.id)).toISOString() : ""), (l) => llqaNextSno(l), ctx.setTeachers, () => true);
+  if (sent.length)
+    llqaToast({ kind: "info", key: "numbers", ttl: 30000, text: "🧾 Two computers gave the same number in the same moment. Now: " + sent.slice(0, 4).map((x) => x.no + " — " + (x.p.studentName || x.p.payer || x.p.vendor || "") + " (was " + x.was + ")").join("; ") + ". If it was sent already, send it again." });
+  return told.length;
+};
 
 /* ---------- booking a slot from the Timetable or Subjects ---------- */
 // one class for a student of Students at this slot → "" or what is wrong. o: {note: "ADHD, …", gr: the grade, replace: the
@@ -779,7 +924,7 @@ const LLQAStudentPick = ({ f, subject, teacher, day, slot, onPick, onNew }) => {
         onChange: (e) => onPick(list.find((x) => String(x.id) === e.target.value) || null),
         style: { padding: "7px 10px", background: c.bgInput, border: "1px solid " + c.border, borderRadius: 6, color: c.text, fontSize: 12, width: "100%" },
       },
-      [React.createElement("option", { key: "", value: "" }, "Name only — not linked (no attendance, logs or fees)"), ...list.map((x) => React.createElement("option", { key: x.id, value: String(x.id) }, x.name + " — " + (subject ? llqaSubjects(x) || "Subject" : x.course) + (x.teacher && x.teacher !== "Unassigned" ? " · " + x.teacher : " · no teacher yet")))],
+      [React.createElement("option", { key: "", value: "" }, "Name only — not linked (no attendance, logs or fees)"), ...list.map((x) => React.createElement("option", { key: x.id, value: String(x.id) }, x.name + " — " + (subject ? llqaSubjects(x) || "Subject" : x.course) + (llqaTeachersOf(x).length ? " · " + llqaTeacherText(x) : " · no teacher yet")))],
     ),
     s && !bad && tz && with0 && with0 !== teacher.name
       ? React.createElement("div", { style: { color: c.warn, fontSize: 11, marginTop: 4, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" } },

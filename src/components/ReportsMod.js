@@ -905,7 +905,7 @@ const ReportsMod = ({
           },
           {
             h: "Teacher",
-            render: (s) => s.teacher || "\u2014",
+            render: (s) => llqaTeacherText(s),
           },
           {
             h: "Country",

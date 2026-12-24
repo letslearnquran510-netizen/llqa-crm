@@ -30,6 +30,7 @@ const ParentMod = ({
   const [noteText, setNoteText] = useState("");
   const [fbCat, setFbCat] = useState("Excellent Teaching");
   const [fbCustom, setFbCustom] = useState("");
+  const [fbWho, setFbWho] = useState(""); // v93: which teacher
   const [invoiceModal, setInvoiceModal] = useState(null);
   const [dayDetail, setDayDetail] = useState(null);
   if (!stu) {
@@ -70,14 +71,25 @@ const ParentMod = ({
   const absentDays = last30.filter((p) => p.attended === "absent").length;
   const attendancePct =
     last30.length > 0 ? Math.round((presentDays / last30.length) * 100) : null;
-  const teacherRec = (teachers || []).find((t) => t.name === stu.teacher);
+  const tNames = llqaTeachersOf(stu); // v93: a subject student can have several
+  const teacherRec = (teachers || []).find((t) => tNames.includes(t.name));
+  const fbGiven = (n) =>
+    isParent &&
+    myFeedbacks.some(
+      (f) =>
+        new Date(f.createdAt).toLocaleDateString() === new Date().toLocaleDateString() &&
+        String(f.author || "").startsWith("Parent") &&
+        (tNames.length < 2 || f.teacherName === n),
+    );
+  const fbLeft = tNames.filter((n) => !fbGiven(n)); // whom today's feedback can still be about
+  const fbAbout = fbLeft.includes(fbWho) ? fbWho : fbLeft[0] || "";
   const addFeedback = () => {
     const finalFb = fbCat === "Custom" ? fbCustom.trim() : fbCat;
     if (!finalFb) return;
     const newFb = {
-      id: Date.now(),
+      id: llqaNewNum(),
       studentId: stu.id,
-      teacherName: stu.teacher,
+      teacherName: fbAbout || stu.teacher,
       author: isParent ? "Parent of " + stu.name : user.name || "Teacher",
       text: finalFb,
       createdAt: new Date().toISOString(),
@@ -176,7 +188,7 @@ const ParentMod = ({
         escHTML(llqaCourseOf(stu)) +
         "</span><br>" +
         "<span style='font-size:12px;color:#666;'>Assigned Teacher: " +
-        escHTML(stu.teacher || "Pending") +
+        escHTML(llqaTeacherText(stu, "Pending")) +
         "</span>" +
         "</td><td>" +
         escHTML(inv.period) +
@@ -924,7 +936,7 @@ const ParentMod = ({
                                 color: c.textSec,
                               },
                             },
-                            r.teacherName,
+                            llqaLogTeacher(r),
                           ),
                         )
                       : React.createElement("div", null),
@@ -1453,7 +1465,7 @@ const ParentMod = ({
                         letterSpacing: 0.6,
                       },
                     },
-                    llqaLabel("\uD83C\uDF93 Teacher"),
+                    llqaLabel("\uD83C\uDF93 " + (tNames.length > 1 ? "Teachers" : "Teacher")),
                   ),
                 ),
                 React.createElement(
@@ -1466,7 +1478,7 @@ const ParentMod = ({
                       marginBottom: stu.time ? 4 : 0,
                     },
                   },
-                  stu.teacher || "-",
+                  llqaTeacherText(stu, "-"),
                 ),
                 stu.time
                   ? React.createElement(
@@ -1721,6 +1733,7 @@ const ParentMod = ({
           gap: 6,
           marginBottom: 14,
           flexWrap: "wrap",
+          scrollMarginTop: 10,
         },
       },
       [
@@ -1737,7 +1750,11 @@ const ParentMod = ({
           "button",
           {
             key: k,
-            onClick: () => setTab(k),
+            onClick: (e) => {
+              const row = e.currentTarget.parentElement;
+              setTab(k);
+              if (llqaIsPhone()) setTimeout(() => row.scrollIntoView({ block: "start", behavior: "smooth" }), 60); // v93: what was chosen is below the child's card on a phone
+            },
             style: {
               padding: "8px 16px",
               borderRadius: 6,
@@ -2027,7 +2044,7 @@ const ParentMod = ({
                           fontSize: 10,
                         },
                       },
-                      "By " + (p.teacherName || "-"),
+                      "By " + (llqaLogTeacher(p) || "-"),
                     ),
                   ),
                   React.createElement(
@@ -3334,14 +3351,7 @@ const ParentMod = ({
         "div",
         null,
         (() => {
-          const hasFbToday =
-            isParent &&
-            myFeedbacks.some(
-              (f) =>
-                new Date(f.createdAt).toLocaleDateString() ===
-                  new Date().toLocaleDateString() &&
-                f.author.startsWith("Parent"),
-            );
+          const hasFbToday = tNames.length < 2 ? fbGiven("") : !fbLeft.length; // v93: once a day for each teacher
           return hasFbToday
             ? React.createElement(
                 "div",
@@ -3384,6 +3394,18 @@ const ParentMod = ({
                   },
                   "Add Teacher Feedback",
                 ),
+                tNames.length > 1
+                  ? React.createElement(
+                      LLQASelect,
+                      {
+                        value: fbAbout,
+                        title: "Teacher",
+                        onChange: (e) => setFbWho(e.target.value),
+                        style: { width: "100%", padding: "8px 12px", background: c.bgInput, border: "1px solid " + c.border, borderRadius: 6, color: c.text, fontSize: 12, outline: "none", marginBottom: 10 },
+                      },
+                      fbLeft.map((n) => React.createElement("option", { key: n, value: n }, "About " + n)),
+                    )
+                  : null,
                 React.createElement(
                   LLQASelect, // v70: the CRM's own list
                   {
@@ -3566,7 +3588,7 @@ const ParentMod = ({
                             marginLeft: 8,
                           },
                         },
-                        new Date(n.createdAt).toLocaleString(),
+                        llqaWhenText(n.createdAt, true) + (tNames.length > 1 && n.teacherName ? " · about " + n.teacherName : ""),
                       ),
                     ),
                     !isParent

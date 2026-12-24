@@ -91,7 +91,7 @@ const TimetableMod = ({
         "Age",
         "Course",
         "Parent/Lead",
-        "USA Time",
+        "Family Time",
         "Flags",
       ],
     ];
@@ -147,7 +147,7 @@ const TimetableMod = ({
         r.map((v) => '"' + String(v).replace(/"/g, '""') + '"').join(","),
       )
       .join("\n");
-    const blob = new Blob([csv], {
+    const blob = new Blob(["\uFEFF" + csv], { // v93: Excel showed other letters than English ones broken
       type: "text/csv;charset=utf-8;",
     });
     const url = URL.createObjectURL(blob);
@@ -484,8 +484,8 @@ const TimetableMod = ({
       : [...mergedBase, ...extras];
   const filteredTeachers = teachers.filter(
     (t) =>
-      t.name.toLowerCase().includes(search.toLowerCase()) ||
-      t.code.includes(search),
+      llqaTxt(t.name).toLowerCase().includes(search.toLowerCase()) ||
+      llqaTxt(t.code).includes(search),
   );
   const currentTeacher = teachers[teacherIdx] ||
     teachers[0] || {
@@ -3210,7 +3210,7 @@ const TimetableMod = ({
                   placeholder: "Enter state / region",
                 })
               : React.createElement(Inp, {
-                  label: "State / Province (auto-detects USA timezone)",
+                  label: "State / Province (sets the time zone)",
                   value: bookForm.state || "",
                   onChange: (v) =>
                     setBookForm({
@@ -3451,7 +3451,7 @@ const TimetableMod = ({
                     textTransform: "uppercase",
                   },
                 },
-                "Day / Time (PKT)",
+                "Family's day / Time (PKT)",
               ),
               React.createElement(
                 "span",
@@ -3484,7 +3484,7 @@ const TimetableMod = ({
                     textTransform: "uppercase",
                   },
                 },
-                "USA Time",
+                "Family's time",
               ),
               React.createElement(
                 "span",
@@ -3500,20 +3500,7 @@ const TimetableMod = ({
                 },
                 llqaCellTime(cellModal.cell.t), // v66
                 (() => {
-                  const _state =
-                    cellModal.cell.state ||
-                    (cellModal.cell.s === "Self"
-                      ? cellModal.cell.l
-                      : (
-                          initStudents.find(
-                            (x) =>
-                              x.name &&
-                              cellModal.cell.s &&
-                              x.name.toLowerCase() ===
-                                String(cellModal.cell.s).toLowerCase(),
-                          ) || {}
-                        ).state || cellModal.cell.l);
-                  const _pk = toPakTime(cellModal.cell.t, _state);
+                  const _pk = llqaCellPk(cellModal.cell, cellModal.day, cellModal.slot); // v93: from the place in the Timetable
                   return _pk
                     ? React.createElement(
                         "span",
@@ -3577,24 +3564,11 @@ const TimetableMod = ({
               cellModal.cell.s === "Self"
                 ? ["Parent / Lead", cellModal.cell.l]
                 : null,
-              ["USA Time", llqaCellTime(cellModal.cell.t) || "Not set"],
+              ["Family's time", llqaCellTime(cellModal.cell.t) || "Not set"],
               [
                 "Pakistan Time",
                 (() => {
-                  const _state =
-                    cellModal.cell.state ||
-                    (cellModal.cell.s === "Self"
-                      ? cellModal.cell.l
-                      : (
-                          initStudents.find(
-                            (x) =>
-                              x.name &&
-                              cellModal.cell.s &&
-                              x.name.toLowerCase() ===
-                                String(cellModal.cell.s).toLowerCase(),
-                          ) || {}
-                        ).state || cellModal.cell.l);
-                  const _pk = toPakTime(cellModal.cell.t, _state);
+                  const _pk = llqaCellPk(cellModal.cell, cellModal.day, cellModal.slot); // v93: from the place in the Timetable
                   return _pk
                     ? React.createElement(
                         "span",

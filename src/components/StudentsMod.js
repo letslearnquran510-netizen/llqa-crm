@@ -37,7 +37,7 @@ const StudentsMod = ({
     if (fFam !== "all") d = d.filter((s) => (s.family || "") === fFam);
     if (search)
       d = d.filter((s) =>
-        [s.name, s.parent, s.teacher, s.state, s.course, s.family].some((v) =>
+        [s.name, s.parent, s.teacher, llqaTeacherText(s, ""), s.state, s.course, s.family].some((v) =>
           (v || "").toLowerCase().includes(search.toLowerCase()),
         ),
       );
@@ -79,6 +79,7 @@ const StudentsMod = ({
     const bad = !pf.lvType || !pf.lvFrom ? "Choose the leave type and the first day." : !llqaIsDay(pf.lvFrom) || (pf.lvTo && !llqaIsDay(pf.lvTo)) ? "Check the dates." : pf.lvTo && pf.lvTo < pf.lvFrom ? "The last day is before the first day." : "";
     if (bad) return alert(bad);
     const later = pf.lvFrom > todayPK();
+    llqaLeaveOther(modal.data, { ...(later ? {} : { status: "leave" }), lvPlanned: later, lvType: pf.lvType, lvFrom: pf.lvFrom, lvTo: pf.lvTo, lvReason: pf.lvReason }); // v93: the child's other course
     setSts(
       sts.map((s) =>
         s.id === modal.data.id
@@ -645,7 +646,7 @@ const StudentsMod = ({
                         fontSize: 10,
                       },
                     },
-                    (s.teacher || "—").split(" ").slice(-2).join(" "),
+                    llqaTeacherShort(s),
                   ),
                   React.createElement(
                     "td",
@@ -1128,7 +1129,7 @@ const StudentsMod = ({
                       },
                     },
                     "Teacher: ",
-                    s.teacher,
+                    llqaTeacherText(s, ""),
                     " \xB7 ",
                     s.course,
                   ),
@@ -1392,7 +1393,7 @@ const StudentsMod = ({
                             fontSize: 10,
                           },
                         },
-                        s.teacher,
+                        llqaTeacherText(s, ""),
                       ),
                       React.createElement(
                         "td",

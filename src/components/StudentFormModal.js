@@ -655,7 +655,7 @@ const StudentFormModal = ({ pf, setPf, sts, appTeachers, onSave, onClose }) =>
           return React.createElement(
             "div",
             { style: { marginTop: -8, marginBottom: 10, fontSize: 10, color: c.accent } },
-            "The same child as " + twin.both.name + " in " + llqaCourseOf(twin.both) + " (teacher: " + (twin.both.teacher || "—") + "). Saving adds " + (llqaKind(pf) === "subject" ? "their subject classes" : "their Quran classes") + " as a second record with the same Parent ID.",
+            "The same child as " + twin.both.name + " in " + llqaCourseOf(twin.both) + " (teacher: " + llqaTeacherText(twin.both) + "). Saving adds " + (llqaKind(pf) === "subject" ? "their subject classes" : "their Quran classes") + " as a second record with the same Parent ID.",
           );
         if (exact) {
           return React.createElement(
@@ -679,7 +679,7 @@ const StudentFormModal = ({ pf, setPf, sts, appTeachers, onSave, onClose }) =>
               size: 12,
             }),
             "\u2716 Student exists with same Name + Parent (teacher: " +
-              (exact.teacher || "—") +
+              llqaTeacherText(exact) +
               ")",
           );
         }

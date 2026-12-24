@@ -29,9 +29,10 @@ const Inp = ({ label, value, onChange, type = "text", placeholder, options, sele
           onChange: onChange,
           options: options,
           placeholder: "Select...",
+          ...(disabled ? { disabled: true, title: typeof disabled === "string" ? disabled : "" } : {}),
           ...(selectStyle ? { style: selectStyle } : {}),
         })
-      : React.createElement("input", {
+      : React.createElement(type === "number" ? LLQANum : "input", { // v93: a number box keeps what is typed
           type: type,
           value: value,
           onChange: (e) => onChange(e.target.value),

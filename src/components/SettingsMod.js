@@ -21,6 +21,14 @@ const SettingsMod = ({
     if (typeof window !== "undefined") window.__llqaSettingsSection = null;
     return s || "profile";
   });
+  useEffect(() => {
+    const go = () => {
+      if (window.__llqaSettingsSection) setSection(window.__llqaSettingsSection);
+      window.__llqaSettingsSection = null;
+    };
+    window.addEventListener("llqa-settings", go);
+    return () => window.removeEventListener("llqa-settings", go);
+  }, []);
   const [liveAudit] = useFirestoreCollection("loginAudit", LOGIN_AUDIT);
   // v91: older entries carried made-up network names, addresses, locations, photos and fingerprints (a browser can't
   // see any of them) — only what is real is shown: who, when, device, browser, PIN or password
@@ -684,7 +692,7 @@ const SettingsMod = ({
                         fontSize: 14,
                       },
                     },
-                    tl.name.charAt(0),
+                    llqaTxt(tl.name).charAt(0),
                   ),
                   React.createElement(
                     "div",
@@ -1376,7 +1384,7 @@ const SettingsMod = ({
                 label: "Grace Period (days)",
                 desc: "Days before late fee applies",
               },
-              React.createElement("input", {
+              React.createElement(LLQANum, {
                 type: "number",
                 value:
                   settings.gracePeriod !== undefined ? settings.gracePeriod : 5,
@@ -1400,7 +1408,7 @@ const SettingsMod = ({
                 label: "Late Fee Amount",
                 desc: "Additional charge per week late",
               },
-              React.createElement("input", {
+              React.createElement(LLQANum, {
                 type: "number",
                 value:
                   settings.lateFeeAmount !== undefined
@@ -1426,7 +1434,7 @@ const SettingsMod = ({
                 label: "Auto-suspend after",
                 desc: "Months unpaid before class suspension",
               },
-              React.createElement("input", {
+              React.createElement(LLQANum, {
                 type: "number",
                 value:
                   settings.autoSuspendMonths !== undefined
@@ -1496,7 +1504,7 @@ const SettingsMod = ({
                     alignItems: "center",
                   },
                 },
-                React.createElement("input", {
+                React.createElement(LLQANum, {
                   type: "number",
                   value: llqaFineRules(settings).grace, // v72: the free minutes the fines use
                   onChange: (e) => update("fineGraceMin", e.target.value),
@@ -1538,7 +1546,7 @@ const SettingsMod = ({
                 label: "Annual Leave",
                 desc: "Paid annual leave days",
               },
-              React.createElement("input", {
+              React.createElement(LLQANum, {
                 type: "number",
                 value: settings.annualLeave != null && settings.annualLeave !== "" ? settings.annualLeave : 14, // v78: the days the balances use
                 onChange: (e) => update("annualLeave", e.target.value),
@@ -1560,7 +1568,7 @@ const SettingsMod = ({
                 label: "Sick Leave",
                 desc: "Paid sick leave days",
               },
-              React.createElement("input", {
+              React.createElement(LLQANum, {
                 type: "number",
                 value: settings.sickLeave != null && settings.sickLeave !== "" ? settings.sickLeave : 10, // v78
                 onChange: (e) => update("sickLeave", e.target.value),
@@ -1769,7 +1777,7 @@ const SettingsMod = ({
                 label: "Session Timeout",
                 desc: "Auto-logout after inactivity (minutes) — saved here, not enforced by the CRM yet",
               },
-              React.createElement("input", {
+              React.createElement(LLQANum, {
                 type: "number",
                 value: settings.sessionTimeout,
                 onChange: (e) => update("sessionTimeout", e.target.value),
@@ -1791,7 +1799,7 @@ const SettingsMod = ({
                 label: "Minimum Password Length",
                 desc: "Asked for when someone changes their password (never fewer than 8)", // v93: it was enforced, this said it was not
               },
-              React.createElement("input", {
+              React.createElement(LLQANum, {
                 type: "number",
                 value: settings.passwordMinLength,
                 onChange: (e) => update("passwordMinLength", e.target.value),
@@ -2239,7 +2247,7 @@ const SettingsMod = ({
                     alignItems: "center",
                   },
                 },
-                React.createElement("input", {
+                React.createElement(LLQANum, {
                   type: "number",
                   value:
                     settings.classDuration !== undefined
@@ -2275,7 +2283,7 @@ const SettingsMod = ({
               { off: "maxStudentsPerTeacher",
                 label: "Max Students per Teacher",
               },
-              React.createElement("input", {
+              React.createElement(LLQANum, {
                 type: "number",
                 value:
                   settings.maxStudentsPerTeacher !== undefined
@@ -2607,17 +2615,13 @@ const SettingsMod = ({
               Btn,
               {
                 onClick: () => {
-                  if (!form.name || !String(form.name).trim()) {
-                    alert("Name is required.");
-                    return;
-                  }
                   const trimmed = llqaClean(form.name);
-                  const exists = (teamLeads || []).some((t) => llqaNameKey(t.name) === llqaNameKey(trimmed)); // v93: spaces and capitals too
-                  if (exists) {
-                    alert("A team lead with this name already exists.");
+                  const bad = llqaLeadNameBad(trimmed, teamLeads); // v93: spaces and capitals too, and names that give one sign-in
+                  if (bad) {
+                    alert(bad);
                     return;
                   }
-                  const newId = Date.now(); // v93
+                  const newId = llqaNewNum(); // v93
                   setTeamLeads((prev) => [
                     ...(prev || []),
                     {
@@ -2795,12 +2799,10 @@ const SettingsMod = ({
               Btn,
               {
                 onClick: () => {
-                  if (!form.name || !String(form.name).trim()) {
-                    alert("Name is required.");
-                    return;
-                  }
-                  if ((teamLeads || []).some((t) => t.id !== form.id && llqaNameKey(t.name) === llqaNameKey(form.name))) {
-                    alert("A team lead with this name already exists."); // v93: two leads with one name share teachers
+                  const was = (teamLeads || []).find((t) => t.id === form.id);
+                  const bad = was && llqaClean(form.name) && llqaNameKey(was.name) === llqaNameKey(form.name) ? "" : llqaLeadNameBad(form.name, teamLeads, form.id); // v93: two leads with one name share teachers
+                  if (bad) {
+                    alert(bad);
                     return;
                   }
                   (() => {
@@ -3233,7 +3235,7 @@ const SettingsMod = ({
                     if (old && old.name !== trimmedName) llqaRoleRenamed(old.name, trimmedName); // v93: their people keep signing in
                     notice('Role "' + trimmedName + '" updated.');
                   } else {
-                    const newId = Date.now(); // v93: two computers never give the same number
+                    const newId = llqaNewNum(); // v93: two computers never give the same number
                     const permCount = Object.values(
                       form.permissions || {},
                     ).filter(Boolean).length;

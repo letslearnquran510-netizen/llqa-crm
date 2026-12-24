@@ -1513,13 +1513,15 @@ const LoginScreen = ({ onLogin, appSettings: llqaSet0 }) => {
     // in the background (nothing is kept or sent until it does; if it refuses, the CRM starts again with the reason)
     if (p.what === "password" && LLQAQuick.can(p.key)) {
       const c = await LLQAQuick.unlock(p.key, p.secret);
-      if (c) {
+      // v93: Google can be faster than the lock (a slow computer): then the sign-in is confirmed already, and goes on as
+      // usual. It waited for a confirmation that had come: work not sent yet was not kept on the computer
+      if (c && LLQAAuth.get().status !== "in") {
         LLQAQuick.begin(c, net);
         v81Set({ busy: false, secret: "" });
         if (over && over.who) llqaLgnLast.set(over.who); // v87
         return v81Go(role, c.u);
       }
-      LLQAQuick.keep(p.key, p.secret); // none yet (or it did not open): locked with this password once the sign-in is in
+      if (!c) LLQAQuick.keep(p.key, p.secret); // none yet (or it did not open): locked with this password once the sign-in is in
     }
     const r = await net;
     if (!r.ok) {
@@ -1692,7 +1694,9 @@ const LoginScreen = ({ onLogin, appSettings: llqaSet0 }) => {
         ? "Enter the 6-digit PIN the academy gave you."
         : "Enter your password to continue.";
   const go = setup ? "Set the password and sign in" : who && (who.kind === "teamlead" || who.kind === "teacher") ? "Continue" : "Sign in";
-  const help = !who
+  const help = llqaNoSdk() // v93
+    ? React.createElement("p", { className: "lgn-help" }, "A part of the CRM did not load \u2014 the internet was interrupted. ", React.createElement("button", { type: "button", className: "lgn-link", "data-llqa-plain": "", onClick: () => location.reload() }, "Reload"))
+    : !who
     ? React.createElement("p", { className: "lgn-help" }, "No sign-in yet? The academy makes every sign-in \u2014 ask the office.")
     : isOwner && v81.owner === "unknown"
       ? React.createElement("p", { className: "lgn-help" }, "The sign-in service can't be reached right now. ", React.createElement("button", { type: "button", className: "lgn-link", "data-llqa-plain": "", onClick: lgnRetry }, "Try again"))

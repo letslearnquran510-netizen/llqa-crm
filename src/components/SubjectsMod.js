@@ -97,8 +97,8 @@ const SubjectsMod = ({
     if (search)
       d = d.filter(
         (t) =>
-          t.name.toLowerCase().includes(search.toLowerCase()) ||
-          t.code.includes(search) ||
+          llqaTxt(t.name).toLowerCase().includes(search.toLowerCase()) ||
+          llqaTxt(t.code).includes(search) ||
           t.subjects.some((s) =>
             s.toLowerCase().includes(search.toLowerCase()),
           ),
@@ -780,7 +780,7 @@ const SubjectsMod = ({
                         color: c.purpleText,
                       },
                     },
-                    t.name.replace("Ms. ", "")[0],
+                    llqaTxt(t.name).replace("Ms. ", "")[0],
                   ),
                   React.createElement(
                     "div",
@@ -965,7 +965,7 @@ const SubjectsMod = ({
                     onClick: () => {
                       if (t.phone)
                         window.location.href =
-                          "tel:" + t.phone.replace(/[^0-9+]/g, "");
+                          "tel:" + llqaTxt(t.phone).replace(/[^0-9+]/g, "");
                       else
                         alert("Phone number not available for this teacher.");
                     },
@@ -1805,7 +1805,7 @@ const SubjectsMod = ({
                     React.createElement(
                       "div",
                       null,
-                      t.name.replace("Ms. ", ""),
+                      llqaTxt(t.name).replace("Ms. ", ""),
                     ),
                     React.createElement(
                       "div",
@@ -2892,7 +2892,7 @@ const SubjectsMod = ({
                         minWidth: 100,
                       },
                     },
-                    t.name.replace("Ms. ", ""),
+                    llqaTxt(t.name).replace("Ms. ", ""),
                   ),
                   React.createElement(PBar, {
                     value: l.util,
@@ -3142,7 +3142,7 @@ const SubjectsMod = ({
               ["Teacher", cellModal.teacher.name],
               ["Code", cellModal.teacher.code],
               [
-                "Day/Time",
+                "Family's day / Time",
                 cellModal.day.toUpperCase() +
                   " " +
                   SUBJ_SLOTS[cellModal.slotIdx - 4] +
@@ -3152,7 +3152,7 @@ const SubjectsMod = ({
               [
                 "Pakistan Time",
                 (() => {
-                  const _pk = toPakTime(cellModal.cell.t, cellModal.cell.st || cellModal.cell.state);
+                  const _pk = llqaCellPk({ ...cellModal.cell, state: cellModal.cell.state || cellModal.cell.st }, llqaSubjDayKey(cellModal.day), SUBJ_SLOTS[cellModal.slotIdx - 4]); // v93: from the place in the Timetable
                   return _pk
                     ? React.createElement(
                         "span",

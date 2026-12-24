@@ -19,7 +19,7 @@ const HRMod = ({
     if (form.id && !cur) return setForm({ ...form, _err: LLQA_GONE_TEXT });
     const g = llqaFormNow(form, cur); // v93
     const rec = {
-      id: g.id || Date.now() + Math.floor(Math.random() * 1000),
+      id: g.id || llqaNewNum(),
       name: g.name,
       roleApplied: g.roleApplied || "Quran Teacher",
       date: g.date || todayPK(),
@@ -45,7 +45,7 @@ const HRMod = ({
     if (form.id && !cur) return setForm({ ...form, _err: LLQA_GONE_TEXT });
     const g = llqaFormNow(form, cur); // v93
     const rec = {
-      id: g.id || Date.now() + Math.floor(Math.random() * 1000),
+      id: g.id || llqaNewNum(),
       name: g.name,
       position: g.position || "Quran Teacher",
       offerDate: g.offerDate || todayPK(),
@@ -782,7 +782,7 @@ const HRMod = ({
                   ),
                   React.createElement("input", {
                     type: "text",
-                    value: form.roleApplied || "Quran Teacher",
+                    value: form.roleApplied == null ? "Quran Teacher" : form.roleApplied, // v93: can be emptied and typed
                     onChange: (e) =>
                       setForm({ ...form, roleApplied: e.target.value }),
                     style: {
@@ -879,7 +879,7 @@ const HRMod = ({
                     },
                     "Score (1-10)",
                   ),
-                  React.createElement("input", {
+                  React.createElement(LLQANum, {
                     type: "number",
                     min: 1,
                     max: 10,
@@ -1000,7 +1000,7 @@ const HRMod = ({
                   ),
                   React.createElement("input", {
                     type: "text",
-                    value: form.position || "Quran Teacher",
+                    value: form.position == null ? "Quran Teacher" : form.position, // v93
                     onChange: (e) =>
                       setForm({ ...form, position: e.target.value }),
                     style: {
