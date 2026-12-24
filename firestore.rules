@@ -1,16 +1,34 @@
 rules_version = '2';
-// LLQA CRM — who may read and change what (v81).
+// LLQA CRM — who may read and change what (v94).
 // Staff (Super Admin, team leads, custom roles) work with the whole academy. A teacher sees only their own students
 // and their own records; a family only its own children. Nobody without a CRM sign-in sees anything except the names
 // on the sign-in screen. OWNER_UID is the owner's sign-in (Super Admin), kept as the last word.
 service cloud.firestore {
   match /databases/{database}/documents {
     function signed() { return request.auth != null; }
-    function owner() { return signed() && request.auth.uid == 'OWNER_UID'; }
+    function owner() { return signed() && request.auth.uid == 'OWNER_UID' && (!exists(acctPath()) || here()); }
     function acctPath() { return /databases/$(database)/documents/accounts/$(request.auth.uid); }
     function has() { return signed() && exists(acctPath()); }
     function me() { return get(acctPath()).data; }
-    function active() { return has() && me().get('active', true) != false; }
+    function active() { return has() && me().get('active', true) != false && here(); }
+    // v94: this sign-in counts — it is not older than "Sign out everywhere", and with two-step sign-in it has been
+    // proven with a code from the mail, a trusted computer or a recovery code (a note in proofs, one for each sign-in)
+    function here() { return signInAt() >= me().get('outAt', 0) && (me().get('two', '') == '' || proven()); }
+    function signInAt() { return request.auth.token.auth_time; }
+    function proofPath() { return /databases/$(database)/documents/proofs/$(request.auth.uid + '_' + string(signInAt())); }
+    function proven() { return exists(proofPath()); }
+    // the code was given in the last minutes, in this sign-in: needed to change an admin's own security once codes are on
+    function codeGiven() {
+      let p = /databases/$(database)/documents/proofs/$(request.auth.uid + '_c');
+      return (exists(p) && get(p).data.at == signInAt() && get(p).data.until > request.time) || recoveryGiven();
+    }
+    function recoveryGiven() { return proven() && get(proofPath()).data.by == 'recovery' && get(proofPath()).data.made > request.time - duration.value(15, 'm'); }
+    // an admin, or the mail service: who holds one of these could open everything
+    function high(role) { return role in ['superadmin', 'mailer']; }
+    function mayChange() { return me().get('codes', false) != true || codeGiven(); }
+    function sha(t) { return hashing.sha256(t).toHexString().lower(); }
+    // the CRM's mail service (a script in the academy's own Google account): it only writes that a code was right
+    function mailer() { return has() && me().get('active', true) != false && me().role == 'mailer'; }
     function admin() { return owner() || (active() && me().role == 'superadmin'); }
     function staff() { return owner() || (active() && me().role in ['superadmin', 'teamlead', 'staff']); }
     function teacher() { return active() && me().role == 'teacher'; }
@@ -31,11 +49,14 @@ service cloud.firestore {
     // ---------- sign-ins ----------
     match /accounts/{uid} {
       allow read: if (signed() && request.auth.uid == uid) || staff();
-      allow create: if firstOwner(uid) || admin() || (staff() && (
+      allow create: if firstOwner(uid) || (admin() && (!high(request.resource.data.role) || mayChange())) || (staff() && (
         (request.resource.data.role == 'teacher' && request.resource.data.view == 't-' + string(request.resource.data.tid)) ||
         (request.resource.data.role == 'parent' && request.resource.data.view == 'p-' + request.resource.data.pid)));
-      allow update: if admin() || (signed() && request.auth.uid == uid && changes().hasOnly(['mustChange']) && request.resource.data.mustChange == false);
-      allow delete: if admin();
+      // v94: an admin's account changes only with the code from the mail (once codes are on); the owner's only by the owner
+      allow update: if (admin() && ((!high(resource.data.role) && !high(request.resource.data.role)) || mayChange())
+          && (resource.data.get('key', '') != 'owner' || request.auth.uid == uid))
+        || (signed() && request.auth.uid == uid && changes().hasOnly(['mustChange']) && request.resource.data.mustChange == false);
+      allow delete: if admin() && (!high(resource.data.role) || mayChange()) && resource.data.get('key', '') != 'owner';
     }
     match /logins/{key} {
       allow get: if true;
@@ -43,7 +64,12 @@ service cloud.firestore {
       allow create: if admin() || (staff() && (key.matches('t-.+') || key.matches('p-.+')))
         || (key == 'owner' && signed() && request.resource.data.uid == request.auth.uid
           && getAfter(/databases/$(database)/documents/accounts/$(request.auth.uid)).data.key == 'owner');
-      allow update, delete: if admin();
+      // v94: an admin's sign-in names change with the code too. Without one, only one's own: the owner's keeps no email any
+      // more, and a login name follows the sign-in email Google has
+      allow update: if admin() && (key != 'owner' || resource.data.get('uid', '') == request.auth.uid)
+        && (!key.matches('(owner|a-.*|u-.*)') || mayChange() || (resource.data.get('uid', '') == request.auth.uid
+          && request.resource.data.uid == request.auth.uid && request.resource.data.get('email', '') in ['', request.auth.token.email]));
+      allow delete: if admin() && key != 'owner' && (!key.matches('(a-.*|u-.*)') || mayChange());
     }
     match /accountPins/{uid} {
       allow read: if admin() || (staff() && resource.data.role in ['teacher', 'parent']) || (signed() && request.auth.uid == uid);
@@ -60,9 +86,67 @@ service cloud.firestore {
       allow list, write: if staff();
     }
 
+    // ---------- v94: two-step sign-in and codes ----------
+    // one note for each sign-in that passed the second step (<uid>_<sign-in time>), and one that a code was given (<uid>_c)
+    match /proofs/{id} {
+      allow read: if mailer() || (active() && resource.data.uid == request.auth.uid);
+      allow create: if mailer() || (myProof(id) && ((request.resource.data.by == 'pc' && trusted()) || (request.resource.data.by == 'recovery' && recovered())));
+      allow update: if mailer() || (myProof(id) && request.resource.data.by == 'recovery' && recovered());
+      allow delete: if mailer() || (active() && resource.data.uid == request.auth.uid);
+    }
+    function myProof(id) {
+      return signed() && id == request.auth.uid + '_' + string(signInAt())
+        && request.resource.data.uid == request.auth.uid && request.resource.data.at == signInAt()
+        && request.resource.data.keys().hasOnly(['uid', 'at', 'by', 'made', 'dev', 'tid', 'k', 'r']) && request.resource.data.made == request.time;
+    }
+    // a trusted computer proves itself with a secret only it and this list hold; what it sends fits one sign-in only
+    function trusted() {
+      let t = get(/databases/$(database)/documents/trustKeys/$(request.auth.uid + '_' + request.resource.data.tid)).data;
+      return t.uid == request.auth.uid && t.until > request.time && request.resource.data.k.lower() == sha(t.s + '.' + string(signInAt()));
+    }
+    // a recovery code: it is on the list, and the same save takes it off the list
+    function recovered() {
+      let h = sha(request.auth.uid + '.' + request.resource.data.r);
+      let s = /databases/$(database)/documents/adminSecure/$(request.auth.uid);
+      return h in get(s).data.rec && !(h in getAfter(s).data.rec);
+    }
+    match /trustKeys/{id} {
+      allow read: if false;
+      // only right after a code (or a recovery code) in this sign-in, and for a month at most
+      allow create: if active() && id == request.auth.uid + '_' + request.resource.data.tid && request.resource.data.uid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['uid', 'tid', 's', 'until', 'made']) && request.resource.data.s.size() >= 32
+        && request.resource.data.until < request.time + duration.value(32, 'd')
+        && codeGiven();
+      allow delete: if active() && id.matches(request.auth.uid + '_.*');
+    }
+    // an admin's own security settings: the mail the codes go to, a second one, the recovery codes (scrambled), the
+    // alerts, the computers' names. The codes' mail follows a new sign-in email only when that change was made here with
+    // a code (mailNext) and Google's link in the new mailbox was pressed — so a stolen password can't move the codes
+    match /adminSecure/{uid} {
+      allow read: if mailer() || (active() && request.auth.uid == uid);
+      allow create: if active() && request.auth.uid == uid && mayChange();
+      allow update: if (active() && request.auth.uid == uid && (mayChange() || changes().hasOnly(['pcs']) || mailMoved()))
+        || (signed() && request.auth.uid == uid && changes().hasOnly(['rec']) && recoveryUsed());
+    }
+    function mailMoved() {
+      return changes().hasOnly(['mail', 'mailNext']) && resource.data.get('mailNext', '') != '' && request.resource.data.mail == resource.data.mailNext
+        && request.auth.token.email == resource.data.mailNext && request.auth.token.email_verified == true;
+    }
+    function recoveryUsed() {
+      let d = resource.data.rec.diff(request.resource.data.rec);
+      return d.removedKeys().size() == 0 && d.changedKeys().size() == 0 && d.addedKeys().size() == 1
+        && existsAfter(proofPath())
+        && d.addedKeys().hasOnly([sha(request.auth.uid + '.' + getAfter(proofPath()).data.r)]);
+    }
+    // the CRM asks here whether these rules are the ones in Firebase (nothing is stored under this name)
+    match /rulesCheck/{v}/{what}/{x} {
+      allow get: if v == 'v94' && (what == 'on' || (what == 'hash' && x == sha('llqa')) || (signed() && what == 'at' && x == string(signInAt()))
+        || (signed() && what == 'proven' && proven()));
+    }
+
     // ---------- staff: everything else ----------
     match /{coll}/{id} {
-      allow read, write: if staff() && !(coll in ['accounts', 'logins', 'accountPins', 'public', 'views']);
+      allow read, write: if staff() && !(coll in ['accounts', 'logins', 'accountPins', 'public', 'views', 'proofs', 'trustKeys', 'adminSecure', 'rulesCheck']);
     }
 
     // ---------- settings everyone signed in needs ----------

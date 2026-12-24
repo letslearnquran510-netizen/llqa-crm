@@ -384,7 +384,8 @@ const PayrollMod = ({
               const total = list.reduce((s, t) => s + (Number(t.pay.net) || 0), 0);
               llqaConfirm(
                 (pend.length ? "Approve " : "Mark as paid ") + list.length + " teacher" + (list.length === 1 ? "'s" : "s'") + " pay for " + llqaYmName(selectedMonth) + ": " + llqaRs(total) + " in all." + (pend.length ? "\nApproved pay keeps its numbers. Send the money (Bank File), then Process Payroll again to mark it paid." : "\nOnly once the money is sent."),
-                () => {
+                async () => {
+                  if (!(await llqaCodeFor("pay", pend.length ? "approving salaries" : "marking salaries as paid"))) return; // v94
                   list.forEach((t) => (pend.length ? approvePayment(t.id) : markAsPaid(t.id)));
                   llqaToast({ kind: "info", ttl: 6000, text: "✓ " + list.length + " " + (pend.length ? "approved" : "marked paid") + " — " + llqaRs(total) + "." });
                 },
@@ -1011,7 +1012,7 @@ const PayrollMod = ({
                       React.createElement(
                         "button",
                         {
-                          onClick: () => approvePayment(t.id),
+                          onClick: async () => { if (await llqaCodeFor("pay", "approving a salary")) approvePayment(t.id); }, // v94
                           title: "Approve",
                           style: {
                             background: "none",

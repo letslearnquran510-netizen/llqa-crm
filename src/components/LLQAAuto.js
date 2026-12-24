@@ -1180,6 +1180,7 @@ const llqaShell = (title, sub, body, footer, opt) => {
     React.createElement(
       "div",
       {
+        ...(o.attrs || {}), // v94: the code window says what it is
         style: {
           background: "linear-gradient(" + c.bgCard + ", " + c.bgCard + "), " + c.bg,
           border: "1px solid " + c.border,
@@ -2276,6 +2277,8 @@ const LLQAHost = () => {
     k === "ask" ? React.createElement(LLQAAskModal, { key: m.key, ...d, onClose: llqaClose }) : null,
     k === "billing" ? React.createElement(LLQABillingModal, { key: m.key, ...d, onClose: llqaClose }) : null,
     k === "teacherLeave" ? React.createElement(LLQATeacherLeaveModal, { key: m.key, ...d, onClose: llqaClose }) : null,
+    // v94: a code before a change — above any other window
+    LLQAUI.code ? React.createElement(LLQACodeWin, { key: LLQAUI.code.key, why: LLQAUI.code.why, done: LLQAUI.code.done }) : null,
     // v67
     k && typeof LLQA_MODALS3 !== "undefined" && LLQA_MODALS3[k] ? React.createElement(LLQA_MODALS3[k], { key: m.key, ...d, onClose: llqaClose }) : null,
     LLQAUI.toasts.length ? React.createElement(LLQAToasts, null) : null,
@@ -12531,7 +12534,12 @@ const LLQAFamRateOne = ({ stu, user, name }) => {
 };
 // Settings → Payments: what families see under "Paying the fee"
 const LLQAFamPaySettings = ({ settings, update }) => {
-  const can = llqaUserCan((LLQAApp.ctx || {}).user, "Edit Settings");
+  const may = llqaUserCan((LLQAApp.ctx || {}).user, "Edit Settings");
+  // v94: an admin who wants a code before these are changed opens them with one
+  const me = llqaAcct();
+  const locked = llqaCodeOn(me, "bank");
+  const [unlocked, setUnlocked] = React.useState(false);
+  const can = may && (!locked || unlocked);
   return React.createElement(
     SettingCard,
     { title: "How families pay (Parents Portal)", icon: CreditCard, color: c.success },
@@ -12539,6 +12547,7 @@ const LLQAFamPaySettings = ({ settings, update }) => {
       "div",
       null,
       llqaSmall("Shown to families with their invoices, next to “I've paid”: the bank, account title, account no. / IBAN, or another way to pay.", null, "s"),
+      may && locked && !unlocked ? React.createElement("div", { key: "lk", style: { marginTop: 8 } }, llqaMini("Change these (asks for a code)", async () => { if (await llqaCodeFor("bank", "changing the payment details")) setUnlocked(true); }, { key: "u", tone: "accent" })) : null, // v94
       React.createElement("textarea", { value: (settings || {}).familyPayInfo || "", disabled: !can, rows: 4, "aria-label": "Payment details for families", placeholder: "e.g. Faysal Bank · Let's Learn Quran Academy · IBAN PK00 FAYS 0000 0000 0000 0000", onChange: (e) => update("familyPayInfo", e.target.value), style: { width: "100%", boxSizing: "border-box", marginTop: 8, padding: "8px 10px", background: c.bgInput, border: "1px solid " + c.border, borderRadius: 6, color: c.text, fontSize: 12, fontFamily: "inherit" } }),
     ),
   );
@@ -12584,6 +12593,12 @@ const llqaDirRoles = (dir) => {
 const llqaLoginPlan = (role, st) => {
   const v = st.v81 || {};
   const pinBad = (x) => !/^\d{6}$/.test(String(x || ""));
+  // v94: with an email (or a login name): whose it is comes with the sign-in
+  if (role === "mail") {
+    const w = st.who || {};
+    if (!st.pwd) return { error: "Enter your password." };
+    return { key: w.kind === "mail" && w.key ? w.key : "mail", secret: st.pwd, what: "password", mail: w.kind === "mail" ? w.mail : "", login: w.kind === "login" ? w.name : "", none: "Wrong email or password." };
+  }
   if (role === "superadmin") {
     if (!st.pwd) return { error: "Enter the password." };
     return { key: v.who && v.who !== "owner" ? v.who : "owner", secret: st.pwd, what: "password", none: "The Super Admin sign-in isn't set up yet." };
@@ -12635,7 +12650,7 @@ const llqaUserFromAcct = async (a) => {
       return null;
     }
   };
-  if (a.role === "superadmin") return { role: "superadmin", name: a.name || "Mohsin", display: "Super Admin", location: "IBA" };
+  if (a.role === "superadmin") return { role: "superadmin", name: a.name || "Super Admin", display: "Super Admin", location: "IBA" };
   if (a.role === "teamlead") return { role: "teamlead", name: a.name, display: "Team Lead — " + a.name, location: "IBA" };
   if (a.role === "teacher") {
     // v92: their own record comes from their view (a teacher's computer no longer reads the teachers' records);
@@ -12808,6 +12823,7 @@ const LLQASignInSettings = () => {
   };
   const reset = (a) =>
     run(a.key, async () => {
+      if (a.role === "superadmin" && !(await llqaCodeFor("admins", "a new password for " + (a.name || "an admin")))) return; // v94
       const r = await llqaResetSecret(a.key);
       if (!r.ok) return llqaToast({ kind: "warn", ttl: 9000, text: r.error });
       llqaToast({ kind: "info", key: "acct:" + a.key, text: "🔑 New " + (llqaIsPinRole(a.role) ? "PIN" : "temporary password") + " for " + a.name + ": " + r.secret + (r.replaced ? " (the old sign-in no longer works)." : "."), actions: [{ label: "Send on WhatsApp", run: () => llqaAcctSend(a, r.secret) }] });
@@ -12815,6 +12831,7 @@ const LLQASignInSettings = () => {
   const onoff = (a) =>
     run(a.key, async () => {
       if (a.active !== false && !(await llqaConfirm("Switch off " + a.name + "'s sign-in? They can't sign in until it's switched on again."))) return;
+      if (a.role === "superadmin" && !(await llqaCodeFor("admins", (a.active === false ? "switching on " : "switching off ") + (a.name || "an admin")))) return; // v94
       const r = await llqaAcctActive(a.id, a.active === false);
       if (!r.ok) llqaToast({ kind: "warn", ttl: 9000, text: r.error });
     });
@@ -12825,6 +12842,7 @@ const LLQASignInSettings = () => {
       const isAdmin = add.kind === "admin", isLead = add.kind === "teamlead";
       if (!isAdmin && !isLead && !add.role) return llqaToast({ kind: "warn", ttl: 6000, text: "Choose their role." });
       const key = llqaLoginKey(isAdmin ? "admin" : isLead ? "teamlead" : "staff", name);
+      if (isAdmin && !(await llqaCodeFor("admins", "a new admin"))) return; // v94
       const spec = isAdmin ? { key, role: "superadmin", name } : isLead ? { key, role: "teamlead", name } : { key, role: "staff", name, roleName: add.role };
       const r = await llqaMakeAccount(spec);
       if (!r.ok) return llqaToast({ kind: "warn", ttl: 9000, text: r.error === "already" ? name + " already has a sign-in." : r.error });
@@ -12857,7 +12875,7 @@ const LLQASignInSettings = () => {
       admin ? llqaMini("+ Team lead", () => setAdd({ kind: "teamlead", name: "" }), { key: "at" }) : null,
       admin ? llqaMini("+ Staff sign-in", () => setAdd({ kind: "staff", name: "", role: roles[0] || "" }), { key: "as" }) : null,
       admin ? llqaMini("+ Admin", () => setAdd({ kind: "admin", name: "" }), { key: "aa" }) : null,
-      llqaMini("Change my password", () => setMine({ old: "", n1: "", n2: "", msg: "" }), { key: "cm" }),
+      admin ? llqaMini("My Account", () => llqaOpenAccount(), { key: "cm" }) : llqaMini("Change my password", () => setMine({ old: "", n1: "", n2: "", msg: "" }), { key: "cm" }), // v94: an admin's own things are there
     ),
     add
       ? React.createElement(

@@ -17,10 +17,7 @@ const llqaLgnPin = (w) => !!w && (w.kind === "teacher" || w.kind === "parent");
 // everyone with a sign-in, from the sign-in directory (readable before signing in, as the lists were)
 const llqaLgnPeople = (dir) => {
   const d = dir || {};
-  const out = [];
-  const admins = d.admins || [];
-  if (!admins.some((a) => a && a.key === "owner")) out.push(llqaLgnOwner());
-  admins.forEach((a) => a && out.push({ kind: "superadmin", key: a.key, name: a.name || "Super Admin", tag: a.key === "owner" ? "Super Admin \u00B7 owner" : "Super Admin" }));
+  const out = []; // v94: no admins here — they sign in with their email
   (d.teamLeads || []).forEach((a) => a && out.push({ kind: "teamlead", key: a.key, name: a.name, tag: "Team Lead" }));
   (d.teachers || []).forEach((a) => a && out.push({ kind: "teacher", key: a.key, name: a.name, id: a.id, code: a.code || "", loc: a.location || "IBA", tag: "Teacher" + (a.code ? " \u00B7 " + a.code : "") }));
   (d.staff || []).forEach((a) => a && out.push({ kind: "staff", key: a.key, name: a.name, role: a.role || "Staff", tag: a.role || "Staff" }));
@@ -37,7 +34,7 @@ const llqaLgnFind = (people, q) => {
     if (n.indexOf(t) === 0 || (c && c.indexOf(t) === 0)) return 1;
     if (n.split(" ").some((w) => w.indexOf(t) === 0)) return 2;
     if (n.indexOf(t) >= 0 || (c && c.indexOf(t) >= 0)) return 3;
-    if (llqaLgnNorm(p.tag).indexOf(t) >= 0 || (p.kind === "superadmin" && /^(admin|super|owner)/.test(t))) return 4;
+    if (llqaLgnNorm(p.tag).indexOf(t) >= 0) return 4;
     return 9;
   };
   return people
@@ -54,20 +51,48 @@ const llqaLgnResolve = (people, q) => {
   if (exact.length === 1) return exact[0];
   const pid = llqaLgnPid(q);
   if (pid && (q.indexOf("-") >= 0 || !llqaLgnFind(people, q).length)) return llqaLgnParent(pid);
+  // v94: an email, or an admin's login name (whose it is, is looked up at Sign in)
+  if (llqaMailOk(q)) return llqaLgnMail(q, "");
+  if (q.indexOf("@") < 0 && /^[a-z0-9][a-z0-9._ -]{2,39}$/i.test(String(q).trim())) return { kind: "login", key: "login", name: String(q).trim() };
   return null;
 };
-// this computer remembers who signed in last (the name only, never a password or PIN)
+// v94: someone who signs in with an email: only the email is shown, no name and no role
+const llqaLgnMail = (mail, key) => ({ kind: "mail", key: key || "mail", mail: llqaMailNorm(mail), name: llqaMailNorm(mail) });
+// this computer remembers who signed in last (the name — an admin's email — never a password or PIN)
 const llqaLgnLast = {
   get() {
     try {
       const o = JSON.parse(localStorage.getItem(LLQA_LGN_LAST) || "null");
+      if (o && o.kind === "superadmin") return null; // v94: kept with the name before; llqaLgnOwnerMail brings the email
       return o && o.kind && o.key && o.name ? o : null;
     } catch (e) {
       return null;
     }
   },
+  // v94: an admin remembered by name (until v93): their key
+  old() {
+    try {
+      const o = JSON.parse(localStorage.getItem(LLQA_LGN_LAST) || "null");
+      return o && o.kind === "superadmin" && o.key ? String(o.key) : "";
+    } catch (e) {
+      return "";
+    }
+  },
+  hidden() {
+    try {
+      return localStorage.getItem(LLQA_NOMAIL_KEY) === "1";
+    } catch (e) {
+      return false;
+    }
+  },
   set(w) {
     try {
+      if (w && w.kind === "mail") {
+        // an admin can choose that nothing is kept (My Account)
+        if (this.hidden()) return localStorage.removeItem(LLQA_LGN_LAST);
+        return localStorage.setItem(LLQA_LGN_LAST, JSON.stringify({ kind: "mail", key: w.key, mail: w.mail, name: w.mail }));
+      }
+      if (w && (w.kind === "login" || w.kind === "superadmin")) return localStorage.removeItem(LLQA_LGN_LAST);
       if (w && w.key) localStorage.setItem(LLQA_LGN_LAST, JSON.stringify({ kind: w.kind, key: w.key, name: w.name, tag: w.tag, id: w.id, code: w.code, loc: w.loc, role: w.role, pid: w.pid }));
     } catch (e) {}
   },
@@ -354,7 +379,7 @@ const LLQALgnWho = ({ people, text, who, loading, onText, onPick, onClear, input
   const blurT = React.useRef(0);
   const list = React.useMemo(() => (who ? [] : llqaLgnFind(people, text).slice(0, 50)), [people, text, who]);
   const pid = !who ? llqaLgnPid(text) : "";
-  const shown = open && !who && (list.length > 0 || pid || loading || String(text || "").trim());
+  const shown = open && !who && String(text || "").indexOf("@") < 0 && (list.length > 0 || pid || loading || String(text || "").trim()); // v94: an email needs no list
   React.useEffect(() => setHi(0), [text]);
   const pick = (p) => {
     onPick(p);
@@ -381,21 +406,22 @@ const LLQALgnWho = ({ people, text, who, loading, onText, onPick, onClear, input
     React.createElement(
       "div",
       { className: "lgn-field" + (up ? " is-up" : "") + (bad ? " is-bad" : ""), onClick: () => inputRef.current && inputRef.current.focus() },
-      who ? React.createElement("span", { className: "lgn-ava " + llqaLgnTone(who.name), "aria-hidden": "true" }, who.kind === "parent" ? React.createElement(LLQALgnIcon, { name: "users", size: 15 }) : llqaLgnInitials(who.name)) : React.createElement("span", { className: "lgn-ic" }, React.createElement(LLQALgnIcon, { name: "user-round" })),
+      who ? React.createElement("span", { className: "lgn-ava " + llqaLgnTone(who.name), "aria-hidden": "true" }, who.kind === "parent" ? React.createElement(LLQALgnIcon, { name: "users", size: 15 }) : who.kind === "mail" ? React.createElement(LLQALgnIcon, { name: "mail", size: 15 }) : llqaLgnInitials(who.name)) : React.createElement("span", { className: "lgn-ic" }, React.createElement(LLQALgnIcon, { name: "user-round" })),
       React.createElement("input", {
         id: "lgn-who",
         ref: inputRef,
         type: "text",
         value: who ? who.name : text,
         autoComplete: "username",
-        autoCapitalize: "words",
+        autoCapitalize: "none",
+        title: who && who.kind === "mail" ? who.name : undefined,
         spellCheck: false,
         role: "combobox",
         "aria-expanded": shown ? "true" : "false",
         "aria-controls": "lgn-who-list",
         "aria-autocomplete": "list",
         "aria-activedescendant": shown && list[hi] ? "lgn-opt-" + hi : undefined,
-        "aria-describedby": who ? "lgn-who-tag" : undefined,
+        "aria-describedby": who && who.tag ? "lgn-who-tag" : undefined,
         onChange: (e) => {
           onText(e.target.value);
           setOpen(true);
@@ -409,8 +435,8 @@ const LLQALgnWho = ({ people, text, who, loading, onText, onPick, onClear, input
         },
         onKeyDown: keyDown,
       }),
-      React.createElement("label", { htmlFor: "lgn-who" }, "Name or Parent ID"),
-      who ? React.createElement("span", { className: "lgn-tag", id: "lgn-who-tag" }, who.tag) : null,
+      React.createElement("label", { htmlFor: "lgn-who" }, who && who.kind === "mail" ? "Email" : "Email, name or Parent ID"),
+      who && who.tag ? React.createElement("span", { className: "lgn-tag", id: "lgn-who-tag" }, who.tag) : null,
       who
         ? React.createElement(
             "button",
@@ -439,7 +465,7 @@ const LLQALgnWho = ({ people, text, who, loading, onText, onPick, onClear, input
                 React.createElement("div", null, React.createElement("b", null, pid), React.createElement("small", null, "Parent ID \u00B7 the parents' portal")),
               )
             : null,
-          !list.length && !pid ? React.createElement("li", { key: "none", className: "lgn-empty", role: "presentation" }, loading ? "Loading names\u2026" : "No sign-in with that name. Families: type the Parent ID the academy sent you (P-\u2026).") : null,
+          !list.length && !pid ? React.createElement("li", { key: "none", className: "lgn-empty", role: "presentation" }, loading ? "Loading names\u2026" : "Not on the list? Admins sign in with their email, families with the Parent ID the academy sent (P-\u2026).") : null,
         )
       : null,
   );
@@ -472,8 +498,8 @@ const LLQALgnPass = ({ id, label, value, onChange, autoComplete, inputRef, bad }
   );
 };
 // a 6-digit PIN: six boxes over one real field (numbers only)
-const LLQALgnPinField = ({ value, onChange, inputRef }) => {
-  const [see, setSee] = React.useState(false);
+const LLQALgnPinField = ({ value, onChange, inputRef, code }) => {
+  const [see, setSee] = React.useState(!!code); // v94: code — the 6-digit code from the mail (shown; the browser offers it)
   const [focus, setFocus] = React.useState(false);
   const v = String(value || "").replace(/\D/g, "").slice(0, 6);
   return React.createElement(
@@ -482,8 +508,8 @@ const LLQALgnPinField = ({ value, onChange, inputRef }) => {
     React.createElement(
       "div",
       { className: "lgn-pin-top" },
-      React.createElement("label", { htmlFor: "lgn-pin" }, "6-digit PIN"),
-      React.createElement(
+      React.createElement("label", { htmlFor: "lgn-pin" }, code ? "6-digit code" : "6-digit PIN"),
+      code ? null : React.createElement(
         "button",
         { type: "button", className: "lgn-eye", "data-llqa-plain": "", "aria-label": see ? "Hide the PIN" : "Show the PIN", "aria-pressed": see ? "true" : "false", onClick: () => setSee((s) => !s) },
         React.createElement(LLQALgnIcon, { name: see ? "eye-off" : "eye", size: 17 }),
@@ -505,8 +531,8 @@ const LLQALgnPinField = ({ value, onChange, inputRef }) => {
         type: see ? "text" : "password",
         inputMode: "numeric",
         pattern: "[0-9]*",
-        maxLength: 6,
-        autoComplete: "current-password",
+        maxLength: code ? 12 : 6, // a pasted "123 456" too
+        autoComplete: code ? "one-time-code" : "current-password",
         value: v,
         onChange: (e) => onChange(String(e.target.value || "").replace(/\D/g, "").slice(0, 6)),
         onFocus: () => setFocus(true),
@@ -515,6 +541,13 @@ const LLQALgnPinField = ({ value, onChange, inputRef }) => {
     ),
   );
 };
+// v94: the second step's own parts, in every design (their colours are the design's own)
+const LLQA_LGN_STEP_CSS = `
+#llqa-login .lgn-trust{display:flex;align-items:center;gap:10px;margin:2px 0 0;cursor:pointer}
+#llqa-login .lgn-trust input{appearance:auto;-webkit-appearance:auto;flex:none;width:18px !important;height:18px !important;min-width:0;margin:0 !important;padding:0 !important;accent-color:currentColor;cursor:pointer}
+#llqa-login .lgn-links{display:flex;flex-wrap:wrap;gap:10px 22px}
+#llqa-login .lgn-links .lgn-link:disabled{opacity:.75;cursor:default;text-decoration:none;font-variant-numeric:tabular-nums}
+`;
 // what comes after the sign-in for this person
 const LLQALgnNext = ({ who }) => {
   if (!who) return null;
@@ -752,7 +785,7 @@ const LLQA_LGN_PEARL_CSS = `
 #llqa-login .lgn-pmark{flex:none;width:42px;height:42px;border-radius:12px;display:grid;place-items:center;overflow:hidden;background:linear-gradient(135deg,#F4F1F7 0%,#D9EAE8 38%,#EBDCEF 70%,#F2ECE0 100%)}
 #llqa-login .lgn-pmark img{max-width:100%;max-height:100%}
 #llqa-login .lgn-pmain{width:100%;max-width:404px}
-#llqa-login .lgn-pfoot{width:100%;margin:0;max-width:404px;color:#8F867B;font-size:12.5px;line-height:1.6}
+#llqa-login .lgn-pfoot{width:100%;margin:0;max-width:404px;color:#9A9186;font-size:12.5px;line-height:1.6}
 #llqa-login .lgn-parch{position:relative;align-self:end;width:calc(var(--ph)*.625);height:var(--ph);margin:0 clamp(24px,6vw,96px) 0 0;background:linear-gradient(160deg,#ECE8F3 0%,#D7EAE6 30%,#EBDDEC 56%,#DDE3F3 80%,#ECE6DA 100%);-webkit-mask:${LLQA_LGN_ARCH_MASK};mask:${LLQA_LGN_ARCH_MASK};animation:lgnPRise 1.4s cubic-bezier(.2,.8,.2,1) both}
 @keyframes lgnPRise{from{opacity:0;transform:translateY(32px)}to{opacity:1;transform:none}}
 #llqa-login .lgn-pcanvas{position:absolute;inset:0;width:100%;height:100%;display:block;opacity:0;transition:opacity .9s ease}
@@ -1226,9 +1259,9 @@ const LLQALgnMeriRow = () => {
 const LLQALgnMeriMark = ({ brand }) =>
   React.createElement(
     "span",
-    { className: "lgn-mmark", "aria-hidden": "true" },
+    { className: "lgn-mmark" + (brand && brand.logoDataUrl ? " is-logo" : ""), "aria-hidden": "true" },
     brand && brand.logoDataUrl
-      ? React.createElement("img", { src: brand.logoDataUrl, alt: "", style: { objectFit: brand.logoFit === "cover" ? "cover" : "contain", background: brand.logoBg || "transparent" } })
+      ? React.createElement("img", { src: brand.logoDataUrl, alt: "", style: { background: brand.logoBg || "#FFFFFF" } }) // v94: the whole logo (a wide one was cut off at the sides)
       : React.createElement(
           "svg",
           { width: 22, height: 22, viewBox: "0 0 24 24", fill: "none", stroke: "#FFFFFF", strokeWidth: 2, strokeLinecap: "round" },
@@ -1246,14 +1279,16 @@ const LLQA_LGN_MERI_CSS = `
 #llqa-login .lgn-mhue,#llqa-login .lgn-mmark::before,#llqa-login.lgn-meri .lgn-go::before{content:"";position:absolute;left:0;top:0;width:100%;height:500%;z-index:-1;pointer-events:none;background:linear-gradient(180deg,#007380 0%,#2248E2 20%,#6B2ECA 40%,#AA0970 60%,#BA1D27 80%,#A51243 100%);background:linear-gradient(180deg in oklch,oklch(.5 .105 205) 0%,oklch(.49 .235 266) 20%,oklch(.48 .22 294) 40%,oklch(.49 .2 350) 60%,oklch(.51 .19 25) 80%,oklch(.47 .19 5) 100%);animation:lgnMHue 40s ease-in-out infinite alternate;animation-delay:var(--mhd,0s)}
 #llqa-login .lgn-mhue{z-index:-2}
 @keyframes lgnMHue{to{transform:translateY(-80%)}}
-#llqa-login .lgn-mmark img{width:100%;height:100%;background:#FFFFFF}
+#llqa-login .lgn-mmark img{display:block;width:auto;height:44px;max-width:150px;object-fit:contain}
+#llqa-login .lgn-mmark.is-logo{width:auto;min-width:40px;height:44px;border-radius:8px;background:#FFFFFF}
+#llqa-login .lgn-mmark.is-logo::before{display:none}
 #llqa-login .lgn-mmain{width:100%;max-width:400px}
 #llqa-login .lgn-mfoot{margin:0;max-width:400px;color:#5D6684;font-size:12.5px;line-height:1.6}
 #llqa-login .lgn-mpanel{position:relative;display:grid;place-items:center;min-width:0;overflow:hidden;isolation:isolate;padding:56px 32px 84px;background:#2248E2;color:#FFFFFF;animation:lgnMIn 1s cubic-bezier(.7,0,.2,1) both}
 #llqa-login .lgn-mpanel::before{content:"";position:absolute;inset:0;z-index:-1;background:radial-gradient(56% 56% at 50% 46%,rgba(255,255,255,.09),rgba(255,255,255,0) 70%)}
 @keyframes lgnMIn{from{clip-path:inset(0 0 0 100%)}to{clip-path:inset(0 0 0 0)}}
 #llqa-login .lgn-mcap{position:absolute;left:clamp(28px,4vw,56px);right:clamp(28px,4vw,56px);bottom:26px;margin:0;font-size:14px;line-height:1.5;color:rgba(255,255,255,.94)}
-#llqa-login .lgn-mcap small{display:block;font-size:12.5px;color:rgba(255,255,255,.8)}
+#llqa-login .lgn-mcap small{display:block;font-size:12.5px;color:rgba(255,255,255,.95)}
 @media (hover:none){#llqa-login .lgn-mcap small{display:none}}
 #llqa-login .lgn-mdial{--md:min(64vh,30vw,540px);position:relative;width:var(--md);height:var(--md)}
 #llqa-login .lgn-mstatic,#llqa-login .lgn-mspin,#llqa-login .lgn-mring,#llqa-login .lgn-msec{position:absolute;inset:0;width:100%;height:100%}
@@ -1279,11 +1314,11 @@ const LLQA_LGN_MERI_CSS = `
 @keyframes lgnMRead{from{opacity:0;transform:translate(-50%,calc(-50% + 8px))}to{opacity:1;transform:translate(-50%,-50%)}}
 #llqa-login .lgn-mread b{font-family:"Archivo",var(--font);font-stretch:112.5%;font-size:calc(var(--md)*.15);line-height:1;font-weight:500;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
 #llqa-login .lgn-mread span{margin-top:12px;font-size:15px;font-weight:600}
-#llqa-login .lgn-mread small{margin-top:3px;font-size:13px;color:rgba(255,255,255,.82)}
+#llqa-login .lgn-mread small{margin-top:3px;font-size:13px;color:rgba(255,255,255,.95)}
 #llqa-login .lgn-mcity{position:absolute;display:grid;grid-template-columns:14px auto;column-gap:8px;align-items:center;justify-items:start;padding:5px 10px;border:0;border-radius:11px;background:transparent;color:#FFFFFF;font:inherit;line-height:1.2;white-space:nowrap;cursor:default;transition:background-color .25s;animation:lgnMFade .8s 1.1s ease both}
 #llqa-login .lgn-mcity .lgn-mglyph{grid-column:1;grid-row:1 / span 2}
 #llqa-login .lgn-mcity b{grid-column:2;grid-row:1;font-size:13px;font-weight:600}
-#llqa-login .lgn-mcity span{grid-column:2;grid-row:2;font-size:12px;color:rgba(255,255,255,.86);font-variant-numeric:tabular-nums}
+#llqa-login .lgn-mcity span{grid-column:2;grid-row:2;font-size:12px;color:rgba(255,255,255,.95);font-variant-numeric:tabular-nums}
 #llqa-login .lgn-mcity.is-left{grid-template-columns:auto 14px;justify-items:end;transform:translate(calc(-100% + 4px),-50%)}
 #llqa-login .lgn-mcity.is-left .lgn-mglyph{grid-column:2}
 #llqa-login .lgn-mcity.is-left b,#llqa-login .lgn-mcity.is-left span{grid-column:1}
@@ -1369,7 +1404,7 @@ const LLQA_LGN_MERI_CSS = `
  #llqa-login .lgn-mhand{display:none}
  #llqa-login .lgn-mrow li{display:flex;align-items:center;gap:6px}
  #llqa-login .lgn-mrow b{font-weight:600}
- #llqa-login .lgn-mrow span{color:rgba(255,255,255,.85);font-variant-numeric:tabular-nums}
+ #llqa-login .lgn-mrow span{color:rgba(255,255,255,.95);font-variant-numeric:tabular-nums}
  #llqa-login .lgn-mcol{padding:22px 20px 26px;gap:26px}
 }
 @media (prefers-reduced-motion:reduce){#llqa-login.lgn-meri *,#llqa-login.lgn-meri *::before,#llqa-login.lgn-meri *::after{animation:none !important;transition:none !important}#llqa-login .lgn-msec{display:none}}
@@ -1394,6 +1429,10 @@ const LoginScreen = ({ onLogin, appSettings: llqaSet0 }) => {
   const [secret, setSecret] = useState("");
   const [lgnNote, setLgnNote] = useState("");
   const [shakeN, setShakeN] = useState(0);
+  // v94: the second step — {acct, mail, to, busy, how: "code" | "recovery", next (seconds until a new code), trust}
+  const [step, setStep] = useState(null);
+  const [code, setCode] = useState("");
+  const stepGo = React.useRef(null); // what follows once the code was right
   const lgnWhoRef = React.useRef(null);
   const lgnSecRef = React.useRef(null);
   const lgnCardRef = React.useRef(null);
@@ -1464,7 +1503,7 @@ const LoginScreen = ({ onLogin, appSettings: llqaSet0 }) => {
   React.useEffect(() => {
     if (!who) return;
     try {
-      llqaLoginSoon(who.key);
+      if (who.kind !== "mail") llqaLoginSoon(who.key);
       llqaWarm();
     } catch (e) {}
     if (who.kind !== "superadmin" || who.key !== "owner") return;
@@ -1479,9 +1518,54 @@ const LoginScreen = ({ onLogin, appSettings: llqaSet0 }) => {
       live = false;
     };
   }, [who && who.key]);
+  // v94: this computer remembered an admin by name: their email instead (asked for once; nothing is shown until then)
+  React.useEffect(() => {
+    const key = who ? "" : llqaLgnLast.old();
+    if (!key) return;
+    let live = true;
+    llqaLoginSoon(key);
+    const ah = llqaLoginAhead.get(key);
+    (ah ? ah.p : llqaLoginGet(key)).then(
+      (L) => {
+        if (!live || !L || !L.email || llqaMailMadeUp(L.email)) return;
+        const w = llqaLgnMail(L.email, key);
+        llqaLgnLast.set(w);
+        setWhoText((t) => {
+          if (!t && !llqaLgnLast.hidden()) setWho((x) => x || w);
+          return t;
+        });
+      },
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  // v94: no Super Admin at all yet (a new CRM): the page opens with setting one up
+  React.useEffect(() => {
+    let live = true;
+    llqaOwnerSoon().then((x) => {
+      if (live && x === false) {
+        setWho((w) => w || llqaLgnOwner());
+        v81Set({ owner: false });
+      }
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  // v94: the seconds until a new code can be asked for
+  React.useEffect(() => {
+    if (!step || !step.next) return;
+    const t = setTimeout(() => {
+      setStep((s) => (s ? { ...s, next: Math.max(0, s.next - 1) } : s));
+      if (step.next === 1 && step.soon && step.how === "code") stepSend(); // one was sent moments ago (and used): the next goes out by itself
+    }, 1000);
+    return () => clearTimeout(t);
+  }, [step && step.next]);
   // a name remembered on this computer: as it is on the list now (a teacher's code or place may have changed)
   React.useEffect(() => {
-    if (!who || who.kind === "parent" || !dir) return;
+    if (!who || who.kind === "parent" || who.kind === "mail" || !dir) return;
     const p = llqaLgnPeople(dir).find((x) => x.key === who.key);
     if (p && (p.name !== who.name || p.tag !== who.tag || p.loc !== who.loc)) setWho(p);
   }, [dir]);
@@ -1496,8 +1580,8 @@ const LoginScreen = ({ onLogin, appSettings: llqaSet0 }) => {
       const m = sessionStorage.getItem("llqa_signin_msg");
       if (m) {
         sessionStorage.removeItem("llqa_signin_msg");
-        setWho((w) => w || llqaLgnOwner()); // v87
-        setError(m);
+        if (/^\u2713 /.test(m)) setLgnNote(m.slice(2)); // v94: good news (a changed password or email)
+        else setError(m);
       }
     } catch (e) {}
   }, []);
@@ -1508,14 +1592,30 @@ const LoginScreen = ({ onLogin, appSettings: llqaSet0 }) => {
     const p = llqaLoginPlan(role, { v81, dir, ...(over || {}) }); // v87: the sign-in page says who
     if (p.error) return setError(p.error);
     v81Set({ busy: true });
-    const net = llqaSignIn(p.key, p.secret, p.what);
+    // v94: a login name — the email behind it (an admin's own name, or the one their sign-in was made with)
+    if (p.login) {
+      let L = null;
+      try {
+        L = (await llqaLoginGet(llqaLoginNameKey(p.login))) || (await llqaLoginGet("a-" + llqaKeySan(p.login)));
+      } catch (e) {
+        v81Set({ busy: false });
+        return setError(llqaAuthMsg(e) === "wrong" ? "Sign-in failed." : llqaAuthMsg(e));
+      }
+      if (!L || !L.email) {
+        v81Set({ busy: false });
+        return setError("Wrong name or password. Admins can also use their email.");
+      }
+      p.mail = L.email;
+    }
+    const net = llqaSignIn(p.key, p.secret, p.what, p.mail);
     // v82: a password sign-in this computer keeps a locked copy for: opened here, the dashboard at once — Google confirms
     // in the background (nothing is kept or sent until it does; if it refuses, the CRM starts again with the reason)
     if (p.what === "password" && LLQAQuick.can(p.key)) {
       const c = await LLQAQuick.unlock(p.key, p.secret);
       // v93: Google can be faster than the lock (a slow computer): then the sign-in is confirmed already, and goes on as
       // usual. It waited for a confirmation that had come: work not sent yet was not kept on the computer
-      if (c && LLQAAuth.get().status !== "in") {
+      // v94: with two-step sign-in the copy opens at once only on a trusted computer
+      if (c && LLQAAuth.get().status !== "in" && LLQAAuth.get().status !== "code" && (!c.acct.two || (c.acct.two !== "always" && LLQATrust.get(c.uid)))) {
         LLQAQuick.begin(c, net);
         v81Set({ busy: false, secret: "" });
         if (over && over.who) llqaLgnLast.set(over.who); // v87
@@ -1524,17 +1624,88 @@ const LoginScreen = ({ onLogin, appSettings: llqaSet0 }) => {
       if (!c) LLQAQuick.keep(p.key, p.secret); // none yet (or it did not open): locked with this password once the sign-in is in
     }
     const r = await net;
+    // v94: two-step sign-in: the code first, then on from here
+    if (r.code) {
+      v81Set({ busy: false, secret: "" });
+      setSecret("");
+      return stepOpen(r, () => v81In(role, over, p, { ok: true, acct: r.acct }, true));
+    }
     if (!r.ok) {
       v81Set({ busy: false });
       return setError(r.error === "none" ? p.none : r.error);
     }
+    return v81In(role, over, p, r);
+  };
+  // the sign-in is in: who it is, what this computer remembers, and straight on
+  const v81In = async (role, over, p, r, coded) => {
     const u = await llqaUserFromAcct(r.acct);
     llqaSignMark("person");
     v81Set({ busy: false, secret: "" });
     if (!u) return setError("This sign-in isn't linked to anyone in the CRM yet — ask the office.");
-    if (over && over.who) llqaLgnLast.set(over.who); // v87: this computer remembers who signed in (the name only)
+    const byMail = !!p.mail && ((!!over && !!over.who && over.who.kind === "mail") || !llqaMailMadeUp(p.mail));
+    if (over && over.who) llqaLgnLast.set(byMail ? llqaLgnMail(p.mail, r.acct.key) : over.who); // v87: this computer remembers who signed in (the name only; v94: an admin's email only)
+    if (p.mail || coded) LLQAQuick.keep(r.acct.key, p.secret); // v94: whose copy it is, is known now
+    llqaPcSeen(r.acct, coded);
     if (r.acct.mustChange) return v81Set({ change: { role, u, old: p.secret } });
-    v81Go(role, u);
+    v81Go(p.mail ? (r.acct.role === "staff" ? "custom" : r.acct.role) : role, u);
+  };
+  /* ---------- v94: the second step ---------- */
+  const stepOpen = (r, then) => {
+    stepGo.current = then;
+    setCode("");
+    setError("");
+    setLgnNote("");
+    setStep({ acct: r.acct, mail: r.mail, to: "", how: "code", trust: r.acct.two !== "always", next: 0, busy: "" });
+    stepSend();
+  };
+  const stepSend = async () => {
+    setStep((s) => (s ? { ...s, busy: "send" } : s));
+    setError("");
+    const r = await LLQAGuard.send("signin");
+    setStep((s) => (s ? { ...s, busy: "", to: r.ok ? r.to : s.to, next: r.ok ? 30 : r.error === "wait" ? r.in : 0, soon: r.error === "wait" } : s));
+    if (!r.ok && r.error !== "wait") setError(r.say);
+    lgnFocus(lgnSecRef);
+  };
+  const stepCheck = async (v) => {
+    if (!step || step.busy) return;
+    const c0 = String(v == null ? code : v);
+    const rec = step.how === "recovery";
+    if (!rec && !/^\d{6}$/.test(c0)) return setError("Enter the 6 digits from the mail.");
+    setError("");
+    setStep((s) => ({ ...s, busy: "check" }));
+    const r = rec ? await LLQAGuard.recover(c0) : await LLQAGuard.check("signin", c0);
+    if (!r.ok) {
+      setStep((s) => (s ? { ...s, busy: "" } : s));
+      if (!rec) setCode("");
+      setError(r.say);
+      return lgnFocus(lgnSecRef);
+    }
+    const uid = LLQAAuth.get().uid;
+    const acct = step.acct;
+    LLQAAuth.pass();
+    const seeds = llqaSeedStart(acct.key);
+    if (step.trust && acct.two !== "always") {
+      try {
+        await Promise.race([LLQATrust.make(uid), new Promise((x, no) => setTimeout(() => no(new Error("late")), 8000))]);
+      } catch (e) {
+        setTimeout(() => llqaToast({ kind: "warn", ttl: 9000, text: "This computer could not be kept as trusted: it asks for a code again next time." }), 3000);
+      }
+    }
+    if (seeds) await Promise.race([seeds.core, new Promise((x) => setTimeout(x, 1000))]);
+    if (rec) setTimeout(() => llqaToast({ kind: "warn", ttl: 15000, text: "You used a recovery code. Make new ones in Settings → My Account when few are left." }), 4000);
+    const go2 = stepGo.current;
+    stepGo.current = null;
+    if (go2) await go2();
+    setStep(null);
+  };
+  const stepBack = async () => {
+    stepGo.current = null;
+    setStep(null);
+    setCode("");
+    setError("");
+    try {
+      await fb.auth.signOut();
+    } catch (e) {}
   };
   const v81Go = (role, u) => {
     if (role === "superadmin" || role === "teamlead" || role === "teacher") return tryLogin(role, u);
@@ -1547,11 +1718,12 @@ const LoginScreen = ({ onLogin, appSettings: llqaSet0 }) => {
     const bad = llqaPassProblem(v81.secret, false);
     if (bad) return setError(bad);
     if (v81.secret !== v81.secret2) return setError("The two passwords are not the same.");
+    if (!llqaMailOk(v81.email)) return setError("Write your email: you sign in with it."); // v94
     v81Set({ busy: true });
     const r = await llqaOwnerSetup(v81.secret, v81.email);
     v81Set({ busy: false, secret: "", secret2: "" });
     if (!r.ok) return setError(r.error);
-    llqaLgnLast.set(llqaLgnPeople(dir).find((x) => x.key === "owner") || llqaLgnOwner()); // v87
+    llqaLgnLast.set(llqaLgnMail(v81.email, "owner")); // v87
     v81Go("superadmin", await llqaUserFromAcct(r.acct));
   };
   const v81Change = async () => {
@@ -1617,12 +1789,17 @@ const LoginScreen = ({ onLogin, appSettings: llqaSet0 }) => {
   const isOwner = !!who && who.kind === "superadmin" && who.key === "owner";
   const setup = isOwner && v81.owner === false;
   const pinKind = llqaLgnPin(who);
-  const lgnFocus = (ref) =>
-    setTimeout(() => {
+  // v94: only while nobody has gone to another field meanwhile (on a very busy computer the focus came back late, and a
+  // password was typed on in the name's field)
+  const lgnFocus = (ref) => {
+    const was = document.activeElement;
+    return setTimeout(() => {
       try {
-        if (ref.current) ref.current.focus();
+        const now = document.activeElement;
+        if (ref.current && (!now || now === was || now === document.body)) ref.current.focus();
       } catch (e) {}
     }, 40);
+  };
   const lgnPick = (p) => {
     setWho(p);
     setWhoText("");
@@ -1646,13 +1823,17 @@ const LoginScreen = ({ onLogin, appSettings: llqaSet0 }) => {
     let w = who;
     if (!w) {
       w = llqaLgnResolve(lgnPeople, whoText);
-      if (!w) return setError(String(whoText || "").trim() ? "Choose your name from the list \u2014 or type the whole Parent ID (P-\u2026)." : "Type your name or Parent ID.");
-      setWho(w);
-      setWhoText("");
+      if (!w) return setError(!String(whoText || "").trim() ? "Type your email, name or Parent ID." : String(whoText).indexOf("@") >= 0 ? "Write the whole email address." : "Choose your name from the list, or type your email or the whole Parent ID (P-\u2026).");
+      if (w.kind !== "login" && w.kind !== "mail") {
+        setWho(w);
+        setWhoText("");
+      }
     }
     if (w.kind === "superadmin" && w.key === "owner" && v81.owner === false) return v81SetUp();
     if (!secret) return setError(llqaLgnPin(w) ? "Enter your 6-digit PIN." : "Enter your password.");
     const over = { who: w };
+    // v94: an email, or a login name: their role comes with the sign-in
+    if (w.kind === "mail" || w.kind === "login") return v81Login("mail", { ...over, pwd: secret });
     if (w.kind === "superadmin") return v81Login("superadmin", { ...over, pwd: secret, v81: { ...v81, who: w.key } });
     if (w.kind === "teamlead") return v81Login("teamlead", { ...over, tlName: w.name, v81: { ...v81, secret } });
     if (w.kind === "teacher") return v81Login("teacher", { ...over, teacherId: w.id, v81: { ...v81, secret } });
@@ -1670,10 +1851,17 @@ const LoginScreen = ({ onLogin, appSettings: llqaSet0 }) => {
       el.style.setProperty("--my", Math.round(y - r.top) + "px");
     });
   };
+  // v94: the link goes to the email that is typed (or remembered)
   const lgnForgot = async () => {
     setError("");
-    const r = await llqaOwnerReset();
-    if (r.ok) setLgnNote("A link to choose a new password was sent to " + r.email + ".");
+    setLgnNote("");
+    const m = who && who.kind === "mail" ? who.mail : whoText;
+    if (!llqaMailOk(m)) {
+      setError("Type your email first, then press \u201CForgot the password?\u201D again.");
+      return lgnFocus(lgnWhoRef);
+    }
+    const r = await llqaMailReset(m);
+    if (r.ok) setLgnNote("If " + r.email + " has a sign-in, a link to choose a new password is on its way. Look in the spam folder too.");
     else setError(r.error);
   };
   const lgnRetry = () => {
@@ -1684,18 +1872,20 @@ const LoginScreen = ({ onLogin, appSettings: llqaSet0 }) => {
       } else v81Set({ owner: x });
     });
   };
-  const first = who && who.kind !== "parent" && !(who.key === "owner" && who.name === "Super Admin") ? String(who.name).trim().split(/\s+/)[0] : "";
+  const first = who && who.kind !== "parent" && who.kind !== "mail" && who.kind !== "superadmin" ? String(who.name).trim().split(/\s+/)[0] : ""; // v94: no name for an email
   const title = setup ? "Set up the Super Admin" : "Welcome back" + (first ? ", " + first : "");
   const lead = !who
-    ? "Sign in with your name or Parent ID \u2014 the CRM opens what your role needs."
+    ? "Sign in with your email, your name or your Parent ID."
     : setup
-      ? "Choose the Super Admin's password. Add your own email too, to reset it if it's ever forgotten."
+      ? "Your email and a password: with these you sign in from now on."
       : pinKind
         ? "Enter the 6-digit PIN the academy gave you."
         : "Enter your password to continue.";
-  const go = setup ? "Set the password and sign in" : who && (who.kind === "teamlead" || who.kind === "teacher") ? "Continue" : "Sign in";
+  const go = setup ? "Create the sign-in" : who && (who.kind === "teamlead" || who.kind === "teacher") ? "Continue" : "Sign in";
   const help = llqaNoSdk() // v93
     ? React.createElement("p", { className: "lgn-help" }, "A part of the CRM did not load \u2014 the internet was interrupted. ", React.createElement("button", { type: "button", className: "lgn-link", "data-llqa-plain": "", onClick: () => location.reload() }, "Reload"))
+    : (who && who.kind === "mail") || (!who && String(whoText || "").indexOf("@") >= 0)
+    ? React.createElement("p", { className: "lgn-help" }, React.createElement("button", { type: "button", className: "lgn-link", "data-llqa-plain": "", onClick: lgnForgot }, "Forgot the password?"))
     : !who
     ? React.createElement("p", { className: "lgn-help" }, "No sign-in yet? The academy makes every sign-in \u2014 ask the office.")
     : isOwner && v81.owner === "unknown"
@@ -1707,15 +1897,15 @@ const LoginScreen = ({ onLogin, appSettings: llqaSet0 }) => {
           : React.createElement("p", { className: "lgn-help" }, pinKind ? "Forgot your PIN? The office can send it to you again." : "Forgot your password? The Super Admin can give you a new one.");
   const fields = setup
     ? [
-        React.createElement(LLQALgnPass, { key: "n1", id: "lgn-new1", label: "New password", value: v81.secret, onChange: (v) => v81Set({ secret: v }), autoComplete: "new-password", inputRef: lgnSecRef }),
-        React.createElement(LLQALgnPass, { key: "n2", id: "lgn-new2", label: "The same password again", value: v81.secret2, onChange: (v) => v81Set({ secret2: v }), autoComplete: "new-password" }),
         React.createElement(
           "div",
           { key: "em", className: "lgn-field" + (v81.email ? " is-up" : "") },
           React.createElement("span", { className: "lgn-ic" }, React.createElement(LLQALgnIcon, { name: "mail" })),
-          React.createElement("input", { id: "lgn-mail", type: "email", value: v81.email, autoComplete: "email", spellCheck: false, onChange: (e) => v81Set({ email: e.target.value }) }),
-          React.createElement("label", { htmlFor: "lgn-mail" }, "Recovery email (optional)"),
+          React.createElement("input", { id: "lgn-mail", type: "email", value: v81.email, autoComplete: "username", autoCapitalize: "none", spellCheck: false, onChange: (e) => v81Set({ email: e.target.value }) }),
+          React.createElement("label", { htmlFor: "lgn-mail" }, "Your email"),
         ),
+        React.createElement(LLQALgnPass, { key: "n1", id: "lgn-new1", label: "New password", value: v81.secret, onChange: (v) => v81Set({ secret: v }), autoComplete: "new-password", inputRef: lgnSecRef }),
+        React.createElement(LLQALgnPass, { key: "n2", id: "lgn-new2", label: "The same password again", value: v81.secret2, onChange: (v) => v81Set({ secret2: v }), autoComplete: "new-password" }),
       ]
     : pinKind
       ? [React.createElement(LLQALgnPinField, { key: "pin", value: secret, onChange: setSecret, inputRef: lgnSecRef })]
@@ -1724,7 +1914,93 @@ const LoginScreen = ({ onLogin, appSettings: llqaSet0 }) => {
   const lgnDawn = lgnLook === "dawn";
   const lgnPearl = lgnLook === "pearl"; // v89
   const lgnMeri = lgnLook === "meridian"; // v90
-  const lgnCard = React.createElement(
+  // v94: the second step, in the same card
+  const stepRec = !!step && step.how === "recovery";
+  const lgnStep = !step
+    ? null
+    : React.createElement(
+        "div",
+        { ref: lgnCardRef, className: "lgn-card" + (shakeN ? " lgn-shake-" + (shakeN % 2) : "") },
+        React.createElement("style", null, LLQA_LGN_STEP_CSS),
+        React.createElement("h1", { className: "lgn-title" }, lgnPearl ? llqaLgnWords(stepRec ? "Recovery code" : "Enter the code") : stepRec ? "Recovery code" : "Enter the code"),
+        React.createElement(
+          "p",
+          { className: "lgn-lead", "aria-live": "polite" },
+          stepRec
+            ? "Type one of the ten codes you saved. Each one works once."
+            : step.busy === "send"
+              ? "Sending a 6-digit code to your email\u2026"
+              : step.soon && step.next
+                ? "A code goes out to your email in " + step.next + " seconds."
+              : step.to
+                ? ["We sent a 6-digit code to ", React.createElement("b", { key: "m", style: { fontWeight: 600, overflowWrap: "anywhere" } }, step.to), ". It works for 10 minutes."]
+                : "This computer needs a code before it opens the CRM.",
+        ),
+        React.createElement(
+          "form",
+          {
+            className: "lgn-form",
+            noValidate: true,
+            onSubmit: (e) => {
+              e.preventDefault();
+              stepCheck();
+            },
+          },
+          stepRec
+            ? React.createElement(
+                "div",
+                { className: "lgn-field" + (code ? " is-up" : "") + (error ? " is-bad" : "") },
+                React.createElement("span", { className: "lgn-ic" }, React.createElement(LLQALgnIcon, { name: "key-round" })),
+                React.createElement("input", { id: "lgn-rec", ref: lgnSecRef, type: "text", value: code, autoComplete: "off", autoCapitalize: "characters", spellCheck: false, onChange: (e) => setCode(e.target.value.toUpperCase().slice(0, 14)) }),
+                React.createElement("label", { htmlFor: "lgn-rec" }, "Recovery code"),
+              )
+            : React.createElement(LLQALgnPinField, {
+                value: code,
+                code: true,
+                inputRef: lgnSecRef,
+                onChange: (v) => {
+                  setCode(v);
+                  if (v.length === 6 && code.length < 6) stepCheck(v);
+                },
+              }),
+          step.acct.two === "always"
+            ? null
+            : React.createElement(
+                "label",
+                { className: "lgn-help lgn-trust" },
+                React.createElement("input", { type: "checkbox", checked: !!step.trust, onChange: (e) => { const on = e.target.checked; setStep((s) => ({ ...s, trust: on })); } }),
+                React.createElement("span", null, "Trust this computer for 30 days"),
+              ),
+          error ? React.createElement("div", { className: "lgn-err", role: "alert" }, React.createElement("span", null, React.createElement(LLQALgnIcon, { name: "circle-alert", size: 17 })), React.createElement("span", null, error)) : null,
+          React.createElement(
+            "button",
+            { type: "submit", className: "lgn-go", "data-llqa-plain": "", disabled: !!step.busy },
+            step.busy ? [React.createElement("span", { key: "s", className: "lgn-spin", "aria-hidden": "true" }), step.busy === "send" ? "Sending\u2026" : "Checking\u2026"] : ["Sign in", React.createElement(LLQALgnIcon, { key: "a", name: "arrow-right", size: 19 })],
+          ),
+        ),
+        React.createElement(
+          "div",
+          { className: "lgn-help lgn-links" },
+          stepRec ? null : React.createElement("button", { type: "button", className: "lgn-link", "data-llqa-plain": "", disabled: !!step.busy || step.next > 0, onClick: stepSend }, step.next > 0 ? "New code in " + step.next + " s" : "Send a new code"),
+          React.createElement(
+            "button",
+            {
+              type: "button",
+              className: "lgn-link",
+              "data-llqa-plain": "",
+              onClick: () => {
+                setCode("");
+                setError("");
+                setStep((s) => ({ ...s, how: stepRec ? "code" : "recovery" }));
+                lgnFocus(lgnSecRef);
+              },
+            },
+            stepRec ? "Use the code from the mail" : "Use a recovery code",
+          ),
+          React.createElement("button", { type: "button", className: "lgn-link", "data-llqa-plain": "", onClick: stepBack }, "Back"),
+        ),
+      );
+  const lgnCard = lgnStep || React.createElement(
     "div",
     { ref: lgnCardRef, className: "lgn-card" + (shakeN ? " lgn-shake-" + (shakeN % 2) : ""), onPointerMove: lgnDawn || lgnPearl || lgnMeri ? undefined : lgnLight },
     lgnDawn || lgnPearl || lgnMeri ? null : React.createElement("div", { className: "lgn-badge" }, React.createElement("span", { className: "lgn-dot", "aria-hidden": "true" }), "Secure sign-in"),

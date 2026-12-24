@@ -29,6 +29,13 @@ const SettingsMod = ({
     window.addEventListener("llqa-settings", go);
     return () => window.removeEventListener("llqa-settings", go);
   }, []);
+  // v94: on a phone the menu is a row that slides: the chosen one is brought to its middle
+  const menuRef = React.useRef(null);
+  useEffect(() => {
+    const m = menuRef.current;
+    const b = m && m.querySelector("[data-on]");
+    if (b && m.scrollWidth > m.clientWidth + 4) m.scrollLeft += b.getBoundingClientRect().left - m.getBoundingClientRect().left - (m.clientWidth - b.offsetWidth) / 2;
+  }, [section]);
   const [liveAudit] = useFirestoreCollection("loginAudit", LOGIN_AUDIT);
   // v91: older entries carried made-up network names, addresses, locations, photos and fingerprints (a browser can't
   // see any of them) — only what is real is shown: who, when, device, browser, PIN or password
@@ -88,6 +95,7 @@ const SettingsMod = ({
   return React.createElement(
     "div",
     {
+      className: "llqa-set", // v94: on a phone the menu stands above the page
       style: {
         display: "flex",
         gap: 14,
@@ -97,6 +105,8 @@ const SettingsMod = ({
     React.createElement(
       "div",
       {
+        className: "llqa-set-menu",
+        ref: menuRef,
         style: {
           width: 220,
           flexShrink: 0,
@@ -111,11 +121,12 @@ const SettingsMod = ({
           top: 14,
         },
       },
-      SETTINGS_SECTIONS.map((s) =>
+      SETTINGS_SECTIONS.filter((s) => s.id !== "account" || llqaIsAdmin()).map((s) =>
         React.createElement(
           "button",
           {
             key: s.id,
+            "data-on": section === s.id ? "1" : undefined,
             onClick: () => setSection(s.id),
             style: {
               display: "flex",
@@ -149,6 +160,7 @@ const SettingsMod = ({
           minWidth: 0,
         },
       },
+      section === "account" && React.createElement(LLQAMyAccount, {}), // v94
       section === "profile" &&
         React.createElement(
           React.Fragment,
@@ -843,8 +855,8 @@ const SettingsMod = ({
         ),
       section === "roles" &&
         React.createElement(
-          React.Fragment,
-          null,
+          LLQACodeGate, // v94: changing who may do what asks for a code
+          { kind: "roles", why: "changing roles", text: "Changes to roles and what they open ask for a code." },
           React.createElement(PortalAccessControl, {
             access: access,
             setAccess: setAccess,
@@ -1760,38 +1772,16 @@ const SettingsMod = ({
               icon: Shield,
               color: c.danger,
             },
+            // v94: real now, and each admin's own (these two were a switch and a number that changed nothing)
             React.createElement(
               SettingRow,
-              {
-                label: "Two-Factor Authentication (2FA)",
-                desc: "Require verification code on login — saved here, not enforced by the CRM yet",
-              },
-              React.createElement(Toggle, {
-                value: settings.twoFAEnabled,
-                onChange: (v) => update("twoFAEnabled", v),
-              }),
+              { label: "Two-step sign-in", desc: "A 6-digit code from the email after the password. Each admin switches it on for their own account." },
+              llqaIsAdmin() ? llqaMini("Open My Account", () => setSection("account"), { key: "two", tone: "accent" }) : null,
             ),
             React.createElement(
               SettingRow,
-              {
-                label: "Session Timeout",
-                desc: "Auto-logout after inactivity (minutes) — saved here, not enforced by the CRM yet",
-              },
-              React.createElement(LLQANum, {
-                type: "number",
-                value: settings.sessionTimeout,
-                onChange: (e) => update("sessionTimeout", e.target.value),
-                style: {
-                  width: 70,
-                  padding: "6px 10px",
-                  background: c.bgInput,
-                  border: "1px solid " + c.border,
-                  borderRadius: 5,
-                  color: c.text,
-                  fontSize: 12,
-                  textAlign: "center",
-                },
-              }),
+              { label: "Signing out by itself", desc: "After a while without use. Each admin chooses the time in My Account." },
+              llqaIsAdmin() ? llqaMini("Open My Account", () => setSection("account"), { key: "idle", tone: "accent" }) : null,
             ),
             React.createElement(
               SettingRow,
@@ -1876,7 +1866,7 @@ const SettingsMod = ({
           ),
           // v91: checks made from the real records (the old score and its ticks were fixed text)
           (() => {
-            const acc = ((LLQAApp.ctx && LLQAApp.ctx.accounts) || []).filter((a) => a && a.key);
+            const acc = ((LLQAApp.ctx && LLQAApp.ctx.accounts) || []).filter((a) => a && a.key && a.role !== "mailer"); // v94: not the mail service's own
             const on = acc.filter((a) => a.active !== false);
             const temp = on.filter((a) => a.mustChange === true);
             const admins = on.filter((a) => a.role === "superadmin");
@@ -1886,7 +1876,7 @@ const SettingsMod = ({
               ["Personal sign-ins", on.length + " in use", on.length ? c.success : c.warn],
               ["Temporary passwords not changed yet", String(temp.length), temp.length ? c.warn : c.success],
               ["Admin sign-ins", String(admins.length), admins.length > 3 ? c.warn : c.success],
-              ["Two-step codes (2FA)", "Not available yet", c.textMuted],
+              ["Admins with two-step sign-in", admins.filter((a) => a.two).length + " of " + admins.length, admins.length && admins.every((a) => a.two) ? c.success : c.warn], // v94
               ["IP allow-list", "Not available yet", c.textMuted],
             ];
             return React.createElement(

@@ -3,6 +3,7 @@ const SettingRow = ({ label, desc, children, off }) =>
   React.createElement(
     "div",
     {
+      className: "llqa-row", // v94: on a phone a wide control stands under its name
       style: {
         display: "flex",
         justifyContent: "space-between",
@@ -52,6 +53,6 @@ const SettingRow = ({ label, desc, children, off }) =>
           ...(off ? { opacity: 0.45 } : {}),
         },
       },
-      children,
+      React.Children.map(children, (x) => (x && x.type === Toggle && !x.props.label ? React.cloneElement(x, { label }) : x)), // v94: a switch has its row's name
     ),
   );
