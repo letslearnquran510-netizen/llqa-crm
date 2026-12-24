@@ -338,7 +338,7 @@ const llqaAcctSave = async (patch) => {
     await LLQAAuth.refresh();
     return { ok: true };
   } catch (e) {
-    return { error: /permission/.test(String((e && e.code) || "")) ? "The cloud refused this change. Publish the newest database rules first, or ask for a new code." : llqaAuthMsg(e) };
+    return { error: /permission/.test(String((e && e.code) || "")) ? "The cloud refused this change. Try again: a new code may be needed." : llqaAuthMsg(e) };
   }
 };
 const llqaSecureGet = async () => {
@@ -356,7 +356,7 @@ const llqaSecureSave = async (patch) => {
     await fb.db.collection("adminSecure").doc(s.uid).set(patch, { merge: true });
     return { ok: true };
   } catch (e) {
-    return { error: /permission/.test(String((e && e.code) || "")) ? "The cloud refused this change. Publish the newest database rules first, or ask for a new code." : llqaAuthMsg(e) };
+    return { error: /permission/.test(String((e && e.code) || "")) ? "The cloud refused this change. Try again: a new code may be needed." : llqaAuthMsg(e) };
   }
 };
 // the password again, before Google lets the email or the password change. Google wants a sign-in of the last minutes for
@@ -551,7 +551,7 @@ const llqaRecoveryMake = async () => {
     else await ref.set({ rec, recAt: Date.now() });
     return { ok: true, list: list.map((x) => x.slice(0, 5) + "-" + x.slice(5)) };
   } catch (e) {
-    return { error: /permission/.test(String((e && e.code) || "")) ? "The cloud refused this. Publish the newest database rules first." : llqaAuthMsg(e) };
+    return { error: /permission/.test(String((e && e.code) || "")) ? "The cloud refused this. Try again in a minute." : llqaAuthMsg(e) };
   }
 };
 // every other computer out: with two-step sign-in their notes go (the cloud refuses them at once); without it, sign-ins
@@ -685,7 +685,7 @@ const llqaRulesCheck = async () => {
 };
 // the script to paste in Google: made with a sign-in of its own (it may only note that a code was right)
 const llqaServiceMake = async () => {
-  if ((await llqaRulesCheck()) !== true) return { error: "Publish the newest database rules first." };
+  if ((await llqaRulesCheck()) !== true) return { error: "The CRM's security update isn't done yet. Try again later." };
   if (!llqaMyMail().ok) return { error: "Confirm your sign-in email first: the codes go there." };
   if (!(await llqaAskCode("a new mail service"))) return { error: "" };
   const me = llqaAcct();

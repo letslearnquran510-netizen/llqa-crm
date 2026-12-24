@@ -442,10 +442,12 @@ const LLQARestoreWin = ({ data, label, onClose }) => {
 const LLQASetHealth = () => {
   const [ms, setMs] = useState(null);
   const [sync, setSync] = useState(LLQASync.get());
+  const [rules, setRules] = useState(null); // v94.1: are the newest database rules in Firebase?
   useEffect(() => {
     let on = true;
     const t0 = performance.now();
     LLQACloud.rawGet("_meta/sync").then((v) => on && setMs(v ? Math.round(performance.now() - t0) : -1));
+    if (llqaIsAdmin()) llqaRulesCheck().then((r) => on && setRules(r), () => {});
     const off = LLQASync.sub((s) => on && setSync(s));
     return () => {
       on = false;
@@ -465,6 +467,7 @@ const LLQASetHealth = () => {
     ["Records", String((ctx.students || []).length + (ctx.teachers || []).length + (ctx.arPayments || []).length), llqaMany((ctx.students || []).length, "student") + " · " + llqaMany((ctx.teachers || []).length, "teacher") + " · " + llqaMany((ctx.arPayments || []).length, "payment"), c.success],
     ["In twice", String(llqaTwins().length), llqaTwins().length ? "press to review" : "nobody", llqaTwins().length ? c.warn : c.success, () => llqaOpen("twins", {})], // v93
     ["This computer's copy", llqaBytes(used * 2), "the browser allows about 10 MB", used * 2 > 8e6 ? c.warn : c.success],
+    ...(llqaIsAdmin() ? [["Database rules", rules === null ? "…" : rules ? "Up to date" : "Update waiting", rules === false ? "press to see it" : "who may read and change what", rules === false ? c.warn : c.success, rules === false ? () => llqaOpen("dbRules", {}) : null]] : []),
   ];
   return React.createElement(
     SettingCard,
