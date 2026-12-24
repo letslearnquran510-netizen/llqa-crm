@@ -234,6 +234,8 @@ const PayslipModal = ({ t, onClose, selectedMonth, appSettings }) => {
   return React.createElement(
     "div",
     {
+      role: "dialog",
+      "aria-modal": "true",
       style: {
         position: "fixed",
         inset: 0,

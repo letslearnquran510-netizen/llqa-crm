@@ -153,7 +153,11 @@ const STATE_TZ = {
 
 // v91: the fee currencies (one list everywhere — AUD and SAR were missing from the student forms) and each country's own
 const LLQA_FEE_CURRENCIES = ["USD", "CAD", "GBP", "EUR", "AED", "AUD", "SAR", "PKR"];
-const LLQA_COUNTRY_CUR = { USA: "USD", Canada: "CAD", UK: "GBP", UAE: "AED", Australia: "AUD" };
+const LLQA_COUNTRY_CUR = {
+  USA: "USD", Canada: "CAD", UK: "GBP", UAE: "AED", Australia: "AUD",
+  // v95
+  "Saudi Arabia": "SAR", Pakistan: "PKR", Ireland: "EUR", Germany: "EUR", France: "EUR", Netherlands: "EUR", Belgium: "EUR", Austria: "EUR", Italy: "EUR", Spain: "EUR", Portugal: "EUR", Greece: "EUR", Finland: "EUR",
+};
 const COUNTRY_STATES = {
   USA: [
     "Alabama",
@@ -474,6 +478,7 @@ const Wifi = makeIcon("wifi");
 const Filter = makeIcon("filter");
 
 const Download = makeIcon("download");
+const Upload = makeIcon("upload");
 
 const Hash = makeIcon("hash");
 
@@ -4990,7 +4995,7 @@ const LLQAOfficeCard = ({ settings, update, teachers, setTeachers }) => {
     row(
       "Mark absent when there's no sign-in by closing time",
       r.autoAbsent
-        ? "on: at each teacher's exit time on a working day, unless leave is marked — unpaid until their team lead, a manager or an admin marks paid leave"
+        ? "on: at each teacher's exit time on a working day, from the day after their first sign-in, unless leave is marked — unpaid until their team lead, a manager or an admin marks paid leave"
         : "off: the CRM marks nobody absent",
       React.createElement(Toggle, { value: r.autoAbsent, onChange: () => update("autoAbsent", r.autoAbsent ? false : todayPK()) }), // turned on: from today (never the days before)
       "auto",
@@ -6033,6 +6038,7 @@ const llqaClassSave = (o) => {
     createdBy: (old && old.createdBy) || by,
     updatedAt: nowIso,
     by,
+    byRole: (old && old.byRole) || (ctx.user && ctx.user.role) || "", // v95: who logged it (a class not in the Timetable: the office's count in the pay)
   };
   if (o.makeupId) rec.makeupId = o.makeupId;
   if (full)
@@ -6298,7 +6304,7 @@ const LLQALogClassModal = ({ info, onClose }) => {
                 }),
                 React.createElement("option", { key: "x", value: "x" }, "An extra class (not in the Timetable)"),
               )
-            : React.createElement("div", { style: { color: c.textSec, fontSize: 11, padding: "8px 0" } }, "No class booked that day — it is saved as an extra class."),
+            : React.createElement("div", { style: { color: c.textSec, fontSize: 11, padding: "8px 0" } }, "No class booked that day — it is saved as an extra class" + (u.role === "teacher" ? "; the office says whether it is paid." : ", and counts in the teacher's pay.")),
         ),
       ),
     stu &&
@@ -8106,10 +8112,13 @@ const llqaPayStateOf = (ym, rows, set) => {
     due: llqaPayDue(ym, set),
   };
 };
+// v95: a teacher who was with the academy before the CRM: the months before they were brought in were paid outside it
+// (adding the whole team on the 25th asked at once for "November's salaries, 20 days late"). Payroll still shows them
+const llqaPayBefore = (t, ym, hist) => llqaIsDay(t.addedAt) && llqaIsDay(t.joinDate) && t.addedAt > ym + "-31" && llqaDayGap(t.joinDate, t.addedAt) > 14 && !(((hist || {})[t.id]) || []).some((r) => r && r.month === ym);
 const llqaPayMonthState = (ym, ctx) => {
   const x = ctx || LLQAApp.ctx || {};
   const o = { hist: x.payrollHistory || {}, qc: x.qcViolations, att: x.attendanceHistory, counts: llqaPayCounts(x.teachers), today: todayPK(), xi: ym >= LLQA_PAY_FROM ? llqaExtraIndex(ym, x) : null, set: x.appSettings }; // v76: extra classes
-  const rows = (x.teachers || []).map((t) => ({ t, r: t ? llqaPayRec(t, ym, o) : null })).filter((y) => y.r);
+  const rows = (x.teachers || []).map((t) => ({ t, r: t ? llqaPayRec(t, ym, o) : null })).filter((y) => y.r && !llqaPayBefore(y.t, ym, o.hist));
   return llqaPayStateOf(ym, rows, x.appSettings);
 };
 // the month Payroll opens on: one asked for (a reminder), else last month while its salaries aren't all paid
@@ -8301,6 +8310,7 @@ const LLQAPayChecks = ({ ym, recs, appSettings }) => {
   const noDate = (recs || []).filter((t) => t && !t.pay && llqaTeacherGone(t) && !llqaIsDay(t.leftOn));
   const noRate = rows.filter((x) => x.r.status !== "paid" && x.r.extraClasses && ((x.r.extraClasses.n && !x.r.extraClasses.rate) || (x.r.extraClasses.ns && !x.r.extraClasses.rateS))); // v76
   const wkx = rows.filter((x) => x.r.status !== "paid" && llqaShiftOf(x.t) === "Weekend" && x.r.extraClasses && x.r.extraClasses.n + x.r.extraClasses.ns > 0); // v76: their classes are all at the weekend
+  const off = llqaOffClasses(ym), offAsk = off.filter((q) => q.state === "ask"); // v95
   const today = todayPK();
   const names = (l) => l.slice(0, 3).map((x) => x.t.name).join(", ") + (l.length > 3 ? " and " + (l.length - 3) + " more" : "");
   const chip = (key, txt, col) => React.createElement("span", { key, style: { fontSize: 11, fontWeight: 700, padding: "3px 9px", borderRadius: 10, background: llqaAlpha(col, "22"), color: col } }, txt);
@@ -8313,6 +8323,13 @@ const LLQAPayChecks = ({ ym, recs, appSettings }) => {
     noDate.length ? chip("nd", "Left, no leaving date (set it in Teachers if they worked this month): " + noDate.slice(0, 3).map((t) => t.name).join(", ") + (noDate.length > 3 ? " and " + (noDate.length - 3) + " more" : ""), c.warn) : null,
     s.xchanged.length ? chip("xc", "Extra classes changed since approval: " + names(s.xchanged), c.warn) : null, // v76
     noRate.length ? chip("xr", "Extra classes with no rate (Settings → HR & Attendance): " + names(noRate), c.warn) : null,
+    off.length // v95
+      ? React.createElement(
+          "button",
+          { key: "ox", type: "button", onClick: () => llqaOpen("offClasses", { ym }), style: { fontSize: 11, fontWeight: 700, padding: "3px 9px", borderRadius: 10, border: "none", cursor: "pointer", background: llqaAlpha(offAsk.length ? c.warn : c.accent, "22"), color: offAsk.length ? c.warn : c.accent } },
+          offAsk.length ? offAsk.length + " class" + (offAsk.length === 1 ? "" : "es") + " logged by teachers, not in the Timetable: count " + (offAsk.length === 1 ? "it" : "them") + "?" : off.length + " extra class" + (off.length === 1 ? "" : "es") + " not in the Timetable",
+        )
+      : null,
     wkx.length ? chip("xw", "Weekend shift — their Saturday and Sunday classes count as extra unless the boxes are marked Regular: " + names(wkx), c.warn) : null,
   ].filter(Boolean);
   const canSet = (ctx.user || {}).role === "superadmin" && typeof ctx.setAppSettings === "function";
@@ -8642,8 +8659,14 @@ const llqaSetLeaveDay = (t, date, kind, note, force) => {
 // the first office day the CRM may mark for a teacher: v76's start, the attendance it has (last month on), their join
 // date and the day after they were added to the CRM — or, with neither, their first day in attendance (a teacher
 // brought in later isn't marked for the days before, nor for the day they were added: they may have had no sign-in yet)
+// v95: and nobody before their own first day in attendance (signed in, or marked as in). A team added in one go has no PINs
+// in hand yet: the next day everyone was "absent, Rs 1,500". That first day is kept on the teacher (firstIn)
+const LLQA_ATT_IN = ["Present", "Late", "Half Day", "Missed Class"];
+const llqaFirstIn = (t, recs) => (llqaIsDay(t && t.firstIn) ? t.firstIn : (recs || []).filter((h) => h && LLQA_ATT_IN.includes(h.status)).map((h) => h.date).filter(llqaIsDay).sort()[0] || "");
 const llqaAbsFirst = (t, recs, today, set) => {
-  const base = [LLQA_ABS_FROM, llqaIsDay(set.autoAbsent) ? set.autoAbsent : "", llqaPrevYm(today.slice(0, 7)) + "-01"]; // turned on again: from that day
+  const used = llqaFirstIn(t, recs);
+  if (!used) return "";
+  const base = [LLQA_ABS_FROM, llqaIsDay(set.autoAbsent) ? set.autoAbsent : "", llqaPrevYm(today.slice(0, 7)) + "-01", llqaAddDays(used, 1)]; // turned on again: from that day
   const own = [t.joinDate, llqaIsDay(t.addedAt) ? llqaAddDays(t.addedAt, 1) : ""].filter(llqaIsDay);
   if (own.length) return base.concat(own).sort().pop();
   const seen = (recs || []).map((h) => h && h.date).filter(llqaIsDay).sort()[0];
@@ -8686,6 +8709,8 @@ const llqaAbsentRun = () => {
   // the settings (working days, hours, the switch) and the holidays too: never on a first copy that isn't the cloud's
   if (!llqaReadyFor(["teachers", "leaves", "doc:data/payrollHistory", "doc:settings/preferences", "doc:settings/calendar"]) || !llqaAttReady()) return false;
   const nowMs = llqaNowMs();
+  const view = llqaAttView(), newIn = new Map((ctx.teachers || []).filter((t) => t && !llqaIsDay(t.firstIn)).map((t) => [String(t.id), llqaFirstIn(t, view[String(t.id)])]).filter((x) => x[1])); // v95
+  if (newIn.size && typeof ctx.setTeachers === "function") ctx.setTeachers((prev) => (prev || []).map((t) => (t && newIn.has(String(t.id)) && !llqaIsDay(t.firstIn) ? { ...t, firstIn: newIn.get(String(t.id)) } : t)));
   const due = llqaAbsentDue(nowMs);
   if (!due.length) return false;
   const set = ctx.appSettings || {};
@@ -8914,6 +8939,63 @@ const llqaClsHeld = (it) => {
   const a = String((it && it.entry && it.entry.attended) || "").toLowerCase();
   return !!(it && it.entry) && (a === "present" || a === "late");
 };
+// v95: classes that were not in the Timetable ("An extra class" in the class window). They were in the progress, but in
+// nobody's pay, and nothing said so. Logged by the office they count; logged by the teacher, the office says yes or no
+// first (Payroll → "classes not in the Timetable")
+const llqaOffClasses = (ym, x) => {
+  const ctx = x || LLQAApp.ctx || {};
+  const today = todayPK();
+  const T = (ctx.teachers || []).filter(Boolean);
+  const S = new Map((ctx.students || []).filter(Boolean).map((s) => [String(s.id), s]));
+  return (ctx.dailyProgress || [])
+    .filter((p) => p && !p.slot && llqaIsClsKey(p.id) && String(p.date || "").startsWith(ym) && p.date <= today && (p.attended === "present" || p.attended === "late"))
+    .map((p) => {
+      const t = (p.teacherId != null && p.teacherId !== "" && T.find((q) => String(q.id) === String(p.teacherId))) || T.find((q) => llqaNameKey(q.name) === llqaNameKey(p.teacherName)) || null;
+      const s = S.get(String(p.studentId)) || null;
+      const own = p.byRole ? p.byRole === "teacher" : !!t && llqaNameKey(p.createdBy) === llqaNameKey(t.name);
+      return { p, t, s, sub: /^subject$/i.test(String((s && s.course) || "").trim()), state: p.payOk === true ? "yes" : p.payOk === false ? "no" : own ? "ask" : "yes" };
+    })
+    .filter((q) => q.t);
+};
+const llqaOffDecide = (id, ok) => {
+  const ctx = LLQAApp.ctx || {};
+  if (typeof ctx.setDailyProgress !== "function") return;
+  const by = llqaPayActor(), at = new Date().toISOString();
+  ctx.setDailyProgress((prev) => (prev || []).map((p) => (p && String(p.id) === String(id) ? { ...p, payOk: ok, payBy: by, payAt: at } : p)));
+};
+const LLQAOffWin = ({ ym, onClose }) => {
+  const list = llqaOffClasses(ym).sort((a, b) => (a.state === "ask" ? 0 : 1) - (b.state === "ask" ? 0 : 1) || String(b.p.date).localeCompare(String(a.p.date)));
+  return llqaShell(
+    "Classes not in the Timetable — " + llqaYmName(ym),
+    "Logged as an extra class: no booked class at that time. Those the office logged count in the teacher's pay (as an extra class, or at the rate per class); those a teacher logged count once you say so.",
+    React.createElement(
+      "div",
+      null,
+      !list.length ? llqaEmptyNote("No class of this month was logged outside the Timetable.") : null,
+      list.map((q) =>
+        React.createElement(
+          "div",
+          { key: q.p.id, style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", padding: "8px 0", borderBottom: "1px solid " + llqaAlpha(c.border, "88") } },
+          React.createElement(
+            "div",
+            { style: { fontSize: 12, color: c.text, minWidth: 0 } },
+            React.createElement("b", null, q.t.name),
+            " · " + llqaDateLabel(q.p.date) + " · " + ((q.s && q.s.name) || "a student no longer in the list") + (q.sub ? " (subject)" : ""),
+            React.createElement("div", { style: { fontSize: 11, color: c.textSec } }, (q.p.lesson ? "“" + String(q.p.lesson).slice(0, 80) + "” · " : "") + "logged by " + (q.p.createdBy || "?")),
+          ),
+          React.createElement(
+            "div",
+            { style: { display: "flex", gap: 6 } },
+            llqaMini("✓ Counts", () => llqaOffDecide(q.p.id, true), { key: "y", tone: "success", solid: q.state === "yes" }),
+            llqaMini("Doesn't count", () => llqaOffDecide(q.p.id, false), { key: "n", tone: "danger", solid: q.state === "no" }),
+          ),
+        ),
+      ),
+    ),
+    [llqaMini("Close", onClose, { key: "c", big: true, solid: true, tone: "accent" })],
+    { onClose, width: 620 },
+  );
+};
 // every extra class taken in month ym (up to today), by teacher id: { n, ns, list }
 const LLQAXi = new Map();
 const llqaExtraIndex = (ym, x) => {
@@ -8945,6 +9027,15 @@ const llqaExtraIndex = (ym, x) => {
       out.set(who, o);
     });
   }
+  llqaOffClasses(ym, ctx).forEach((q) => {
+    if (q.state !== "yes" || llqaPayTypeOn(q.t, q.p.date).type === "class") return; // v95 (paid by the class: in llqaMonthWalk)
+    const who = String(q.t.id);
+    const o = out.get(who) || { n: 0, ns: 0, list: [] };
+    if (q.sub) o.ns++;
+    else o.n++;
+    if (o.list.length < 300) o.list.push({ date: q.p.date, slot: "", student: (q.s && q.s.name) || "", sub: q.sub, why: "not in the Timetable" });
+    out.set(who, o);
+  });
   if (LLQAXi.size > 24) LLQAXi.clear();
   LLQAXi.set(ym, { deps, v: out });
   return out;
@@ -10438,6 +10529,55 @@ const LLQABooking = (() => {
     "united kingdom": "Europe/London",
     uae: "Asia/Dubai",
     "united arab emirates": "Asia/Dubai",
+    // v95: countries with one clock (only the five above and their regions were known: a family in Riyadh, Dublin or Oslo
+    // could not be booked at all)
+    "saudi arabia": "Asia/Riyadh",
+    qatar: "Asia/Qatar",
+    kuwait: "Asia/Kuwait",
+    bahrain: "Asia/Bahrain",
+    oman: "Asia/Muscat",
+    pakistan: "Asia/Karachi",
+    india: "Asia/Kolkata",
+    bangladesh: "Asia/Dhaka",
+    ireland: "Europe/Dublin",
+    germany: "Europe/Berlin",
+    france: "Europe/Paris",
+    netherlands: "Europe/Amsterdam",
+    belgium: "Europe/Brussels",
+    austria: "Europe/Vienna",
+    switzerland: "Europe/Zurich",
+    italy: "Europe/Rome",
+    spain: "Europe/Madrid",
+    portugal: "Europe/Lisbon",
+    greece: "Europe/Athens",
+    norway: "Europe/Oslo",
+    sweden: "Europe/Stockholm",
+    denmark: "Europe/Copenhagen",
+    finland: "Europe/Helsinki",
+    turkey: "Europe/Istanbul",
+    egypt: "Africa/Cairo",
+    "south africa": "Africa/Johannesburg",
+    malaysia: "Asia/Kuala_Lumpur",
+    singapore: "Asia/Singapore",
+    "new zealand": "Pacific/Auckland",
+  };
+  // v95: any other place, by the nearest big city ("Nairobi", "Hong Kong", or "Africa/Nairobi"): the browser's own list
+  let cityTz = null;
+  const zoneOfCity = (place) => {
+    const k = norm(place).replace(/_/g, " ");
+    if (!k) return null;
+    if (!cityTz) {
+      cityTz = new Map();
+      let l = [];
+      try {
+        l = Intl.supportedValuesOf("timeZone");
+      } catch (e) {}
+      l.filter((z) => !/^Etc\//.test(z)).forEach((z) => {
+        cityTz.set(z.toLowerCase().replace(/_/g, " "), z);
+        cityTz.set(z.split("/").pop().replace(/_/g, " ").toLowerCase(), z);
+      });
+    }
+    return cityTz.get(k) || null;
   };
   const REGION_TZ = {
     canada: {
@@ -10479,7 +10619,7 @@ const LLQABooking = (() => {
     const region = REGION_TZ[c];
     if (region && s && region[s]) return region[s];
     if (!s) return null;
-    return detectTZ(state, "") || null;
+    return detectTZ(state, "") || zoneOfCity(state) || null;
   };
 
   /* ---------- time conversion (student time -> PKT slot) ---------- */

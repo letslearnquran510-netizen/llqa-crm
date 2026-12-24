@@ -72,7 +72,7 @@ const LLQAScheduleBuilder = ({ pf, setPf, appTeachers, own }) => {
       c.warnBg,
       c.warn,
       pf.country === "Other"
-        ? "ℹ Type a State / Region we recognise (for example Texas, Ontario, London, Dubai) so class times can be converted to Pakistan time."
+        ? "ℹ Type the family's city above (the nearest big one, for example Nairobi) so class times can be converted to Pakistan time."
         : "ℹ Select the State / Province above first — the student's timezone is needed to show correct Pakistan times and free teachers.",
     );
   }
@@ -500,6 +500,8 @@ const StudentFormModal = ({ pf, setPf, sts, appTeachers, onSave, onClose }) =>
   React.createElement(
     "div",
     {
+      role: "dialog",
+      "aria-modal": "true",
       style: {
         position: "fixed",
         inset: 0,
@@ -884,14 +886,13 @@ const StudentFormModal = ({ pf, setPf, sts, appTeachers, onSave, onClose }) =>
         }),
         pf.country && !(COUNTRY_STATES[pf.country] || []).length
           ? React.createElement(Inp, {
-              label: "State / Region",
+              ...llqaCityBox(pf.country, pf.state), // v95
               value: pf.state || "",
               onChange: (v) =>
                 setPf({
                   ...pf,
                   state: v,
                 }),
-              placeholder: "Enter state / region",
             })
           : React.createElement(Inp, {
               label: "State / Province",
@@ -1055,6 +1056,7 @@ const StudentFormModal = ({ pf, setPf, sts, appTeachers, onSave, onClose }) =>
         },
         React.createElement(Inp, {
           label: "Phone / WhatsApp",
+          hint: llqaPhoneHint(pf.phone, pf.country), // v95
           value: pf.phone || "",
           onChange: (v) =>
             setPf({
@@ -1113,6 +1115,7 @@ const StudentFormModal = ({ pf, setPf, sts, appTeachers, onSave, onClose }) =>
           !String(pf.fee_amount || "").trim() && llqaUsualFee(pf.course)
             ? React.createElement("div", { style: { marginTop: -6, marginBottom: 8 } }, llqaMini("Usual: " + llqaUsualFee(pf.course).amount + " " + llqaUsualFee(pf.course).currency, () => setPf({ ...pf, fee_amount: llqaUsualFee(pf.course).amount, currency: llqaUsualFee(pf.course).currency }), { key: "uf", tone: "accent" }))
             : null,
+          pf.editingId ? null : React.createElement(LLQAFamOffer, { f: pf, set: setPf }), // v95: brothers and sisters
         ),
         React.createElement(Inp, {
           label: "Currency",

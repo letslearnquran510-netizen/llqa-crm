@@ -369,8 +369,8 @@ const llqaRestoreFile = (say) => {
 const LLQABackupFiles = () => {
   const [say, setSay] = useState("");
   const [busy, setBusy] = useState(false);
-  const tile = (title, sub, col, onClick) =>
-    React.createElement("button", { key: title, onClick, disabled: busy || !llqaIsAdmin(), style: { background: c.bgDeep, border: "1px dashed " + col, borderRadius: 8, cursor: "pointer", padding: "18px 16px", color: c.text, textAlign: "center" } }, React.createElement(Download, { size: 20, color: col }), React.createElement("div", { style: { fontSize: 12, fontWeight: 600, marginTop: 6 } }, title), React.createElement("div", { style: { fontSize: 10, color: c.textSec, marginTop: 2 } }, sub));
+  const tile = (title, sub, col, onClick, icon) =>
+    React.createElement("button", { key: title, onClick, disabled: busy || !llqaIsAdmin(), style: { background: c.bgDeep, border: "1px dashed " + col, borderRadius: 8, cursor: "pointer", padding: "18px 16px", color: c.text, textAlign: "center" } }, React.createElement(icon || Download, { size: 20, color: col }), React.createElement("div", { style: { fontSize: 12, fontWeight: 600, marginTop: 6 } }, title), React.createElement("div", { style: { fontSize: 10, color: c.textSec, marginTop: 2 } }, sub));
   const exp = async () => {
     if (!(await llqaCodeFor("copy", "downloading a copy of the data"))) return; // v94
     setBusy(true);
@@ -386,7 +386,7 @@ const LLQABackupFiles = () => {
   return React.createElement(
     SettingCard,
     { title: "Import / Export", icon: Globe },
-    React.createElement("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 } }, tile("Import Data", "A file exported here (JSON). Excel and CSV are not read yet.", c.accent, () => llqaRestoreFile(setSay)), tile(busy ? "Collecting…" : "Export All Data", "Every record, to this computer", c.success, exp)),
+    React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 10 } }, tile("Teachers & Students", "From Excel, CSV or Google Sheets", c.accent, () => llqaOpen("importPeople", { kind: "teachers" }), Upload), tile("Import Data", "A file exported here (JSON)", c.accent, () => llqaRestoreFile(setSay), Upload), tile(busy ? "Collecting…" : "Export All Data", "Every record, to this computer", c.success, exp)),
     say ? React.createElement("div", { style: { color: /^⚠/.test(say) ? c.danger : c.success, fontSize: 12, marginTop: 10 } }, say) : null,
   );
 };
@@ -536,7 +536,7 @@ const LLQASetAutomations = () => {
   const ctx = LLQAApp.ctx || {};
   const a = ctx.automation || {}, set = ctx.appSettings || {};
   const rows = [
-    ["feeAuto", "Fee status", "Unpaid " + LLQA_FEE_GRACE + " days after the due day becomes overdue; paid when the month is paid.", ["sales", "fees"]],
+    ["feeAuto", "Fee status", "Unpaid " + llqaFeeGrace() + " days after the due day becomes overdue; paid when the month is paid.", ["sales", "fees"]],
     ["coverAuto", "Cover for a teacher on leave", "Each class goes to the best free teacher.", ["timetable", "leavecover"]],
     ["clockAuto", "Clock changes", "When a family's clocks change, their classes keep the family's time.", ["sales", "clock"]],
     ["", "Absent, late and early fines", llqaFineRules(set).autoAbsent ? "Marked at each teacher's exit time; the rules are in HR & Attendance." : "Absences are not marked by themselves (HR & Attendance).", null, llqaFineRules(set).autoAbsent],
@@ -544,6 +544,8 @@ const LLQASetAutomations = () => {
     ["", "Repeating bills", "Next month's bill is added when it is due.", ["ap"], true],
     ["", "Students' leave", "Starts and ends on its days.", ["students"], true],
     ["", "Sign-ins", "Made for new teachers, families and team leads; switched off when someone leaves.", null, true],
+    ["", "Who isn't in, who came late", "Ten minutes after a shift starts, to you and to each team lead (Notifications).", ["attendance"], llqaSetOn("notifyAttendance") || llqaSetOn("notifyTeacherLate")], // v95
+    ["", "Yesterday in one look", "Each morning: classes, teachers, new students, fees received, what waits.", null, llqaSetOn("notifyDailyReport")],
     ["", "Follow-up messages", "Prepared every day; you send each with one click.", ["sales", "autopilot"], true],
     ["", "Backup", "A full copy in the cloud, " + String(set.backupFreq || "Daily").toLowerCase() + ".", null, set.autoBackup !== false],
   ];
@@ -630,19 +632,9 @@ const LLQASetRolesNote = () => llqaPlainCard("What each role can do", Shield, "T
 const LLQA_SET_OFF = {
   emailEnabled: "Not connected: the CRM sends no emails.",
   smsEnabled: "Not connected: the CRM sends no SMS.",
-  pushEnabled: "Not connected. Notices show inside the CRM while it is open.",
   whatsappEnabled: "Not connected. Messages open in WhatsApp with the text ready, you press send.",
-  notifyFeeOverdue: "No effect yet: Sales → Fee Cycle and Autopilot always show overdue fees.",
-  notifyAttendance: "No effect yet: Attendance always shows who hasn't signed in.",
-  notifyNewEnroll: "No effect yet: the welcome notice always shows.",
-  notifyTeacherLate: "No effect yet: late sign-ins always show in Attendance.",
-  notifyDailyReport: "Not connected: no email is sent.",
-  familyDiscount2: "Not applied by itself: type the agreed fee on each student.",
-  familyDiscount3: "Not applied by itself: type the agreed fee on each student.",
-  annualDiscount: "Not applied by itself: record the amount received.",
   referralBonus: "No effect here: the reward is set in Sales → References.",
   scholarshipFund: "No effect yet: type the agreed fee on the student.",
-  gracePeriod: "No effect here: a fee is overdue 5 days after its due day (Sales → Fee Cycle).",
   lateFeeAmount: "Not applied by itself.",
   autoSuspendMonths: "Not automatic: Sales → Fee Cycle suggests a hold, you decide.",
   ramadanAdjust: "No effect here: use Timetable → Holidays (Ramadan).",
@@ -654,7 +646,6 @@ const LLQA_SET_OFF = {
   academicYearEnd: "For your notes: nothing in the CRM uses it.",
   fyStart: "For your notes: Finance works by calendar month.",
   classDuration: "No effect: the Timetable works in half-hour classes.",
-  maxStudentsPerTeacher: "No effect yet: teachers are matched by free slots.",
   trialClass: "No effect here: choose Trial classes when adding a student.",
   cameraOnPolicy: "For your notes: the CRM can't see the camera.",
   aiEnabled: "Not connected: the CRM has no AI service.",

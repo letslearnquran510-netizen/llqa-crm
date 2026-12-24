@@ -53,6 +53,16 @@ const AttendanceMod = ({
       LLQAPresence.watch([]);
     };
   }, []);
+  // v95: a teacher who left was on the list for ever ("24 not marked yet") and "Mark All Present" marked them too: on the
+  // day's list to their last day, on a month's lists while they have a day or a mark in it
+  const dayTeam = useMemo(
+    () => teachers.filter((t) => t && (!llqaTeacherGone(t) || (llqaIsDay(t.leftOn) && t.leftOn >= dayOf(t)) || (history[t.id] || []).some((h) => h.date === dayOf(t)))),
+    [teachers, history, Math.floor(Date.now() / 600000)],
+  );
+  const monthTeam = useMemo(
+    () => teachers.filter((t) => t && (!llqaTeacherGone(t) || (llqaIsDay(t.leftOn) && t.leftOn >= selectedMonth + "-01") || (history[t.id] || []).some((h) => llqaTxt(h.date).startsWith(selectedMonth)))),
+    [teachers, history, selectedMonth],
+  );
   const todayRecords = useMemo(() => {
     const r = {};
     teachers.forEach((t) => {
@@ -69,7 +79,7 @@ const AttendanceMod = ({
   }, [teachers, history, Math.floor(Date.now() / 600000)]); // v72: office days move on with the clock
   const liveStats = useMemo(() => {
     const stats = {
-      total: teachers.length,
+      total: dayTeam.length,
       present: 0,
       late: 0,
       absent: 0,
@@ -78,7 +88,7 @@ const AttendanceMod = ({
       notMarked: 0,
       totalFine: 0,
     };
-    teachers.forEach((t) => {
+    dayTeam.forEach((t) => {
       const rec = todayRecords[t.id];
       if (rec.status === "Present") stats.present++;
       else if (rec.status === "Late") stats.late++;
@@ -89,7 +99,7 @@ const AttendanceMod = ({
       stats.totalFine += rec.fine || 0;
     });
     return stats;
-  }, [teachers, todayRecords]);
+  }, [dayTeam, todayRecords]);
   const monthlySummary = useMemo(() => {
     const sum = {};
     const pms = llqaHrPayMap(selectedMonth); // v78: Payroll's net pay
@@ -125,7 +135,7 @@ const AttendanceMod = ({
     return sum;
   }, [teachers, history, selectedMonth]);
   const filteredTeachers = useMemo(() => {
-    let d = teachers;
+    let d = dayTeam;
     if (fShift !== "all") d = d.filter((t) => (t.shift || "").includes(fShift));
     if (search)
       d = d.filter(
@@ -134,7 +144,7 @@ const AttendanceMod = ({
           llqaTxt(t.code).includes(search),
       );
     return d;
-  }, [teachers, search, fShift]);
+  }, [dayTeam, search, fShift]);
   const chronicLate = useMemo(() => {
     return teachers
       .map((t) => {
@@ -739,7 +749,7 @@ const AttendanceMod = ({
               onClick: () => {
                 // v72: only teachers with nothing marked yet today; nobody's day is overwritten
                 const set = fineSet();
-                const todo = teachers.filter((t) => !(history[t.id] || []).some((h) => h.date === dayOf(t)));
+                const todo = dayTeam.filter((t) => !(history[t.id] || []).some((h) => h.date === dayOf(t)));
                 if (!todo.length) {
                   llqaToast({ text: "Every teacher already has attendance for today — nothing changed." });
                   return;
@@ -862,7 +872,7 @@ const AttendanceMod = ({
             React.createElement(
               "tbody",
               null,
-              !filteredTeachers.length && llqaEmptyRow(teachers.length ? "No teacher matches this search or shift" : "No teachers to mark", teachers.length ? "Clear the search or pick another shift." : "Teachers added in HR \u2192 Teachers show here every day for attendance."), // v70
+              !filteredTeachers.length && llqaEmptyRow(dayTeam.length ? "No teacher matches this search or shift" : "No teachers to mark", teachers.length ? "Clear the search or pick another shift." : "Teachers added in HR \u2192 Teachers show here every day for attendance."), // v70
               filteredTeachers.map((t, i) => {
                 const rec = todayRecords[t.id];
                 return React.createElement(
@@ -1239,7 +1249,7 @@ const AttendanceMod = ({
               },
               "All Teachers (Matrix View)",
             ),
-            teachers.map((t) =>
+            monthTeam.map((t) =>
               React.createElement(
                 "option",
                 {
@@ -1402,7 +1412,7 @@ const AttendanceMod = ({
                   "tbody",
                   null,
                   llqaEmptyRow("No teachers yet", "Teachers added in HR \u2192 Teachers show here with a day-by-day calendar."), // v70: shows only when the table is empty
-                  teachers.map((t) =>
+                  monthTeam.map((t) =>
                     React.createElement(
                       "tr",
                       {
@@ -1896,7 +1906,7 @@ const AttendanceMod = ({
               "tbody",
               null,
               llqaEmptyRow("No teachers yet", "Each teacher\u2019s month (present, late, absent) shows here."), // v70: shows only when the table is empty
-              teachers.map((t, i) => {
+              monthTeam.map((t, i) => {
                 const s = monthlySummary[t.id];
                 return React.createElement(
                   "tr",
@@ -3403,6 +3413,8 @@ const AttendanceMod = ({
       React.createElement(
         "div",
         {
+          role: "dialog",
+          "aria-modal": "true",
           style: {
             position: "fixed",
             inset: 0,

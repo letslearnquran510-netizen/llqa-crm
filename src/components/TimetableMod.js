@@ -2627,6 +2627,8 @@ const TimetableMod = ({
       React.createElement(
         "div",
         {
+          role: "dialog",
+          "aria-modal": "true",
           style: {
             position: "fixed",
             inset: 0,
@@ -2967,6 +2969,8 @@ const TimetableMod = ({
       React.createElement(
         "div",
         {
+          role: "dialog",
+          "aria-modal": "true",
           style: {
             position: "fixed",
             inset: 0,
@@ -3196,18 +3200,17 @@ const TimetableMod = ({
                   country: v,
                   state: "",
                 }),
-              options: ["USA", "Canada", "UK", "UAE", "Australia", "Other"],
+              options: LLQA_COUNTRIES, // v95
             }),
-            bookForm.own || bookForm.sid ? null : bookForm.country === "Other"
+            bookForm.own || bookForm.sid ? null : !(COUNTRY_STATES[bookForm.country || "USA"] || []).length
               ? React.createElement(Inp, {
-                  label: "State / Region",
+                  ...llqaCityBox(bookForm.country, bookForm.state), // v95
                   value: bookForm.state || "",
                   onChange: (v) =>
                     setBookForm({
                       ...bookForm,
                       state: v,
                     }),
-                  placeholder: "Enter state / region",
                 })
               : React.createElement(Inp, {
                   label: "State / Province (sets the time zone)",
@@ -3244,6 +3247,7 @@ const TimetableMod = ({
             }),
             React.createElement(Inp, {
               label: "Phone / WhatsApp (optional)",
+              hint: llqaPhoneHint(bookForm.phone, bookForm.country), // v95
               disabled: !!(bookForm.own || bookForm.sid),
               value: bookForm.phone || "",
               onChange: (v) =>
@@ -3329,6 +3333,8 @@ const TimetableMod = ({
       React.createElement(
         "div",
         {
+          role: "dialog",
+          "aria-modal": "true",
           style: {
             position: "fixed",
             inset: 0,

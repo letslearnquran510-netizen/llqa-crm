@@ -180,22 +180,7 @@ const TeachMod = ({
       setForm({ ...form, _err: llqaOnbBlock(was) });
       return;
     }
-    const t = {
-      ...llqaFormClean(chk.rec), // v78: the form's own notes are not saved
-      payType: now.payType === "class" ? "class" : "month", // v78
-      classRate: Math.round(Number(now.classRate)) || 0,
-      classRateS: Math.round(Number(now.classRateS)) || 0,
-      salary: Number(now.salary) || 0,
-      students: now.students || 0,
-      freeSlots: now.freeSlots || 16,
-      totalSlots: 16,
-      leaveBalance: now.leaveBalance || Number(((LLQAApp.ctx && LLQAApp.ctx.appSettings) || {}).annualLeave) || 14, // v72: Settings → Leave Allocation
-      leaveTaken: now.leaveTaken || 0,
-      perfRating: now.perfRating || 0,
-      classCompletion: now.classCompletion || 0,
-      studentSatisfaction: now.studentSatisfaction || 0,
-      attendanceRate: now.attendanceRate || 0,
-    };
+    const t = llqaTeacherMake(llqaFormClean(chk.rec), now); // v78: the form's own notes are not saved
     if (modal.type === "add") {
       t.id = llqaNewNum(); // v93: two office computers never give the same number
       t.sno = llqaNextSno(teachers);
@@ -284,6 +269,7 @@ const TeachMod = ({
           },
           "Add Teacher",
         ),
+        llqaCanImport("teachers") ? React.createElement(Btn, { icon: Upload, variant: "outline", onClick: () => llqaOpen("importPeople", { kind: "teachers" }) }, "Import") : null, // v95
         React.createElement(
           Btn,
           {
@@ -1273,6 +1259,8 @@ const TeachMod = ({
       React.createElement(
         "div",
         {
+          role: "dialog",
+          "aria-modal": "true",
           style: {
             position: "fixed",
             inset: 0,
@@ -1513,6 +1501,7 @@ const TeachMod = ({
             React.createElement(LLQAPayFields, { form, setForm, edit: modal.type === "edit", orig: modal.type === "edit" ? modal.data : null }), // v78: a monthly salary, or a rate per class
             React.createElement(Inp, {
               label: "Phone *",
+              hint: llqaPhoneHint(form.phone, "Pakistan"), // v95
               value: form.phone || "",
               onChange: (v) =>
                 setForm({
@@ -1758,6 +1747,8 @@ const TeachMod = ({
       React.createElement(
         "div",
         {
+          role: "dialog",
+          "aria-modal": "true",
           style: {
             position: "fixed",
             inset: 0,
@@ -1882,6 +1873,8 @@ const TeachMod = ({
       React.createElement(
         "div",
         {
+          role: "dialog",
+          "aria-modal": "true",
           style: {
             position: "fixed",
             inset: 0,
@@ -1985,6 +1978,8 @@ const TeachMod = ({
       React.createElement(
         "div",
         {
+          role: "dialog",
+          "aria-modal": "true",
           style: {
             position: "fixed",
             inset: 0,
