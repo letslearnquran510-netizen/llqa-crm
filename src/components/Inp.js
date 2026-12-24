@@ -1,5 +1,6 @@
 // v91: selectStyle (optional) goes to the dropdown — e.g. { minWidth: 0 } in a narrow grid column
-const Inp = ({ label, value, onChange, type = "text", placeholder, options, selectStyle }) =>
+// v93: disabled — shown, not typed (worked out by the CRM; or a text: why)
+const Inp = ({ label, value, onChange, type = "text", placeholder, options, selectStyle, disabled }) =>
   React.createElement(
     "div",
     {
@@ -28,14 +29,17 @@ const Inp = ({ label, value, onChange, type = "text", placeholder, options, sele
           onChange: onChange,
           options: options,
           placeholder: "Select...",
+          ...(disabled ? { disabled: true, title: typeof disabled === "string" ? disabled : "" } : {}),
           ...(selectStyle ? { style: selectStyle } : {}),
         })
-      : React.createElement("input", {
+      : React.createElement(type === "number" ? LLQANum : "input", { // v93: a number box keeps what is typed
           type: type,
           value: value,
           onChange: (e) => onChange(e.target.value),
           placeholder: placeholder,
+          ...(disabled ? { disabled: true, title: typeof disabled === "string" ? disabled : "Worked out from the classes" } : {}),
           style: {
+            ...(disabled ? { opacity: 0.7, cursor: "not-allowed" } : {}),
             width: "100%",
             padding: "8px 10px",
             background: c.bgInput,

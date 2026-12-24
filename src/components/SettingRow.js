@@ -1,4 +1,5 @@
-const SettingRow = ({ label, desc, children }) =>
+// off (v93): a setting nothing in the CRM uses — said on the row (the texts: LLQA_SET_OFF)
+const SettingRow = ({ label, desc, children, off }) =>
   React.createElement(
     "div",
     {
@@ -41,12 +42,14 @@ const SettingRow = ({ label, desc, children }) =>
           },
           desc,
         ),
+      off && LLQA_SET_OFF[off] ? React.createElement("div", { style: { color: c.warn, fontSize: 10, marginTop: 3, fontWeight: 600 } }, LLQA_SET_OFF[off]) : null,
     ),
     React.createElement(
       "div",
       {
         style: {
           flexShrink: 0,
+          ...(off ? { opacity: 0.45 } : {}),
         },
       },
       children,

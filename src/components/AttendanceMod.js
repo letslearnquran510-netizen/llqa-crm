@@ -95,7 +95,7 @@ const AttendanceMod = ({
     const pms = llqaHrPayMap(selectedMonth); // v78: Payroll's net pay
     teachers.forEach((t) => {
       const recs = (history[t.id] || []).filter((h) =>
-        h.date.startsWith(selectedMonth),
+        llqaTxt(h.date).startsWith(selectedMonth),
       );
       const present = recs.filter((r) => r.status === "Present").length;
       const late = recs.filter((r) => r.status === "Late").length;
@@ -130,8 +130,8 @@ const AttendanceMod = ({
     if (search)
       d = d.filter(
         (t) =>
-          t.name.toLowerCase().includes(search.toLowerCase()) ||
-          t.code.includes(search),
+          llqaTxt(t.name).toLowerCase().includes(search.toLowerCase()) ||
+          llqaTxt(t.code).includes(search),
       );
     return d;
   }, [teachers, search, fShift]);
@@ -221,10 +221,6 @@ const AttendanceMod = ({
         }),
       };
     });
-  };
-  const openCalendar = (teacherId) => {
-    setSelectedTeacher(teacherId);
-    setTab("calendar");
   };
   const openRegularize = (teacherId, date) => {
     // v72: correcting a day is for an admin (or a role given "Mark Attendance")
@@ -1497,7 +1493,7 @@ const AttendanceMod = ({
               );
               const sum = monthlySummary[t.id];
               const recs = (history[t.id] || []).filter((h) =>
-                h.date.startsWith(selectedMonth),
+                llqaTxt(h.date).startsWith(selectedMonth),
               );
               return React.createElement(
                 "div",
@@ -2111,6 +2107,7 @@ const AttendanceMod = ({
                     React.createElement(
                       "button",
                       {
+                        title: "This teacher's calendar",
                         onClick: () => {
                           setSelectedTeacher(t.id);
                           setTab("calendar");
@@ -2432,7 +2429,7 @@ const AttendanceMod = ({
             { style: { marginTop: 14 } },
             React.createElement(LLQAOfficeCard, {
               settings: fineSet() || DEFAULT_SETTINGS,
-              update: (k, v) => setAppSettings({ ...(fineSet() || DEFAULT_SETTINGS), [k]: v }),
+              update: (k, v) => setAppSettings((prev) => ({ ...(prev || {}), [k]: v })), // v93: only this one
               teachers,
               setTeachers,
             }),
@@ -3454,6 +3451,7 @@ const AttendanceMod = ({
             React.createElement(
               "button",
               {
+                title: "Close",
                 onClick: () => setModal(null),
                 style: {
                   background: "none",

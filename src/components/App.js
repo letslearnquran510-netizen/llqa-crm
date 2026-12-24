@@ -42,10 +42,7 @@ function App() {
   const setTheme = (v) => {
     const newV = typeof v === "function" ? v(theme) : v;
     setThemeLocal(newV);
-    setAppSettings({
-      ...(appSettings || DEFAULT_SETTINGS),
-      theme: newV,
-    });
+    setAppSettings((prev) => ({ ...(prev || {}), theme: newV })); // v93: only this one
   };
   React.useEffect(() => {
     if (llqaLookS && llqaLookS.theme && llqaLookS.theme !== theme)
@@ -87,20 +84,16 @@ function App() {
     document.documentElement.style.setProperty("--llqaZoom", dMap[d] || "1"); // v70: full-height layout at every Density
   }, [llqaLookS && llqaLookS.density, llqaLookS && llqaLookS.fontSize]);
   const [page, setPage] = useState("dashboard");
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(() => !llqaIsPhone()); // v93: on a phone the menu is closed at first and slides over the page
+  React.useEffect(() => {
+    if (llqaIsPhone()) setOpen(false);
+  }, [page]);
   const [expandedGroups, setExpandedGroups] = useState({});
-  const [teachers, setTeachersRaw] = useFirestoreCollection(
-    "teachers",
-    initTeachers,
-  );
   // v75: a salary change is kept on the teacher (from its day), and the leaving date when one resigns or is terminated
-  const setTeachers = React.useCallback((v) => setTeachersRaw((prev) => llqaTeachersChanged(prev, typeof v === "function" ? v(prev) : v)), [setTeachersRaw]);
-  const [students, setStudentsRaw] = useFirestoreCollection(
-    "students",
-    initStudents,
-  );
-  // v73.1: a leave that is over is kept on the student (lvHist), so its days stay leave days
-  const setStudents = React.useCallback((v) => setStudentsRaw((prev) => llqaStuChanged(prev, typeof v === "function" ? v(prev) : v)), [setStudentsRaw]); // v74: + the classes before a change, shift records
+  const [teachers, setTeachers] = useFirestoreCollection("teachers", initTeachers, llqaTeachersChanged); // v93: followed in the store
+  // v73.1: a leave that is over is kept on the student (lvHist), so its days stay leave days; v74: + the classes before a
+  // change, shift records
+  const [students, setStudents] = useFirestoreCollection("students", initStudents, llqaStuChanged);
   const [shifts, setShifts] = useFirestoreCollection("shifts", initShifts);
   const [customRoles, setCustomRoles] = useFirestoreCollection(
     "customRoles",
@@ -212,31 +205,14 @@ function App() {
       return Object.values(byId);
     });
   };
-  const expandAccess = (ids) => {
-    const s = new Set(ids || []);
-    (ids || []).forEach((id) => {
-      const nd = NAV.find((n) => n.id === id);
-      if (nd && nd.isGroup)
-        NAV.forEach((x) => {
-          if (x.parent === id) s.add(x.id);
-        });
-    });
-    return Array.from(s);
-  };
   const visibleNav = user
     ? user.role === "superadmin"
       ? NAV
       : user.role === "parent"
         ? NAV.filter((n) => n.id === "parent")
         : user.role && user.role.startsWith("custom:")
-          ? NAV.filter((n) =>
-              expandAccess(
-                buildAccessFromPermissions(user.customPermissions),
-              ).includes(n.id),
-            )
-          : NAV.filter((n) =>
-              expandAccess(access[user.role] || []).includes(n.id),
-            )
+          ? NAV.filter((n) => buildAccessFromPermissions(user.customPermissions).includes(n.id)) // v93: only what the role was given ("Manage Finance" opened Payroll too)
+          : NAV.filter((n) => llqaPagesFor(access, user.role).includes(n.id))
     : [];
   useEffect(() => {
     const p = NAV.find((n) => n.id === page);
@@ -251,7 +227,21 @@ function App() {
       );
     }
   }, [page]);
+  // v93: a teacher who was renamed sees their students at once (they are matched by the teacher's name; the sign-in's own
+  // name follows when the Super Admin's CRM is open)
   useEffect(() => {
+    if (!user || user.role !== "teacher") return;
+    const t = (teachers || []).find((x) => x && String(x.id) === String(user.teacherId != null ? user.teacherId : user.id));
+    if (t && t.name && t.name !== user.name) setUser({ ...user, name: t.name });
+  }, [teachers, user]);
+  // v93: the archive and the references are kept by the office's computers (a teacher's or a family's computer worked them
+  // out too, for nothing)
+  const llqaOfficePc = () => {
+    const a = llqaAcct();
+    return !a || llqaStaffRole(a.role);
+  };
+  useEffect(() => {
+    if (!llqaOfficePc()) return;
     if (!students) return;
     // v64.3: only when Students AND Master Data have both arrived from the cloud
     if (!LLQACloud.ready("students") || !LLQACloud.ready("salesMasterData")) return;
@@ -278,9 +268,10 @@ function App() {
       "totalClasses",
       "attended",
       "notes",
+      // v93: the archive (Sales → Master Data) kept the old phone, fee or subjects, and editing there brought them back
+      "phone", "email", "gender", "family", "classType", "fee_amount", "currency", "specificSubject", "parentId", "hoursPerWeek", "schedule", "tz", "referredBy", "trialStart", "convertedAt", "qDate", "qReason",
     ];
-    const norm = (o) =>
-      JSON.stringify(CORE.map((k) => (o[k] == null ? null : o[k])));
+    const differs = (ex, s) => CORE.some((k) => s[k] !== undefined && llqaStable(ex[k] == null ? null : ex[k]) !== llqaStable(s[k] == null ? null : s[k]));
     const masterById = {};
     (salesMasterData || []).forEach((m) => {
       masterById[String(m.id)] = m;
@@ -294,7 +285,7 @@ function App() {
           ...s,
           _inSystem: true,
         });
-      } else if (norm(ex) !== norm(s) || ex._inSystem === false) {
+      } else if (differs(ex, s) || ex._inSystem === false) {
         toWrite.push({
           ...s,
           _inSystem: true,
@@ -314,6 +305,7 @@ function App() {
     upsertSalesMaster(toWrite);
   }, [students, salesMasterData]);
   useEffect(() => {
+    if (!llqaOfficePc()) return;
     if (!students || !students.length) return;
     // v64.3: only when Students AND Referrals have both arrived from the cloud
     if (!LLQACloud.ready("students") || !LLQACloud.ready("salesReferrals")) return;
@@ -324,7 +316,10 @@ function App() {
     const ex = new Set((salesReferrals || []).map((r) => String(r.studentId)));
     const add = wr.filter((s) => !ex.has(String(s.id)));
     if (!add.length) return;
-    setSalesReferrals((prev) => llqaRefAuto(prev, add, todayPK(), Date.now())); // v81.1: the latest list
+    // v81.1: the latest list. v93: a moment later, once both lists have settled (a referral deleted on another computer
+    // could arrive before the student's cleared "Referred by", and was made again)
+    const t = setTimeout(() => setSalesReferrals((prev) => llqaRefAuto(prev, add, todayPK())), 1500);
+    return () => clearTimeout(t);
   }, [students, salesReferrals]);
   useEffect(() => {
     if (
@@ -492,7 +487,7 @@ function App() {
               setAutoAttendance([
                 ...(autoAttendance || []),
                 {
-                  id: Date.now() + Math.floor(Math.random() * 1000),
+                  id: llqaNewNum(),
                   userId: uid,
                   userName: u.name,
                   role: u.role,
@@ -579,18 +574,17 @@ function App() {
     ? (a) =>
         setTeachers(_mb(teachers, typeof a === "function" ? a(scTeachers) : a))
     : setTeachers;
+  // v93: everyone they teach: also a subject student whose other classes are with somebody else, and whoever stands in their Timetable
+  const mySids = _isT ? llqaClsTeacherSids(user, teachers, students) : null;
   const scStudents = _isT
-    ? students.filter(
-        (s) =>
-          String(s.teacher || "").trim() === String(user.name || "").trim(),
-      )
+    ? students.filter((s) => s && mySids.has(String(s.id)))
     : students;
   const scSetStudents = _isT
     ? (a) =>
         setStudents(_mb(students, typeof a === "function" ? a(scStudents) : a))
     : setStudents;
   // v65: what the automation screens and pop-ups read
-  LLQAApp.set({ procInventory, setProcInventory, procPurchases, setProcPurchases, /* v83: procurement */ reportsDoc, setReportsDoc, /* v84: reports */ views, setViews, accounts, accountPins, autoAttendance, setAutoAttendance, /* v81 */ trainingPrograms, setTrainingPrograms, parentNotes, setParentNotes, setTeacherFeedback, /* v80: training, families' messages and ratings */ teacherFeedback, hrHiring, setHrHiring, /* v78: parents' feedback (the score), new hires */ apLiabilities, setApLiabilities, finance, setFinance, /* v77: bills, the finance document */ user, setPage, page, teachers, setTeachers, students, setStudents, salesMasterData, upsertSalesMaster, dailyProgress, setDailyProgress, arPayments, waitlist, setWaitlist, messageLog, setMessageLog, messaging, setMessaging, automation, setAutomation, leaves, setLeaves, covers, setCovers, parentRequests, setParentRequests, calendar, setCalendar, setArPayments, teamLeads, makeups, setMakeups, leads, setLeads, rewards, setRewards, salesReferrals, setSalesReferrals, pages: visibleNav.map((n) => n.id), runnerInfo, setRunnerInfo, attendanceHistory, appSettings, attNeed, clsNeed, shifts, setShifts, payrollHistory, setPayrollHistory, qcViolations, setAppSettings }); // v75: payroll (month close, reminders, My pay) // v74: shifts (handover, feedback) // v73: clsNeed (older months of class records) // v72: attNeed (older months on request) // v71: appSettings (exchange rates for the Autopilot) // v68: Dashboard "Teachers in today"
+  LLQAApp.set({ procInventory, setProcInventory, procPurchases, setProcPurchases, /* v83: procurement */ reportsDoc, setReportsDoc, /* v84: reports */ views, setViews, accounts, accountPins, autoAttendance, setAutoAttendance, /* v81 */ trainingPrograms, setTrainingPrograms, parentNotes, setParentNotes, setTeacherFeedback, /* v80: training, families' messages and ratings */ teacherFeedback, hrHiring, setHrHiring, /* v78: parents' feedback (the score), new hires */ apLiabilities, setApLiabilities, finance, setFinance, /* v77: bills, the finance document */ user, setPage, page, teachers, setTeachers, students, setStudents, salesMasterData, upsertSalesMaster, dailyProgress, setDailyProgress, arPayments, waitlist, setWaitlist, messageLog, setMessageLog, messaging, setMessaging, automation, setAutomation, leaves, setLeaves, covers, setCovers, parentRequests: llqaReqsNow(parentRequests) /* v93: with the families' answers */, setParentRequests, calendar, setCalendar, setArPayments, teamLeads, makeups, setMakeups, leads, setLeads, rewards, setRewards, salesReferrals, setSalesReferrals, pages: visibleNav.map((n) => n.id), runnerInfo, setRunnerInfo, attendanceHistory, appSettings, attNeed, clsNeed, shifts, setShifts, payrollHistory, setPayrollHistory, qcViolations, setQcViolations, /* v93 */ setAppSettings, customRoles /* Sign-ins → + Staff sign-in (it never saw the roles: no staff member could get a sign-in) */ }); // v75: payroll (month close, reminders, My pay) // v74: shifts (handover, feedback) // v73: clsNeed (older months of class records) // v72: attNeed (older months on request) // v71: appSettings (exchange rates for the Autopilot) // v68: Dashboard "Teachers in today"
   const render = () => {
     switch (page) {
       case "dashboard":
@@ -790,7 +784,7 @@ function App() {
         : user.role && user.role.indexOf("custom:") === 0
           ? "warn"
           : "success";
-  const userInitial = user.name.charAt(0).toUpperCase();
+  const userInitial = llqaTxt(user.name).charAt(0).toUpperCase();
   return React.createElement(
     "div",
     {
@@ -807,7 +801,7 @@ function App() {
       {
         // v69: "Always dark" sidebar — its own theme scope, colours tuned for dark
         ...(llqaSideDark ? { "data-theme": "dark", "data-backdrop": llqaBack } : {}),
-        className: "lq-rail", // v85: the menu (glass in Liquid glass)
+        className: "lq-rail" + (open ? " is-open" : ""), // v85: the menu (glass in Liquid glass)
         style: {
           ...(llqaSideDark ? llqaVarStyle(llqaSideVars) : {}),
           width: open ? 210 : 54,
@@ -1209,6 +1203,7 @@ function App() {
         ),
       ),
     ),
+    open && React.createElement("div", { className: "llqa-rail-back", onClick: () => setOpen(false) }), // v93: phones only (index.html)
     React.createElement(
       "div",
       {
@@ -1246,6 +1241,7 @@ function App() {
           React.createElement(
             "button",
             {
+              title: "Menu",
               onClick: () => setOpen(!open),
               style: {
                 background: "none",
@@ -1293,10 +1289,14 @@ function App() {
             },
             user.teacherCode,
           ),
-          React.createElement(Badge, {
-            text: user.display,
-            color: roleBadgeColor,
-          }),
+          React.createElement(
+            "span",
+            { className: "llqa-top-name", style: { display: "contents" } },
+            React.createElement(Badge, {
+              text: user.display,
+              color: roleBadgeColor,
+            }),
+          ),
           React.createElement(
             "button",
             {
@@ -1392,7 +1392,7 @@ function App() {
           },
         },
         React.createElement(ErrorBoundary, { key: page }, render()),
-        React.createElement(LLQAHost, null),
+        React.createElement(ErrorBoundary, { key: "win", win: true }, React.createElement(LLQAHost, null)), // v93: a window that fails is closed, the CRM goes on
       ),
     ),
   );

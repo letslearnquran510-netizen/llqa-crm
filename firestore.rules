@@ -72,8 +72,9 @@ service cloud.firestore {
     match /_meta/{doc} {
       allow read: if active();
     }
+    // a move of a student's classes: the teachers of that student and of that move (v93: everyone signed in could read all)
     match /shifts/{id} {
-      allow read: if active();
+      allow read: if teacher() && (mySid(resource.data.studentId) || resource.data.fromT == view().tname || resource.data.toT == view().tname);
     }
     match /teamLeads/{id} {
       allow read: if teacher();

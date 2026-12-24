@@ -41,7 +41,7 @@ const AccountsPMod = ({ apLiabilities, appSettings }) => {
   const dueCell = (l) => {
     const d = days(l.dueDate);
     const st = llqaApState(l, today);
-    return llqaTd([llqaDateLabel(l.dueDate) || "—", d != null && st !== "paid" ? llqaSmall(d < 0 ? -d + " days overdue" : d === 0 ? "due today" : "in " + d + " days", d < 0 ? c.danger : d <= 3 ? c.warn : null, "d") : null], "d", { whiteSpace: "nowrap" });
+    return llqaTd([llqaDateLabel(l.dueDate) || "—", d != null && st !== "paid" ? llqaSmall(d < 0 ? llqaMany(-d, "day") + " overdue" : d === 0 ? "due today" : "in " + llqaMany(d, "day"), d < 0 ? c.danger : d <= 3 ? c.warn : null, "d") : null], "d", { whiteSpace: "nowrap" });
   };
   const acts = (l) =>
     l.payroll
@@ -75,10 +75,10 @@ const AccountsPMod = ({ apLiabilities, appSettings }) => {
     csv = [["Vendor", "Category", "Due", "Amount", "Currency", "Paid", "Left", "Status", "Repeats", "Reference"], ...rows.map((l) => [l.vendor, l.category, l.dueDate || "", l.amount, l.currency || "PKR", llqaApPaid(l), llqaApLeft(l), showGone ? "Removed: " + (l.removedWhy || "") : (LLQA_AP_STATES[llqaApState(l, today)] || [""])[0], l.repeat && l.repeat.every ? LLQA_AP_REPEAT_NAME[l.repeat.every] : "", l.reference || ""])];
     content = [
       React.createElement("div", { key: "st", style: { display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 12 } }, [
-        llqaStat("Outstanding (owed)", llqaPKR(owedS.pkr), llqaSumSub(owedS) || allBills.filter((l) => llqaApLeft(l) > 0).length + " bills", owedS.pkr > 0 ? c.warn : c.text, "a"),
+        llqaStat("Outstanding (owed)", llqaPKR(owedS.pkr), llqaSumSub(owedS) || llqaMany(allBills.filter((l) => llqaApLeft(l) > 0).length, "bill"), owedS.pkr > 0 ? c.warn : c.text, "a"),
         llqaStat("Paid", llqaPKR(paidS.pkr), llqaSumSub(paidS), c.success, "b"),
         llqaStat("Overdue", late.length, llqaPKR(late.reduce((a, l) => a + pk(l, llqaApLeft(l)), 0)), late.length ? c.danger : c.text, "c"),
-        llqaStat("Repeating", [...series.values()].filter((l) => l.repeat && LLQA_AP_REPEAT[l.repeat.every]).length, "the next one appears " + (parseInt(llqaOpt("billAhead"), 10) || 0) + " days before it is due", null, "d"),
+        llqaStat("Repeating", [...series.values()].filter((l) => l.repeat && LLQA_AP_REPEAT[l.repeat.every]).length, "the next one appears " + llqaMany(parseInt(llqaOpt("billAhead"), 10) || 0, "day") + " before it is due", null, "d"),
       ]),
       React.createElement("div", { key: "ft", style: { display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 10 } }, llqaChips([...F.map(([k, l, t]) => [k, l, allBills.filter(t).length]), ["gone", "Removed", gone.length]], showGone ? "gone" : fStatus, (k) => (k === "gone" ? setShowGone(true) : (setShowGone(false), setFStatus(k))))),
       llqaCard(

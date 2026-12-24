@@ -46,9 +46,7 @@ const QCMod = ({ teachers, qcViolations, setQcViolations }) => {
     });
   };
   const oEdit = (v) => {
-    setForm({
-      ...v,
-    });
+    setForm(llqaFormOpen(v));
     setModal({
       type: "edit",
       data: v,
@@ -63,20 +61,12 @@ const QCMod = ({ teachers, qcViolations, setQcViolations }) => {
       alert("Please select a violation type.");
       return;
     }
-    const rec = {
-      ...form,
-      fine: num(form.fine),
-    };
-    if (modal.type === "edit")
-      setQcViolations(viols.map((v) => (v.id === form.id ? rec : v)));
-    else
-      setQcViolations([
-        ...viols,
-        {
-          ...rec,
-          id: Date.now(),
-        },
-      ]);
+    const cur = modal.type === "edit" ? viols.find((v) => v.id === form.id) : null;
+    if (modal.type === "edit" && !cur) return alert(LLQA_GONE_TEXT);
+    const now = llqaFormNow(form, cur); // v93: "Resolved" on another computer meanwhile stays
+    const rec = { ...now, fine: num(now.fine) };
+    if (cur) setQcViolations((prev) => (prev || []).map((v) => (v.id === rec.id ? { ...v, ...rec } : v)));
+    else setQcViolations((prev) => [...(prev || []), { ...rec, id: llqaNewNum() }]);
     setModal(null);
   };
   const oDel = (v) =>
@@ -1221,6 +1211,7 @@ const QCMod = ({ teachers, qcViolations, setQcViolations }) => {
             React.createElement(
               "button",
               {
+                title: "Close",
                 onClick: () => setModal(null),
                 style: {
                   background: "none",

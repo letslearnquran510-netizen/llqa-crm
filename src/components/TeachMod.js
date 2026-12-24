@@ -65,7 +65,7 @@ const TeachMod = ({
         .sort((a, b) => b.perfRating - a.perfRating)
         .slice(0, 10)
         .map((t) => ({
-          name: t.name.split(" ").pop(),
+          name: llqaTxt(t.name).split(" ").pop(),
           rating: t.perfRating,
           completion: t.classCompletion,
         })),
@@ -103,11 +103,11 @@ const TeachMod = ({
     });
   };
   const oE = (t) => {
-    setForm({
+    setForm(llqaFormOpen({
       ...t,
       salary: String(t.salary),
       ...llqaPayFormOf(t), // v78: the pay in force today
-    });
+    }));
     setModal({
       type: "edit",
       data: t,
@@ -166,93 +166,43 @@ const TeachMod = ({
     });
   };
   const sv = () => {
-    const required = [
-      ["name", "Name"],
-      ["code", "Code"],
-      ["gender", "Gender"],
-      ["location", "Location"],
-      ["teamLead", "Team Lead"],
-      ["status", "Status"],
-      ["shift", "Shift"],
-      ["joinDate", "Join Date"],
-      form.payType === "class" ? ["classRate", "Rate per class"] : ["salary", "Salary"], // v78
-      ["phone", "Phone"],
-      ["emergencyContact", "Emergency Contact"],
-    ];
-    const missing = required.filter(([k]) => {
-      const v = form[k];
-      return v === undefined || v === null || String(v).trim() === "";
-    });
-    if (missing.length > 0) {
-      setForm({ ...form, _err: "Fill in: " + missing.map((m) => m[1]).join(", ") + "." }); // v78: said in the form, not a browser pop-up
+    // v93: one check for adding and editing (llqaTeacherCheck): a code and a name are one teacher's only, the subjects a
+    // subject teacher takes, numbers and dates that make sense, no class left outside the shifts or the subjects
+    const was = modal.type === "edit" ? teachers.find((x) => x.id === modal.data.id) || null : null;
+    const now = llqaFormNow(form, was); // v93: what wasn't touched in the window (the Timetable too) is as it is now
+    const chk = modal.type === "edit" && !was ? { err: LLQA_GONE_TEXT } : llqaTeacherCheck(now, teachers, was);
+    if (chk.err) {
+      setForm({ ...form, ...(chk.name ? { name: chk.name } : {}), _err: chk.err }); // v78: said in the form, not a browser pop-up
       return;
     }
-    if (form.payType === "class" && !(Number(form.classRate) > 0)) {
-      setForm({ ...form, _err: "Enter the rate for one class (Rs)." });
+    // v80: a teacher on probation is made active once onboarding is completed (Settings → Training)
+    if (was && was.status === "new" && now.status === "active" && llqaOnbBlock(was)) {
+      setForm({ ...form, _err: llqaOnbBlock(was) });
       return;
-    }
-    if (modal.type === "add") {
-      const nLower = form.name.trim().toLowerCase();
-      const codeStr = String(form.code).trim();
-      const codeDup = teachers.find((t) => String(t.code).trim() === codeStr);
-      const nameDup = teachers.find(
-        (t) => (t.name || "").trim().toLowerCase() === nLower,
-      );
-      if (codeDup) {
-        setForm({ ...form, _err: 'The code "' + codeStr + '" is already ' + codeDup.name + "'s — choose another code." });
-        return;
-      }
-      if (nameDup && !form._dupOk) {
-        setForm({ ...form, _dupOk: true, _err: 'A teacher named "' + form.name.trim() + '" already exists (code ' + nameDup.code + "). If this is a different person, press Add again." });
-        return;
-      }
-    }
-    if (modal.type === "edit") {
-      // v79: the code is one teacher's only
-      const codeStr = String(form.code).trim();
-      const codeDup = teachers.find((t) => t.id !== modal.data.id && String(t.code).trim() === codeStr);
-      if (codeDup) {
-        setForm({ ...form, _err: 'The code "' + codeStr + '" is already ' + codeDup.name + "'s — choose another code." });
-        return;
-      }
-      // v80: a teacher on probation is made active once onboarding is completed (Settings → Training)
-      const was = teachers.find((t) => t.id === modal.data.id);
-      if (was && was.status === "new" && form.status === "active" && llqaOnbBlock(was)) {
-        setForm({ ...form, _err: llqaOnbBlock(was) });
-        return;
-      }
     }
     const t = {
-      ...llqaFormClean(form), // v78: the form's own notes are not saved
-      payType: form.payType === "class" ? "class" : "month", // v78
-      classRate: Math.round(Number(form.classRate)) || 0,
-      classRateS: Math.round(Number(form.classRateS)) || 0,
-      salary: Number(form.salary) || 0,
-      students: form.students || 0,
-      freeSlots: form.freeSlots || 16,
+      ...llqaFormClean(chk.rec), // v78: the form's own notes are not saved
+      payType: now.payType === "class" ? "class" : "month", // v78
+      classRate: Math.round(Number(now.classRate)) || 0,
+      classRateS: Math.round(Number(now.classRateS)) || 0,
+      salary: Number(now.salary) || 0,
+      students: now.students || 0,
+      freeSlots: now.freeSlots || 16,
       totalSlots: 16,
-      leaveBalance: form.leaveBalance || Number(((LLQAApp.ctx && LLQAApp.ctx.appSettings) || {}).annualLeave) || 14, // v72: Settings → Leave Allocation
-      leaveTaken: form.leaveTaken || 0,
-      perfRating: form.perfRating || 0,
-      classCompletion: form.classCompletion || 0,
-      studentSatisfaction: form.studentSatisfaction || 0,
-      attendanceRate: form.attendanceRate || 0,
+      leaveBalance: now.leaveBalance || Number(((LLQAApp.ctx && LLQAApp.ctx.appSettings) || {}).annualLeave) || 14, // v72: Settings → Leave Allocation
+      leaveTaken: now.leaveTaken || 0,
+      perfRating: now.perfRating || 0,
+      classCompletion: now.classCompletion || 0,
+      studentSatisfaction: now.studentSatisfaction || 0,
+      attendanceRate: now.attendanceRate || 0,
     };
     if (modal.type === "add") {
-      t.id = Date.now();
-      t.sno = teachers.length + 1;
-      setTeachers([...teachers, t]);
-    } else
-      setTeachers(
-        teachers.map((x) =>
-          x.id === modal.data.id
-            ? {
-                ...x,
-                ...t,
-              }
-            : x,
-        ),
-      );
+      t.id = llqaNewNum(); // v93: two office computers never give the same number
+      t.sno = llqaNextSno(teachers);
+      setTeachers((prev) => [...(prev || []), t]);
+    } else setTeachers((prev) => (prev || []).map((x) => (x.id === was.id ? { ...x, ...t, ...(x._ttSchedule ? { _ttSchedule: x._ttSchedule } : {}) } : x)));
+    if (was) llqaTeacherSaved(was, { ...was, ...t }); // v93: a new name goes to their students, classes and records
+    llqaTwoShiftNote(was, { ...(was || {}), ...t }); // v93
     if (modal.type === "add" && form._hireId != null) llqaHireLink(form._hireId, t.id); // v78: HR's new hire is now a teacher
     if ((t.status === "resigned" || t.status === "terminated") && !(modal.type === "edit" && llqaTeacherGone(modal.data))) {
       // v78: a teacher leaving with students booked — move them
@@ -263,6 +213,7 @@ const TeachMod = ({
     setModal(null);
   };
   const dl = () => {
+    if (llqaTeacherBooked(teachers.find((t) => t.id === modal.data.id)).length) return; // v93: their students are moved first
     setTeachers(teachers.filter((t) => t.id !== modal.data.id));
     setModal(null);
   };
@@ -277,7 +228,7 @@ const TeachMod = ({
     setLeaves([
       ...leaves,
       {
-        id: Date.now(),
+        id: llqaNewNum(),
         ...llqaFormClean(form),
         to,
         days: form.halfDay ? 0.5 : (llqaDays(form.from, to) || 0) + 1,
@@ -875,6 +826,7 @@ const TeachMod = ({
                     React.createElement(
                       "button",
                       {
+                        title: "View",
                         onClick: () => oV(t),
                         style: {
                           background: "none",
@@ -891,6 +843,7 @@ const TeachMod = ({
                     React.createElement(
                       "button",
                       {
+                        title: "Edit",
                         onClick: () => oE(t),
                         style: {
                           background: "none",
@@ -907,6 +860,7 @@ const TeachMod = ({
                     React.createElement(
                       "button",
                       {
+                        title: "Apply leave",
                         onClick: () => oL(t),
                         style: {
                           background: "none",
@@ -923,6 +877,7 @@ const TeachMod = ({
                     React.createElement(
                       "button",
                       {
+                        title: "Delete",
                         onClick: () => oD(t),
                         style: {
                           background: "none",
@@ -1070,9 +1025,9 @@ const TeachMod = ({
                     },
                     React.createElement(Badge, {
                       text: l.type,
-                      color: l.type.includes("Sick")
+                      color: llqaTxt(l.type).includes("Sick")
                         ? "danger"
-                        : l.type.includes("Ramadan")
+                        : llqaTxt(l.type).includes("Ramadan")
                           ? "purple"
                           : "accent",
                     }),
@@ -1299,7 +1254,7 @@ const TeachMod = ({
                       {
                         style: { color: c.textSec, fontSize: 10 },
                       },
-                      new Date(f.createdAt).toLocaleDateString(),
+                      llqaWhenText(f.createdAt),
                     ),
                   ),
                   React.createElement(
@@ -1368,6 +1323,7 @@ const TeachMod = ({
             React.createElement(
               "button",
               {
+                title: "Close",
                 onClick: () => setModal(null),
                 style: {
                   background: "none",
@@ -1403,12 +1359,8 @@ const TeachMod = ({
                   }),
               }),
               (() => {
-                if (modal.type !== "add" || !form.name || !form.name.trim())
-                  return null;
-                const nLower = form.name.trim().toLowerCase();
-                const dup = teachers.find(
-                  (t) => (t.name || "").trim().toLowerCase() === nLower,
-                );
+                if (!form.name || !form.name.trim()) return null;
+                const dup = teachers.find((t) => !(modal.type === "edit" && t.id === modal.data.id) && llqaNameKey(t.name) === llqaNameKey(form.name)); // v93: also when editing
                 if (!dup) return null;
                 return React.createElement(
                   "div",
@@ -1434,7 +1386,7 @@ const TeachMod = ({
                     dup.code +
                     ", " +
                     (dup.status || "active") +
-                    ")",
+                    "). Two teachers can't share a name.",
                 );
               })(),
             ),
@@ -1451,16 +1403,8 @@ const TeachMod = ({
                   }),
               }),
               (() => {
-                if (
-                  modal.type !== "add" ||
-                  !form.code ||
-                  !String(form.code).trim()
-                )
-                  return null;
-                const codeStr = String(form.code).trim();
-                const dup = teachers.find(
-                  (t) => String(t.code).trim() === codeStr,
-                );
+                if (!form.code || !String(form.code).trim()) return null;
+                const dup = teachers.find((t) => !(modal.type === "edit" && t.id === modal.data.id) && llqaNameKey(t.code) === llqaNameKey(form.code)); // v93
                 if (!dup) return null;
                 return React.createElement(
                   "div",
@@ -1990,41 +1934,21 @@ const TeachMod = ({
                 margin: "0 0 6px",
               },
             },
-            "Delete?",
+            llqaTeacherBooked(modal.data).length ? "Move their students first" : "Delete?",
           ),
-          React.createElement(
-            "p",
-            {
-              style: {
-                color: c.textSec,
-                fontSize: 12,
-                margin: "0 0 16px",
-              },
-            },
-            "Remove ",
-            React.createElement(
-              "strong",
-              {
-                style: {
-                  color: c.text,
-                },
-              },
-              modal.data.name,
-            ),
-            "?",
-            llqaTeacherStudents(modal.data) > 0 && // v70: removing a teacher warns about their booked students again
-              React.createElement(
-                "span",
-                {
-                  style: {
-                    color: c.danger,
-                  },
-                },
-                " ",
-                llqaTeacherStudents(modal.data),
-                llqaTeacherStudents(modal.data) === 1 ? " student needs a new teacher." : " students need a new teacher.",
-              ),
-          ),
+          (() => {
+            // v93: a teacher with students booked can't be deleted (the students kept a teacher who no longer existed)
+            const kids = llqaTeacherBooked(modal.data);
+            return React.createElement(
+              "p",
+              { style: { color: c.textSec, fontSize: 12, margin: "0 0 16px", lineHeight: 1.5 } },
+              kids.length ? null : "Remove ",
+              React.createElement("strong", { style: { color: c.text } }, modal.data.name),
+              kids.length
+                ? " has " + kids.length + " student" + (kids.length === 1 ? "" : "s") + " in the Timetable: " + llqaFew(kids) + ". Move them to another teacher, then delete. If the teacher has left, set their status to Resigned instead: pay and attendance stay in the reports."
+                : "? Their sign-in stops working. If the teacher has left, set their status to Resigned instead: pay and attendance stay in the reports.",
+            );
+          })(),
           React.createElement(
             "div",
             {
@@ -2042,7 +1966,9 @@ const TeachMod = ({
               },
               "Cancel",
             ),
-            React.createElement(
+            llqaTeacherBooked(modal.data).length
+              ? React.createElement(Btn, { onClick: () => { const n = modal.data.name; setModal(null); llqaShiftBulk(n); } }, "Move students")
+              : React.createElement(
               Btn,
               {
                 variant: "danger",
@@ -2107,6 +2033,7 @@ const TeachMod = ({
             React.createElement(
               "button",
               {
+                title: "Close",
                 onClick: () => setModal(null),
                 style: {
                   background: "none",

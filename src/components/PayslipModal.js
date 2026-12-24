@@ -27,7 +27,7 @@ const PayslipModal = ({ t, onClose, selectedMonth, appSettings }) => {
     const html = `<!DOCTYPE html>
 <html>
 <head>
-<title>Payslip - ${t.name}</title>
+<title>Payslip - ${escHTML(t.name)}</title>
 <style>
   @media print {
     @page { margin: 15mm; }
@@ -77,10 +77,10 @@ const PayslipModal = ({ t, onClose, selectedMonth, appSettings }) => {
   </div>
   
   <div class="emp-box">
-    <div><div class="emp-label">Employee Name</div><div class="emp-val">${t.name}</div></div>
-    <div><div class="emp-label">Payment Method</div><div class="emp-val">${bankMethod}</div></div>
-    <div><div class="emp-label">Code & Shift</div><div class="emp-val">${t.code} &bull; ${t.shift} Shift</div></div>
-    <div><div class="emp-label">Joined Date</div><div class="emp-val" style="border:none; padding:0;">${t.joinDate || "N/A"}</div></div>
+    <div><div class="emp-label">Employee Name</div><div class="emp-val">${escHTML(t.name)}</div></div>
+    <div><div class="emp-label">Payment Method</div><div class="emp-val">${escHTML(bankMethod)}</div></div>
+    <div><div class="emp-label">Code & Shift</div><div class="emp-val">${escHTML(t.code)} &bull; ${escHTML(t.shift)} Shift</div></div>
+    <div><div class="emp-label">Joined Date</div><div class="emp-val" style="border:none; padding:0;">${escHTML(t.joinDate || "N/A")}</div></div>
   </div>
   
   <div class="grid-2">
@@ -114,8 +114,8 @@ const PayslipModal = ({ t, onClose, selectedMonth, appSettings }) => {
   
   <div class="footer">
     <div>
-      <div style="font-weight:800; margin-bottom: 6px; color:#111; font-size: 14px;">Approved By: ${t.pay.approvedBy || "Pending"}</div>
-      <div>Paid Date: ${t.pay.paidDate || "—"}</div>
+      <div style="font-weight:800; margin-bottom: 6px; color:#111; font-size: 14px;">Approved By: ${escHTML(t.pay.approvedBy || "Pending")}</div>
+      <div>Paid Date: ${escHTML(t.pay.paidDate || "—")}</div>
     </div>
     <div style="text-align: right;">
       <div style="font-weight: 900; color: #006838; font-size: 15px; margin-bottom: 6px; letter-spacing: 1px;">LLQA ACADEMY</div>
@@ -349,6 +349,7 @@ const PayslipModal = ({ t, onClose, selectedMonth, appSettings }) => {
           React.createElement(
             "button",
             {
+              title: "Close",
               onClick: onClose,
               style: {
                 background: c.bgDeep,
@@ -500,7 +501,7 @@ const PayslipModal = ({ t, onClose, selectedMonth, appSettings }) => {
               React.createElement(
                 "div",
                 { style: { color: c.text, fontSize: 15, fontWeight: 700 } },
-                `${t.code} • ${t.shift}`,
+                [t.code, t.shift].filter(Boolean).join(" • "),
               ),
             ),
             React.createElement(

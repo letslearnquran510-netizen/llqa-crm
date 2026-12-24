@@ -8,6 +8,7 @@ const StudentsMod = ({
   dailyProgress,
   setDailyProgress,
 }) => {
+  const office = llqaCanManage(); // v93: a teacher sees their students and logs progress; records, leave and quit are the office's
   const sts = propStudents || [];
   const setSts = propSetStudents || (() => {});
   const [tab, setTab] = useState("list");
@@ -36,7 +37,7 @@ const StudentsMod = ({
     if (fFam !== "all") d = d.filter((s) => (s.family || "") === fFam);
     if (search)
       d = d.filter((s) =>
-        [s.name, s.parent, s.teacher, s.state, s.course, s.family].some((v) =>
+        [s.name, s.parent, s.teacher, llqaTeacherText(s, ""), s.state, s.course, s.family].some((v) =>
           (v || "").toLowerCase().includes(search.toLowerCase()),
         ),
       );
@@ -71,26 +72,21 @@ const StudentsMod = ({
       data: s,
     });
   };
-  const oQ = (s) => {
-    setPf({
-      id: s.id,
-      qDate: todayPK(),
-      qReason: "",
-      notes: "",
-    });
-    setModal({
-      type: "markQt",
-      data: s,
-    });
-  };
+  // v93: the one "quit" window (the reason, and their Timetable slots are freed) — this page kept them booked
+  const oQ = (s) => llqaOpen("quit", { studentId: s.id });
   const saveLv = () => {
-    if (!pf.lvType || !pf.lvFrom) return;
+    // v93: what is missing is said; a leave that starts later is planned (the student stays active until its first day)
+    const bad = !pf.lvType || !pf.lvFrom ? "Choose the leave type and the first day." : !llqaIsDay(pf.lvFrom) || (pf.lvTo && !llqaIsDay(pf.lvTo)) ? "Check the dates." : pf.lvTo && pf.lvTo < pf.lvFrom ? "The last day is before the first day." : "";
+    if (bad) return alert(bad);
+    const later = pf.lvFrom > todayPK();
+    llqaLeaveOther(modal.data, { ...(later ? {} : { status: "leave" }), lvPlanned: later, lvType: pf.lvType, lvFrom: pf.lvFrom, lvTo: pf.lvTo, lvReason: pf.lvReason }); // v93: the child's other course
     setSts(
       sts.map((s) =>
         s.id === modal.data.id
           ? {
               ...s,
-              status: "leave",
+              ...(later ? {} : { status: "leave" }),
+              lvPlanned: later,
               lvType: pf.lvType,
               lvFrom: pf.lvFrom,
               lvTo: pf.lvTo,
@@ -104,45 +100,18 @@ const StudentsMod = ({
     );
     setModal(null);
   };
-  const saveQt = () => {
-    if (!pf.qReason) return;
-    setSts(
-      sts.map((s) =>
-        s.id === modal.data.id
-          ? {
-              ...s,
-              status: "quit",
-              qDate: pf.qDate,
-              qReason: pf.qReason,
-              notes: "Quit: " + pf.qReason,
-            }
-          : s,
-      ),
-    );
-    setModal(null);
-  };
-  const resume = (id) =>
-    setSts(
-      sts.map((s) =>
-        s.id === id
-          ? {
-              ...s,
-              status: "active",
-              lvType: "",
-              lvFrom: "",
-              lvTo: "",
-            }
-          : s,
-      ),
-    );
-  // v73: today's classes of the student marked (each its own record); with none booked, one extra class
-  const mAtt = (id, st) => {
-    const today = todayPK();
-    const day = llqaStuClassesOn(id, today);
-    const err = day.length
-      ? day.map((it) => llqaClassMark(it, String(st).toLowerCase(), today)).find(Boolean)
-      : llqaClassSave({ studentId: id, date: today, slot: "", attended: String(st).toLowerCase(), markOnly: true, source: "mark" });
-    if (err) llqaMarkErr(err);
+  // v93: back from leave; a student who quit gets their classes back when the slots are still free, else new times
+  const resume = (id) => {
+    const s = sts.find((x) => x.id === id);
+    if (s && s.status === "quit") {
+      llqaWinbackReturn(s);
+      setTimeout(() => {
+        const t = llqaStudentBack(id);
+        llqaToast({ kind: "info", key: "back-" + id, ttl: 15000, text: "✓ " + s.name + " is active again. " + t, actions: [{ label: "Change classes", run: () => llqaOpen("reschedule", { studentId: id }) }] });
+      }, 300);
+      return;
+    }
+    llqaResumeStudents([id]);
   };
   const oAdd = () => {
     setPf({
@@ -197,325 +166,14 @@ const StudentsMod = ({
       type: "addNew",
     });
   };
+  // v93: adding and editing go through the shared rules (people.js), the same as Sales
   const saveNew = () => {
-    if (!pf.name || !pf.parent || !pf.course) return;
-    if (pf.course === "Other (Custom)") {
-      if (!pf.customCourse || !pf.customCourse.trim()) {
-        alert("Please enter a custom course name in the text field.");
-        return;
-      }
-      pf.course = pf.customCourse.trim();
-    }
-    if (!pf.editingId) {
-      const nLower = pf.name.trim().toLowerCase();
-      const parentLower = (pf.parent || "").trim().toLowerCase();
-      const exact = sts.find(
-        (s) =>
-          (s.name || "").trim().toLowerCase() === nLower &&
-          (s.parent || "").trim().toLowerCase() === parentLower,
-      );
-      const nameOnly = sts.find(
-        (s) => (s.name || "").trim().toLowerCase() === nLower,
-      );
-      if (exact) {
-        alert(
-          '⚠ This student already exists.\n\n"' +
-            pf.name +
-            '" with parent/lead "' +
-            pf.parent +
-            '" is already in the system.\n\nIf this is a different person, please update the parent/lead name to distinguish them.',
-        );
-        return;
-      }
-      if (nameOnly) {
-        if (
-          !confirm(
-            '⚠ A student with the name "' +
-              pf.name +
-              '" already exists (parent: ' +
-              nameOnly.parent +
-              ", teacher: " +
-              nameOnly.teacher +
-              ").\n\nClick OK to save anyway (different person with same name), or Cancel to go back.",
-          )
-        )
-          return;
-      }
-    }
-    if (pf.editingId) {
-      const oldStu = sts.find((s) => s.id === pf.editingId);
-      const oldName = (oldStu && oldStu.name) || "";
-      const oldParent = (oldStu && oldStu.parent) || "";
-      setSts(
-        sts.map((s) =>
-          s.id === pf.editingId
-            ? {
-                ...s,
-                name: pf.name,
-                age: parseInt(pf.age) || 0,
-                gender: pf.gender || s.gender,
-                parent: pf.parent,
-                family: pf.family !== undefined ? pf.family : s.family || "",
-                country: pf.country || "USA",
-                state: pf.state || "",
-                course: pf.course,
-                teacher: pf.teacher || "Unassigned",
-                fee: pf.fee || s.fee || "trial",
-                time: pf.time || "",
-                dor: pf.dor,
-                phone: pf.phone || s.phone,
-                email: pf.email || s.email,
-                hoursPerWeek: pf.hoursPerWeek || s.hoursPerWeek,
-                classType: pf.classType || s.classType,
-                fee_amount: pf.fee_amount || s.fee_amount,
-                currency: pf.currency || s.currency,
-                notes: pf.notes || s.notes,
-                // v64.5: saved on Edit too
-                code: pf.code !== undefined ? pf.code : s.code || "",
-                referredBy: pf.referredBy !== undefined ? pf.referredBy : s.referredBy || "",
-                specificSubject:
-                  pf.course === "Subject"
-                    ? Array.isArray(pf.specificSubject) ? pf.specificSubject : s.specificSubject || []
-                    : [],
-                trial: llqaInTrial({ fee: pf.fee || s.fee, classType: pf.classType || s.classType }) ? "trial" : "",
-                trialStart: llqaInTrial({ fee: pf.fee || s.fee, classType: pf.classType || s.classType })
-                  ? s.trialStart || pf.trialStart || todayPK()
-                  : s.trialStart || "",
-                // v65: trial target, and trial → paid counts as a conversion
-                trialTarget: pf.trialTarget || s.trialTarget || "",
-                convertedAt:
-                  llqaInTrial(s) && (pf.fee || s.fee) === "paid" && !llqaInTrial({ fee: pf.fee || s.fee, classType: pf.classType || s.classType })
-                    ? s.convertedAt || todayPK()
-                    : s.convertedAt || "",
-                trialOutcome:
-                  llqaInTrial(s) && (pf.fee || s.fee) === "paid" && !llqaInTrial({ fee: pf.fee || s.fee, classType: pf.classType || s.classType })
-                    ? "converted"
-                    : s.trialOutcome || "",
-              }
-            : s,
-        ),
-      );
-      if (setAppTeachers && appTeachers && oldName) {
-        const nLower = oldName.trim().toLowerCase();
-        const pLower = oldParent.trim().toLowerCase();
-        const matchesOld = (cell) => {
-          if (!cell || typeof cell !== "object") return false;
-          // v64.5: a booking that carries a student id belongs to that student only
-          if (cell.sid != null && cell.sid !== "") return String(cell.sid) === String(pf.editingId);
-          const cs = (cell.s || "").trim().toLowerCase();
-          const cl = (cell.l || "").trim().toLowerCase();
-          if (cs !== nLower) return false;
-          if (pLower && cl && cl !== pLower) return false;
-          return true;
-        };
-        const updatedFields = {
-          s: pf.name,
-          a: String(parseInt(pf.age) || ""),
-          c: pf.course,
-          l: pf.parent || "",
-          country: pf.country || "USA",
-          state: pf.state || "",
-          gender: pf.gender || "Any",
-          phone: pf.phone || "",
-          family: pf.family || "",
-          sub:
-            pf.course === "Subject"
-              ? Array.isArray(pf.specificSubject) && pf.specificSubject.length
-                ? pf.specificSubject.join(", ")
-                : "Subject"
-              : "",
-        };
-        setAppTeachers(
-          appTeachers.map((t) => {
-            let baseHits = {};
-            for (const sh of ["Morning", "Evening", "Night", "Weekend"]) {
-              const baseT = (TT_DATA[sh].teachers || []).find(
-                (x) => x.name === t.name || x.code === t.code,
-              );
-              if (baseT && baseT.schedule) {
-                Object.keys(baseT.schedule).forEach((day) => {
-                  Object.keys(baseT.schedule[day] || {}).forEach((slot) => {
-                    const cell = baseT.schedule[day][slot];
-                    if (matchesOld(cell)) {
-                      if (!baseHits[day]) baseHits[day] = {};
-                      baseHits[day][slot] = {
-                        ...cell,
-                        ...updatedFields,
-                      };
-                    }
-                  });
-                });
-                break;
-              }
-            }
-            const existing = t._ttSchedule || {};
-            let changed = Object.keys(baseHits).length > 0;
-            const newSched = JSON.parse(JSON.stringify(existing));
-            Object.keys(baseHits).forEach((day) => {
-              if (!newSched[day]) newSched[day] = {};
-              Object.keys(baseHits[day]).forEach((slot) => {
-                newSched[day][slot] = baseHits[day][slot];
-              });
-            });
-            Object.keys(newSched).forEach((day) => {
-              Object.keys(newSched[day] || {}).forEach((slot) => {
-                const cell = newSched[day][slot];
-                if (matchesOld(cell)) {
-                  newSched[day][slot] = {
-                    ...cell,
-                    ...updatedFields,
-                  };
-                  changed = true;
-                }
-              });
-            });
-            return changed
-              ? {
-                  ...t,
-                  _ttSchedule: newSched,
-                }
-              : t;
-          }),
-        );
-      }
-      setModal(null);
-      return;
-    }
-    // v64: the shared Add Student form books through LLQABooking — every
-    // slot (not just the first), on the student's day, never on top of
-    // another student. Nothing is saved if any slot is taken.
-    // Never reuse an id: also count removed students (Sales Master Data) and
-    // bookings still in the Timetable. This tab doesn't receive those lists
-    // as props, so it reads the copies the app keeps in sync on this device.
-    const newId = LLQABooking.nextStudentId(
-      [sts, lsRead("students", []), lsRead("salesMasterData", [])],
-      appTeachers,
-    );
-    const isQuranCourse = pf.course !== "Subject";
-    const rowsAll = Array.isArray(pf.schedule) ? pf.schedule : [];
-    const pl = LLQABooking.plan({
-      rows: rowsAll,
-      country: pf.country,
-      state: pf.state,
-      teachers: appTeachers || [],
-      isQuran: isQuranCourse,
-      master: isQuranCourse ? (rowsAll[0] && rowsAll[0].teacher) || "" : "",
-    });
-    if (pl.problems.length) {
-      alert(
-        "Student NOT saved — please fix the class schedule first:\n\n• " +
-          pl.problems.join("\n• "),
-      );
-      return;
-    }
-    const newStudent = {
-      id: newId,
-      name: pf.name,
-      age: parseInt(pf.age) || 0,
-      gender: pf.gender || "",
-      parent: pf.parent,
-      family: pf.family || "",
-      country: pf.country || "USA",
-      state: pf.state || "",
-      course: pf.course,
-      teacher: pl.items.length ? pl.items[0].teacher : pf.teacher || "Unassigned",
-      fee: pf.fee || "trial",
-      time: pl.items.length
-        ? pl.items.map((it) => it.day + "|" + it.time).join(", ")
-        : pf.time || "",
-      dor: pf.dor,
-      addedAt: todayPK(), // v66: the day they were added to the CRM
-      teacherGender: pf.teacherGender || "", // v67: teacher the family asked for (smart matching)
-      phone: pf.phone || "",
-      email: pf.email || "",
-      hoursPerWeek: pl.items.length
-        ? String(pl.items.length * 0.5)
-        : pf.hoursPerWeek || "",
-      classType: pf.classType || "Regular",
-      fee_amount: pf.fee_amount || "",
-      currency: pf.currency || "USD",
-      status: "active",
-      page: 0,
-      qaida: 0,
-      attended: 0,
-      totalClasses: 0,
-      attendance: 100,
-      lastLesson: "",
-      lastDate: "",
-      lB: "Good",
-      lP: "Satisfactory",
-      lH: "Not Assigned",
-      lR: "N/A",
-      lT: "N/A",
-      notes: pf.notes || "",
-      code: pf.code || "",
-      specificSubject:
-        pf.course === "Subject" && Array.isArray(pf.specificSubject) ? pf.specificSubject : [],
-      trial: llqaInTrial(pf) ? "trial" : "",
-      trialStart: llqaInTrial(pf) ? pf.dor || todayPK() : "",
-      referredBy: pf.referredBy || "",
-      schedule: pl.items.map((it) => ({
-        day: it.day,
-        time: it.time,
-        teacher: it.teacher,
-        pktDay: it.pktDay,
-        pktSlot: it.slot,
-      })),
-      tz: pl.tz || "",
-      // v67: a brother or sister (same WhatsApp number or Family Group) shares the family's Parent ID
-      parentId: (() => {
-        const digits = typeof llqaPhone === "function" ? llqaPhone(pf.phone, pf.country) : "";
-        const fam = String(pf.family || "").trim().toLowerCase();
-        const sib = (sts || []).find(
-          (x) => x && x.parentId && ((digits && llqaPhone(x.phone, x.country) === digits) || (fam && String(x.family || "").trim().toLowerCase() === fam)),
-        );
-        return sib ? sib.parentId : LLQABooking.newParentId(sts);
-      })(),
-      // v65: how many trial classes before the fee (default 3)
-      trialTarget: llqaInTrial(pf) ? llqaTrialTarget(pf) : "",
-    };
-    let nextTeachers = null;
-    if (pl.items.length) {
-      if (!setAppTeachers || !appTeachers) {
-        alert("Student NOT saved — the Timetable is still loading. Please try again in a moment.");
-        return;
-      }
-      const res = LLQABooking.book(appTeachers, pl.items, {
-        ...newStudent,
-        sub: isQuranCourse ? "" : llqaSubjects(newStudent) || "Subject",
-      });
-      if (!res.ok) {
-        alert(
-          "Student NOT saved — the Timetable changed while the form was open:\n\n• " +
-            res.problems.join("\n• "),
-        );
-        return;
-      }
-      nextTeachers = res.teachers;
-    }
-    setSts([...sts, newStudent]);
-    if (nextTeachers) setAppTeachers(nextTeachers);
-    setModal(null);
-    alert(LLQABooking.bookingSummary(newStudent.name, pl.items, newStudent.parentId));
-    // v65: one click to send the welcome message (class times + Parent ID);
-    // v66: a family from before the CRM gets the Parent Portal intro instead
-    const _old = llqaExisting(newStudent);
-    llqaToast({
-      kind: "welcome",
-      key: "welcome-" + newStudent.id,
-      studentId: newStudent.id,
-      student: newStudent,
-      template: _old ? "portalIntro" : "welcome",
-      text: _old
-        ? "✓ " + newStudent.name + " added as an existing student (registered " + llqaDateYear(newStudent.dor) + "). Send the Parent Portal intro with their Parent ID?"
-        : "✓ " + newStudent.name + " added. Send the welcome message with the class times and Parent ID?",
-    });
-  };
-  const delStudent = (id) => {
-    if (confirm("Delete this student?")) setSts(sts.filter((s) => s.id !== id));
+    const res = pf.editingId ? llqaStudentEdit(pf.editingId, pf) : llqaStudentAdd(pf, {});
+    if (res.error) alert(res.error);
+    if (res.ok) setModal(null);
   };
   const oES = (s) => {
-    setPf({
+    setPf(llqaFormOpen({
       editingId: s.id,
       name: s.name || "",
       age: s.age || "",
@@ -546,7 +204,7 @@ const StudentsMod = ({
       trialStart: s.trialStart || "",
       trialTarget: s.trialTarget || "",
       convertedAt: s.convertedAt || "",
-    });
+    }));
     setModal({
       type: "addNew",
     });
@@ -988,7 +646,7 @@ const StudentsMod = ({
                         fontSize: 10,
                       },
                     },
-                    (s.teacher || "—").split(" ").slice(-2).join(" "),
+                    llqaTeacherShort(s),
                   ),
                   React.createElement(
                     "td",
@@ -1110,7 +768,7 @@ const StudentsMod = ({
                         size: 13,
                       }),
                     ),
-                    React.createElement(
+                    (office ? React.createElement(
                       "button",
                       {
                         onClick: () => oES(s),
@@ -1126,8 +784,8 @@ const StudentsMod = ({
                       React.createElement(UserCheck, {
                         size: 13,
                       }),
-                    ),
-                    React.createElement(
+                    ) : null),
+                    (office ? React.createElement(
                       "button",
                       {
                         onClick: () => oAddSibling(s),
@@ -1143,7 +801,7 @@ const StudentsMod = ({
                       React.createElement(UserPlus, {
                         size: 13,
                       }),
-                    ),
+                    ) : null),
                     React.createElement(
                       "button",
                       {
@@ -1162,7 +820,7 @@ const StudentsMod = ({
                       }),
                     ),
                     s.status === "active" &&
-                      React.createElement(
+                      (office ? React.createElement(
                         "button",
                         {
                           onClick: () => oL(s),
@@ -1178,7 +836,7 @@ const StudentsMod = ({
                         React.createElement(Coffee, {
                           size: 13,
                         }),
-                      ),
+                      ) : null),
                   ),
                 ),
               ),
@@ -1471,7 +1129,7 @@ const StudentsMod = ({
                       },
                     },
                     "Teacher: ",
-                    s.teacher,
+                    llqaTeacherText(s, ""),
                     " \xB7 ",
                     s.course,
                   ),
@@ -1552,7 +1210,7 @@ const StudentsMod = ({
                         marginTop: 4,
                       },
                     },
-                    React.createElement(
+                    (office ? React.createElement(
                       "button",
                       {
                         onClick: () => resume(s.id),
@@ -1568,8 +1226,8 @@ const StudentsMod = ({
                         },
                       },
                       "Resume",
-                    ),
-                    React.createElement(
+                    ) : null),
+                    (office ? React.createElement(
                       "button",
                       {
                         onClick: () => oQ(s),
@@ -1585,7 +1243,7 @@ const StudentsMod = ({
                         },
                       },
                       "Mark Quit",
-                    ),
+                    ) : null),
                   ),
                 ),
               ),
@@ -1735,7 +1393,7 @@ const StudentsMod = ({
                             fontSize: 10,
                           },
                         },
-                        s.teacher,
+                        llqaTeacherText(s, ""),
                       ),
                       React.createElement(
                         "td",
@@ -1764,7 +1422,7 @@ const StudentsMod = ({
                             padding: "8px",
                           },
                         },
-                        React.createElement(
+                        (office ? React.createElement(
                           "button",
                           {
                             onClick: () => resume(s.id),
@@ -1780,7 +1438,7 @@ const StudentsMod = ({
                             },
                           },
                           "Re-enroll",
-                        ),
+                        ) : null),
                       ),
                     ),
                   ),
@@ -1857,6 +1515,7 @@ const StudentsMod = ({
             React.createElement(
               "button",
               {
+                title: "Close",
                 onClick: () => setModal(null),
                 style: {
                   background: "none",
@@ -1945,145 +1604,6 @@ const StudentsMod = ({
                 icon: Coffee,
               },
               "Apply Leave",
-            ),
-          ),
-        ),
-      ),
-    modal &&
-      modal.type === "markQt" &&
-      React.createElement(
-        "div",
-        {
-          style: {
-            position: "fixed",
-            inset: 0,
-            zIndex: 1000,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            background: "rgba(0,0,0,.65)",
-            backdropFilter: "blur(4px)",
-          },
-        },
-        React.createElement(
-          "div",
-          {
-            style: {
-              background: c.bgCard,
-              backdropFilter: "blur(16px)",
-              boxShadow: c.shadow3d,
-              border: "1px solid " + c.border,
-              borderRadius: 14,
-              padding: 24,
-              width: 420,
-            },
-          },
-          React.createElement(
-            "div",
-            {
-              style: {
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                marginBottom: 14,
-              },
-            },
-            React.createElement(
-              "h3",
-              {
-                style: {
-                  color: c.text,
-                  fontSize: 16,
-                  margin: 0,
-                },
-              },
-              "Mark Quit \u2014 ",
-              modal.data.name,
-            ),
-            React.createElement(
-              "button",
-              {
-                onClick: () => setModal(null),
-                style: {
-                  background: "none",
-                  border: "none",
-                  cursor: "pointer",
-                  color: c.textSec,
-                },
-              },
-              React.createElement(X, {
-                size: 18,
-              }),
-            ),
-          ),
-          React.createElement(
-            "div",
-            {
-              style: {
-                background: c.dangerBg,
-                borderRadius: 8,
-                padding: "8px 12px",
-                marginBottom: 12,
-                color: c.danger,
-                fontSize: 11,
-              },
-            },
-            "Student will be moved to Quit. Can be re-enrolled later.",
-          ),
-          React.createElement(Inp, {
-            label: "Quit Date",
-            value: pf.qDate || "",
-            onChange: (v) =>
-              setPf({
-                ...pf,
-                qDate: v,
-              }),
-            type: "date",
-          }),
-          React.createElement(Inp, {
-            label: "Reason *",
-            value: pf.qReason || "",
-            onChange: (v) =>
-              setPf({
-                ...pf,
-                qReason: v,
-              }),
-            options: [
-              "Course completed",
-              "Not satisfied",
-              "In-person switch",
-              "Financial",
-              "Schedule conflict",
-              "No response",
-              "Other",
-            ],
-          }),
-          React.createElement(
-            "div",
-            {
-              style: {
-                display: "flex",
-                justifyContent: "flex-end",
-                gap: 8,
-                marginTop: 10,
-              },
-            },
-            React.createElement(
-              Btn,
-              {
-                variant: "outline",
-                onClick: () => setModal(null),
-              },
-              "Cancel",
-            ),
-            React.createElement(
-              Btn,
-              {
-                variant: "danger",
-                onClick: saveQt,
-                icon: UserX,
-              },
-              "Confirm Quit",
             ),
           ),
         ),

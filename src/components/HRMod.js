@@ -11,121 +11,27 @@ const HRMod = ({
   const [modal, setModal] = React.useState(null);
   const [form, setForm] = React.useState({});
 
-  const handleCVUpload = async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-
-    setForm({ isParsing: true, parsingStatus: "Uploading CV..." });
-    setModal("interview");
-
-    let cvUrl = "";
-    try {
-      if (window.firebase) {
-        const storageRef = window.firebase.storage().ref();
-        const fileRef = storageRef.child(
-          "hiring/cvs/" +
-            Date.now() +
-            "_" +
-            file.name.replace(/[^a-zA-Z0-9.]/g, ""),
-        );
-        await fileRef.put(file);
-        cvUrl = await fileRef.getDownloadURL();
-      }
-    } catch (err) {
-      console.warn(
-        "Storage upload failed, likely Firebase Storage not enabled.",
-        err,
-      );
-    }
-
-    try {
-      setForm({ isParsing: true, parsingStatus: "AI reading PDF..." });
-      if (!window.pdfjsLib) {
-        await new Promise((resolve, reject) => {
-          const script = document.createElement("script");
-          script.src =
-            "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.min.js";
-          script.onload = () => {
-            window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-              "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.worker.min.js";
-            resolve();
-          };
-          script.onerror = reject;
-          document.head.appendChild(script);
-        });
-      }
-
-      const arrayBuffer = await file.arrayBuffer();
-      const pdf = await window.pdfjsLib.getDocument({ data: arrayBuffer })
-        .promise;
-      let text = "";
-      for (let i = 1; i <= Math.min(pdf.numPages, 3); i++) {
-        const page = await pdf.getPage(i);
-        const content = await page.getTextContent();
-        text += content.items.map((item) => item.str).join(" ") + "\n";
-      }
-
-      const emailMatch = text.match(
-        /([a-zA-Z0-9._-]+@[a-zA-Z0-9._-]+\.[a-zA-Z0-9_-]+)/,
-      );
-      const phoneMatch = text.match(/(\+?\d[\d -]{8,14}\d)/);
-      const lines = text
-        .split("\n")
-        .map((l) => l.trim())
-        .filter((l) => l.length > 2);
-      let extractedName = "";
-      if (lines.length > 0) {
-        const potentialName = lines[0].replace(/[^a-zA-Z ]/g, "").trim();
-        if (potentialName.split(" ").length <= 4) {
-          extractedName = potentialName;
-        }
-      }
-
-      setForm({
-        name: extractedName,
-        email: emailMatch ? emailMatch[1] : "",
-        phone: phoneMatch ? phoneMatch[1] : "",
-        notes:
-          "Parsed from CV: " +
-          file.name +
-          "\nExtracted Email: " +
-          (emailMatch ? emailMatch[1] : "None") +
-          "\nExtracted Phone: " +
-          (phoneMatch ? phoneMatch[1] : "None"),
-        isParsing: false,
-        parsingStatus: "",
-        cvFile: cvUrl || file.name,
-        roleApplied: "Quran Teacher",
-        date: todayPK(),
-        interviewer: "",
-        score: "5",
-        decision: "Pending",
-      });
-    } catch (err) {
-      console.error(err);
-      setForm({ isParsing: false, parsingStatus: "", _err: "The CV couldn't be read — check it is a PDF, or fill in the details by hand." }); // v78
-    }
-  };
 
   const saveInterview = (e) => {
     e.preventDefault();
     if (!form.name) return setForm({ ...form, _err: "Write the candidate's name." }); // v78: in the form
+    const cur = form.id ? (hrInterviews || []).find((x) => x.id === form.id) : null;
+    if (form.id && !cur) return setForm({ ...form, _err: LLQA_GONE_TEXT });
+    const g = llqaFormNow(form, cur); // v93
     const rec = {
-      id: form.id || Date.now() + Math.floor(Math.random() * 1000),
-      name: form.name,
-      roleApplied: form.roleApplied || "Quran Teacher",
-      date: form.date || todayPK(),
-      interviewer: form.interviewer || "",
-      score: form.score || "5",
-      decision: form.decision || "Pending",
-      notes: form.notes || "",
+      id: g.id || llqaNewNum(),
+      name: g.name,
+      roleApplied: g.roleApplied || "Quran Teacher",
+      date: g.date || todayPK(),
+      interviewer: g.interviewer || "",
+      score: g.score || "5",
+      decision: g.decision || "Pending",
+      notes: g.notes || "",
     };
     if (form.id) {
-      setHrInterviews(
-        (hrInterviews || []).map((i) => (i.id === form.id ? rec : i)),
-      );
+      setHrInterviews((prev) => (prev || []).map((i) => (i.id === rec.id ? { ...i, ...rec } : i)));
     } else {
-      setHrInterviews([...(hrInterviews || []), rec]);
+      setHrInterviews((prev) => [...(prev || []), rec]);
     }
     llqaHireAdd(rec); // v78: Hired → New Hiring (once)
     setModal(null);
@@ -135,23 +41,26 @@ const HRMod = ({
   const saveHiring = (e) => {
     e.preventDefault();
     if (!form.name) return setForm({ ...form, _err: "Write the candidate's name." }); // v78: in the form
+    const cur = form.id ? (hrHiring || []).find((x) => x.id === form.id) : null;
+    if (form.id && !cur) return setForm({ ...form, _err: LLQA_GONE_TEXT });
+    const g = llqaFormNow(form, cur); // v93
     const rec = {
-      id: form.id || Date.now() + Math.floor(Math.random() * 1000),
-      name: form.name,
-      position: form.position || "Quran Teacher",
-      offerDate: form.offerDate || todayPK(),
-      joiningDate: form.joiningDate || "",
-      cnic: form.cnic || "",
-      bankDetails: form.bankDetails || "",
-      docsSubmitted: form.docsSubmitted || false,
-      stage: form.stage || "Offer Sent",
-      ...(form.interviewId != null ? { interviewId: form.interviewId } : {}), // v78: kept on an edit
-      ...(form.teacherId != null ? { teacherId: form.teacherId, joinedOn: form.joinedOn || "" } : {}),
+      id: g.id || llqaNewNum(),
+      name: g.name,
+      position: g.position || "Quran Teacher",
+      offerDate: g.offerDate || todayPK(),
+      joiningDate: g.joiningDate || "",
+      cnic: g.cnic || "",
+      bankDetails: g.bankDetails || "",
+      docsSubmitted: g.docsSubmitted || false,
+      stage: g.stage || "Offer Sent",
+      ...(g.interviewId != null ? { interviewId: g.interviewId } : {}), // v78: kept on an edit
+      ...(g.teacherId != null ? { teacherId: g.teacherId, joinedOn: g.joinedOn || "" } : {}),
     };
     if (form.id) {
-      setHrHiring((hrHiring || []).map((h) => (h.id === form.id ? rec : h)));
+      setHrHiring((prev) => (prev || []).map((h) => (h.id === rec.id ? { ...h, ...rec } : h)));
     } else {
-      setHrHiring([...(hrHiring || []), rec]);
+      setHrHiring((prev) => [...(prev || []), rec]);
     }
     if ((rec.stage === "Active" || rec.stage === "Training") && rec.teacherId == null)
       llqaToast({ kind: "info", key: "hire-" + rec.id, text: "🎓 " + rec.name + " is " + (rec.stage === "Active" ? "joining" : "in training") + " — add them to Teachers (name, CNIC, bank and joining date are filled in).", actions: [{ label: "Add as teacher", run: () => llqaTeachAddFrom(rec) }] }); // v78
@@ -413,8 +322,9 @@ const HRMod = ({
                       React.createElement(
                         "button",
                         {
+                          title: "Edit",
                           onClick: () => {
-                            setForm(i);
+                            setForm(llqaFormOpen(i));
                             setModal("interview");
                           },
                           style: {
@@ -429,6 +339,7 @@ const HRMod = ({
                       React.createElement(
                         "button",
                         {
+                          title: "Delete",
                           onClick: () => deleteInterview(i.id),
                           style: {
                             background: "none",
@@ -696,8 +607,9 @@ const HRMod = ({
                       React.createElement(
                         "button",
                         {
+                          title: "Edit",
                           onClick: () => {
-                            setForm(h);
+                            setForm(llqaFormOpen(h));
                             setModal("hiring");
                           },
                           style: {
@@ -717,6 +629,7 @@ const HRMod = ({
                       React.createElement(
                         "button",
                         {
+                          title: "Delete",
                           onClick: () => deleteHiring(h.id),
                           style: {
                             background: "none",
@@ -793,6 +706,7 @@ const HRMod = ({
           React.createElement(
             "button",
             {
+              title: "Close",
               onClick: () => setModal(null),
               style: {
                 background: "none",
@@ -868,7 +782,7 @@ const HRMod = ({
                   ),
                   React.createElement("input", {
                     type: "text",
-                    value: form.roleApplied || "Quran Teacher",
+                    value: form.roleApplied == null ? "Quran Teacher" : form.roleApplied, // v93: can be emptied and typed
                     onChange: (e) =>
                       setForm({ ...form, roleApplied: e.target.value }),
                     style: {
@@ -965,7 +879,7 @@ const HRMod = ({
                     },
                     "Score (1-10)",
                   ),
-                  React.createElement("input", {
+                  React.createElement(LLQANum, {
                     type: "number",
                     min: 1,
                     max: 10,
@@ -1086,7 +1000,7 @@ const HRMod = ({
                   ),
                   React.createElement("input", {
                     type: "text",
-                    value: form.position || "Quran Teacher",
+                    value: form.position == null ? "Quran Teacher" : form.position, // v93
                     onChange: (e) =>
                       setForm({ ...form, position: e.target.value }),
                     style: {

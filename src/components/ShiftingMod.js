@@ -7,6 +7,7 @@ const ShiftingMod = ({
   shifts: propShifts,
   setShifts: propSetShifts,
 }) => {
+  const office = llqaCanManage(); // v93: a teacher sees the moves of their students; the office makes and follows them up
   const shifts = propShifts || [];
   const setShifts = propSetShifts || (() => {});
   const [tab, setTab] = useState("list");
@@ -39,7 +40,7 @@ const ShiftingMod = ({
       );
     if (fReason !== "all")
       d = d.filter((s) =>
-        s.reason.toLowerCase().includes(fReason.toLowerCase()),
+        llqaTxt(s.reason).toLowerCase().includes(fReason.toLowerCase()),
       );
     if (fSps !== "all")
       d = d.filter((s) => (fSps === "yes" ? s.sps === "yes" || s.sps === "na" : s.sps !== "yes" && s.sps !== "na")); // v74: Not Required is done
@@ -55,7 +56,7 @@ const ShiftingMod = ({
       d = d.filter(
         (s) => (today - new Date(s.date)) / (1000 * 60 * 60 * 24) <= 365,
       );
-    return d.sort((a, b) => new Date(b.date) - new Date(a.date));
+    return d.slice().sort((a, b) => llqaTxt(b.date).localeCompare(llqaTxt(a.date)));
   }, [shifts, search, fReason, fSps, fDate]);
   const stats = useMemo(() => {
     const last30 = shifts.filter(
@@ -77,17 +78,18 @@ const ShiftingMod = ({
   const rc = useMemo(() => {
     const g = {};
     shifts.forEach((s) => {
-      const k = s.reason.includes("Resign")
+      const why = String(s.reason || "");
+      const k = why.includes("Resign")
         ? "Resignation"
-        : s.reason.includes("Terminated") || s.reason.includes("Fired")
+        : why.includes("Terminated") || why.includes("Fired")
           ? "Terminated"
-          : s.reason.includes("Leave") || s.reason.includes("sick")
+          : why.includes("Leave") || why.includes("sick")
             ? "Leave/Sick"
-            : s.reason.includes("Ramadan")
+            : why.includes("Ramadan")
               ? "Ramadan"
-              : s.reason.includes("Time")
+              : why.includes("Time")
                 ? "Time Change"
-                : s.reason.includes("Parent") || s.reason.includes("Request")
+                : why.includes("Parent") || why.includes("Request")
                   ? "Parent Req"
                   : "Other";
       g[k] = (g[k] || 0) + 1;
@@ -97,9 +99,11 @@ const ShiftingMod = ({
   const tT = useMemo(() => {
     const out = {},
       inn = {};
+    // v93: a change of time only is not a student given away and received; a move of two teachers' classes counts for each
     shifts.forEach((s) => {
-      out[s.fromT] = (out[s.fromT] || 0) + 1;
-      inn[s.toT] = (inn[s.toT] || 0) + 1;
+      const a = String(s.fromT || "").split(", ").filter(Boolean), b = String(s.toT || "").split(", ").filter(Boolean);
+      a.filter((x) => !b.includes(x)).forEach((x) => (out[x] = (out[x] || 0) + 1));
+      b.filter((x) => !a.includes(x)).forEach((x) => (inn[x] = (inn[x] || 0) + 1));
     });
     return {
       top_out: Object.entries(out)
@@ -113,7 +117,7 @@ const ShiftingMod = ({
   const monthly = useMemo(() => {
     const g = {};
     shifts.forEach((s) => {
-      const m = s.date.substring(0, 7);
+      const m = String(s.date || "").substring(0, 7);
       g[m] = (g[m] || 0) + 1;
     });
     return Object.entries(g)
@@ -127,9 +131,7 @@ const ShiftingMod = ({
   // v74: the move goes through Change classes (the booking engine); the record is written by itself with the reason
   const oNew = () => llqaOpen("shiftNew", {});
   const oEdit = (s) => {
-    setF({
-      ...s,
-    });
+    setF(llqaFormOpen(s));
     setModal({
       type: "edit",
       data: s,
@@ -155,599 +157,26 @@ const ShiftingMod = ({
       type: "bulk",
     });
   };
+  // v93: a move the CRM recorded itself says what happened in the Timetable (what was typed over it was dropped when saving)
+  const locked = modal && modal.type === "edit" && modal.data && modal.data.auto ? "The CRM recorded this move from the Timetable: the student, the teachers and the times stay as they are." : "";
   const save = () => {
     if (!f.student || !f.fromT || !f.toT) return;
-    if (modal.type === "new") {
-      setShifts([
-        {
-          ...f,
-          id: Date.now(),
-          sno: shifts.length + 1,
-          sps: f.sps === "Conveyed" ? "yes" : "no",
-        },
-        ...shifts,
-      ]);
-      if (setTeachers && teachers && f.fromTime && f.toTime) {
-        const fromT = teachers.find((t) => t.name === f.fromT);
-        const toT = teachers.find((t) => t.name === f.toT);
-        if (fromT && toT) {
-          const shiftDate = f.date ? llqaLocalDay(f.date) : new Date(); // v70: the class day is that date's weekday on every computer
-          const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-          const defaultDay = dayNames[shiftDate.getDay()];
-          const stuRec = (students || []).find(
-            (s) =>
-              (s.name || "").trim().toLowerCase() ===
-              String(f.student || "")
-                .trim()
-                .toLowerCase(),
-          );
-          const stuState = (stuRec && stuRec.state) || "";
-          const usaToPktSlot = (usaStr) => {
-            const parsed = parseUSTime(usaStr);
-            const tz = detectTZ(stuState, "") || "America/New_York";
-            if (!parsed || !tz) return null;
-            const refDate = new Date();
-            const diffMin =
-              tzOffsetMinutes("Asia/Karachi", refDate) -
-              tzOffsetMinutes(tz, refDate);
-            const totalMin = parsed.hour * 60 + parsed.minute + diffMin;
-            const wrapped = ((totalMin % 1440) + 1440) % 1440;
-            const pakH = Math.floor(wrapped / 60);
-            const pakM = Math.floor((wrapped % 60) / 30) * 30;
-            return (
-              String(pakH).padStart(2, "0") +
-              ":" +
-              String(pakM).padStart(2, "0")
-            );
-          };
-          const norm = (tm) => {
-            if (!tm) return "";
-            const s = String(tm).trim();
-            if (/^\d{2}:\d{2}$/.test(s)) return s;
-            const pkt = usaToPktSlot(s);
-            if (pkt) return pkt;
-            const m = s.match(/(\d{1,2}):?(\d{2})?\s*(AM|PM)?/i);
-            if (!m) return s;
-            let h = parseInt(m[1], 10);
-            const mn = m[2] || "00";
-            const ap = (m[3] || "").toUpperCase();
-            if (ap === "PM" && h < 12) h += 12;
-            if (ap === "AM" && h === 12) h = 0;
-            return String(h).padStart(2, "0") + ":" + mn;
-          };
-          const parsePair = (tm) => {
-            if (!tm)
-              return {
-                day: defaultDay,
-                slot: "",
-              };
-            const s = String(tm).trim();
-            if (s.indexOf("|") >= 0) {
-              const p = s.split("|");
-              return {
-                day: p[0] || defaultDay,
-                slot: norm(p[1] || ""),
-              };
-            }
-            return {
-              day: defaultDay,
-              slot: norm(s),
-            };
-          };
-          const fromPair = parsePair(f.fromTime);
-          const toPair = parsePair(f.toTime);
-          const fromDay = fromPair.day;
-          const fromSlot = fromPair.slot;
-          const toDay = toPair.day;
-          const toSlot = toPair.slot;
-          let existingCell = null;
-          {
-            const sch = fromT._ttSchedule || {};
-            const cellOv = (sch[fromDay] || {})[fromSlot];
-            if (cellOv && typeof cellOv === "object") existingCell = cellOv;
-            else {
-              for (const sh of ["Morning", "Evening", "Night", "Weekend"]) {
-                const baseT = (TT_DATA[sh].teachers || []).find(
-                  (x) => x.name === fromT.name || x.code === fromT.code,
-                );
-                if (baseT && baseT.schedule) {
-                  const c2 = (baseT.schedule[fromDay] || {})[fromSlot];
-                  if (c2 && typeof c2 === "object") {
-                    existingCell = c2;
-                    break;
-                  }
-                }
-              }
-            }
-          }
-          const carried = existingCell
-            ? {
-                a: existingCell.a || "",
-                c: existingCell.c || "Quran",
-                country: existingCell.country || "USA",
-                state: existingCell.state || "",
-                gender: existingCell.gender || "Any",
-                phone: existingCell.phone || "",
-                family: existingCell.family || "",
-                t: existingCell.t || "",
-                f: existingCell.f || [],
-              }
-            : {
-                a: stuRec ? String(stuRec.age || "") : "",
-                c: (stuRec && stuRec.course) || "Quran",
-                country: (stuRec && stuRec.country) || "USA",
-                state: stuState,
-                gender: (stuRec && stuRec.gender) || "Any",
-                phone: (stuRec && stuRec.phone) || "",
-                family: (stuRec && stuRec.family) || "",
-                t: "",
-                f: [],
-              };
-          const newBooking = {
-            s: f.student,
-            a: carried.a,
-            c: carried.c,
-            l: f.toLead || f.lead || (stuRec && stuRec.parent) || "",
-            t: carried.t,
-            country: carried.country,
-            state: carried.state,
-            gender: carried.gender,
-            phone: carried.phone,
-            family: carried.family,
-            f: carried.f,
-          };
-          setTeachers(
-            teachers.map((t) => {
-              if (t.id === fromT.id) {
-                const sch = t._ttSchedule
-                  ? JSON.parse(JSON.stringify(t._ttSchedule))
-                  : {};
-                if (!sch[fromDay]) sch[fromDay] = {};
-                sch[fromDay][fromSlot] = "F";
-                return {
-                  ...t,
-                  _ttSchedule: sch,
-                };
-              }
-              if (t.id === toT.id) {
-                const sch = t._ttSchedule
-                  ? JSON.parse(JSON.stringify(t._ttSchedule))
-                  : {};
-                if (!sch[toDay]) sch[toDay] = {};
-                sch[toDay][toSlot] = newBooking;
-                return {
-                  ...t,
-                  _ttSchedule: sch,
-                };
-              }
-              return t;
-            }),
-          );
-          if (stuRec && setStudents) {
-            const pktToUSA = (pktSlot, state) => {
-              const m = String(pktSlot || "").match(/^(\d{2}):(\d{2})$/);
-              if (!m) return "";
-              const pH = parseInt(m[1], 10),
-                pM = parseInt(m[2], 10);
-              const tz = detectTZ(state || "", "") || "America/New_York";
-              const refDate = new Date();
-              const diffMin =
-                tzOffsetMinutes("Asia/Karachi", refDate) -
-                tzOffsetMinutes(tz, refDate);
-              const totalMin = pH * 60 + pM - diffMin;
-              const wrapped = ((totalMin % 1440) + 1440) % 1440;
-              const uH = Math.floor(wrapped / 60),
-                uM = wrapped % 60;
-              const period = uH >= 12 ? "PM" : "AM";
-              let dh = uH % 12;
-              if (dh === 0) dh = 12;
-              return (
-                String(dh).padStart(2, "0") +
-                String(uM).padStart(2, "0") +
-                " " +
-                period
-              );
-            };
-            const newUsaTime = pktToUSA(toSlot, stuState);
-            const newTimeField = newUsaTime
-              ? toDay + "|" + newUsaTime
-              : toDay + "|" + toSlot;
-            setStudents(
-              students.map((s) =>
-                s.id === stuRec.id
-                  ? {
-                      ...s,
-                      teacher: f.toT,
-                      time: newTimeField,
-                    }
-                  : s,
-              ),
-            );
-          }
-        }
-      }
-    } else {
-      const old = modal.data;
-      const bookingChanged = false && // v74: classes are moved with Change classes; this edits the record only
-        old &&
-        (old.fromT !== f.fromT ||
-          old.toT !== f.toT ||
-          old.fromTime !== f.fromTime ||
-          old.toTime !== f.toTime ||
-          old.student !== f.student);
-      if (
-        bookingChanged &&
-        old.fromT &&
-        old.toT &&
-        old.fromTime &&
-        old.toTime &&
-        setTeachers &&
-        teachers
-      ) {
-        const oldFromT = (teachers || []).find((t) => t.name === old.fromT);
-        const oldToT = (teachers || []).find((t) => t.name === old.toT);
-        const stuRec = (students || []).find(
-          (s) =>
-            (s.name || "").trim().toLowerCase() ===
-            String(old.student || "")
-              .trim()
-              .toLowerCase(),
-        );
-        const stuState = (stuRec && stuRec.state) || "";
-        const shiftDate = old.date ? llqaLocalDay(old.date) : new Date(); // v70
-        const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-        const defaultDay = dayNames[shiftDate.getDay()];
-        const usaToPktSlot = (usaStr) => {
-          const parsed = parseUSTime(usaStr);
-          const tz = detectTZ(stuState, "") || "America/New_York";
-          if (!parsed || !tz) return null;
-          const refDate = new Date();
-          const diffMin =
-            tzOffsetMinutes("Asia/Karachi", refDate) -
-            tzOffsetMinutes(tz, refDate);
-          const totalMin = parsed.hour * 60 + parsed.minute + diffMin;
-          const wrapped = ((totalMin % 1440) + 1440) % 1440;
-          const pakH = Math.floor(wrapped / 60);
-          const pakM = Math.floor((wrapped % 60) / 30) * 30;
-          return (
-            String(pakH).padStart(2, "0") + ":" + String(pakM).padStart(2, "0")
-          );
-        };
-        const norm = (tm) => {
-          if (!tm) return "";
-          const s = String(tm).trim();
-          if (/^\d{2}:\d{2}$/.test(s)) return s;
-          const pkt = usaToPktSlot(s);
-          if (pkt) return pkt;
-          const m = s.match(/(\d{1,2}):?(\d{2})?\s*(AM|PM)?/i);
-          if (!m) return s;
-          let h = parseInt(m[1], 10);
-          const mn = m[2] || "00";
-          const ap = (m[3] || "").toUpperCase();
-          if (ap === "PM" && h < 12) h += 12;
-          if (ap === "AM" && h === 12) h = 0;
-          return String(h).padStart(2, "0") + ":" + mn;
-        };
-        const parsePair = (tm) => {
-          if (!tm)
-            return {
-              day: defaultDay,
-              slot: "",
-            };
-          const s = String(tm).trim();
-          if (s.indexOf("|") >= 0) {
-            const p = s.split("|");
-            return {
-              day: p[0] || defaultDay,
-              slot: norm(p[1] || ""),
-            };
-          }
-          return {
-            day: defaultDay,
-            slot: norm(s),
-          };
-        };
-        const oldFromPair = parsePair(old.fromTime);
-        const oldToPair = parsePair(old.toTime);
-        const newFromT = (teachers || []).find((t) => t.name === f.fromT);
-        const newToT = (teachers || []).find((t) => t.name === f.toT);
-        if (!newFromT || !newToT) {
-          alert("Cannot save edit: From/To teacher invalid.");
-          return;
-        }
-        const newStuRec = (students || []).find(
-          (s) =>
-            (s.name || "").trim().toLowerCase() ===
-            String(f.student || "")
-              .trim()
-              .toLowerCase(),
-        );
-        const newStuState = (newStuRec && newStuRec.state) || "";
-        const newShiftDate = f.date ? llqaLocalDay(f.date) : new Date(); // v70
-        const newDefaultDay = dayNames[newShiftDate.getDay()];
-        const newParsePair = (tm) => {
-          if (!tm)
-            return {
-              day: newDefaultDay,
-              slot: "",
-            };
-          const s = String(tm).trim();
-          if (s.indexOf("|") >= 0) {
-            const p = s.split("|");
-            return {
-              day: p[0] || newDefaultDay,
-              slot: norm(p[1] || ""),
-            };
-          }
-          return {
-            day: newDefaultDay,
-            slot: norm(s),
-          };
-        };
-        const newFromPair = newParsePair(f.fromTime);
-        const newToPair = newParsePair(f.toTime);
-        let movedCell = null;
-        if (oldToT) {
-          const sch = oldToT._ttSchedule || {};
-          const cellOv = (sch[oldToPair.day] || {})[oldToPair.slot];
-          if (cellOv && typeof cellOv === "object") movedCell = cellOv;
-        }
-        const restoreCell = movedCell
-          ? {
-              ...movedCell,
-            }
-          : null;
-        const newBooking = movedCell
-          ? {
-              ...movedCell,
-              s: f.student,
-              l: f.toLead || movedCell.l || "",
-            }
-          : {
-              s: f.student,
-              a: newStuRec ? String(newStuRec.age || "") : "",
-              c: (newStuRec && newStuRec.course) || "Quran",
-              l: f.toLead || (newStuRec && newStuRec.parent) || "",
-              t: "",
-              country: (newStuRec && newStuRec.country) || "USA",
-              state: newStuState,
-              gender: (newStuRec && newStuRec.gender) || "Any",
-              phone: (newStuRec && newStuRec.phone) || "",
-              family: (newStuRec && newStuRec.family) || "",
-              f: [],
-            };
-        setTeachers(
-          teachers.map((t) => {
-            let result = t;
-            if (oldToT && t.id === oldToT.id) {
-              const sch = t._ttSchedule
-                ? JSON.parse(JSON.stringify(t._ttSchedule))
-                : {};
-              if (!sch[oldToPair.day]) sch[oldToPair.day] = {};
-              sch[oldToPair.day][oldToPair.slot] = "F";
-              result = {
-                ...result,
-                _ttSchedule: sch,
-              };
-            }
-            if (oldFromT && t.id === oldFromT.id && restoreCell) {
-              const sch = result._ttSchedule
-                ? JSON.parse(JSON.stringify(result._ttSchedule))
-                : {};
-              if (!sch[oldFromPair.day]) sch[oldFromPair.day] = {};
-              sch[oldFromPair.day][oldFromPair.slot] = restoreCell;
-              result = {
-                ...result,
-                _ttSchedule: sch,
-              };
-            }
-            if (t.id === newFromT.id) {
-              const sch = result._ttSchedule
-                ? JSON.parse(JSON.stringify(result._ttSchedule))
-                : {};
-              if (!sch[newFromPair.day]) sch[newFromPair.day] = {};
-              sch[newFromPair.day][newFromPair.slot] = "F";
-              result = {
-                ...result,
-                _ttSchedule: sch,
-              };
-            }
-            if (t.id === newToT.id) {
-              const sch = result._ttSchedule
-                ? JSON.parse(JSON.stringify(result._ttSchedule))
-                : {};
-              if (!sch[newToPair.day]) sch[newToPair.day] = {};
-              sch[newToPair.day][newToPair.slot] = newBooking;
-              result = {
-                ...result,
-                _ttSchedule: sch,
-              };
-            }
-            return result;
-          }),
-        );
-        if (newStuRec && setStudents) {
-          setStudents(
-            students.map((s) =>
-              s.id === newStuRec.id
-                ? {
-                    ...s,
-                    teacher: f.toT,
-                  }
-                : s,
-            ),
-          );
-        }
-      }
-      setShifts(
-        shifts.map((s) =>
-          s.id === modal.data.id
-            ? {
-                ...s,
-                ...f,
-                ...(s.auto ? { student: s.student, fromT: s.fromT, toT: s.toT, fromTime: s.fromTime, toTime: s.toTime } : {}),
-                sps: f.sps === "Conveyed" ? "yes" : f.sps === "Not Required" ? "na" : "no",
-              }
-            : s,
-        ),
-      );
-    }
+    // v74: classes are moved with Change classes and Move students; this window edits the record only. (v93: the code from
+    // before that, which moved classes by the student's name, is gone.)
+    // v93: only what was changed; a handover already conveyed stays conveyed (any edit put it back to "Pending")
+    const sps = (v) => (v === "Conveyed" || v === "yes" ? "yes" : v === "Not Required" || v === "na" ? "na" : "no");
+    if (!shifts.some((s) => s.id === modal.data.id)) return alert(LLQA_GONE_TEXT);
+    setShifts((prev) =>
+      (prev || []).map((s) => {
+        if (s.id !== modal.data.id) return s;
+        const g = llqaFormNow(f, s);
+        return { ...s, ...g, ...(s.auto ? { student: s.student, fromT: s.fromT, toT: s.toT, fromTime: s.fromTime, toTime: s.toTime } : {}), sps: sps(g.sps) };
+      }),
+    );
     setModal(null);
   };
   const del = () => {
-    const rec = modal.data;
-    if (rec && rec.revertTimetable === true && rec.fromT && rec.toT && rec.fromTime && rec.toTime) { // v74: deleting a record never moves classes
-      const fromT = (teachers || []).find((t) => t.name === rec.fromT);
-      const toT = (teachers || []).find((t) => t.name === rec.toT);
-      if (fromT && toT) {
-        const stuRec = (students || []).find(
-          (s) =>
-            (s.name || "").trim().toLowerCase() ===
-            String(rec.student || "")
-              .trim()
-              .toLowerCase(),
-        );
-        const stuState = (stuRec && stuRec.state) || "";
-        const shiftDate = rec.date ? llqaLocalDay(rec.date) : new Date(); // v70
-        const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-        const defaultDay = dayNames[shiftDate.getDay()];
-        const usaToPktSlot = (usaStr) => {
-          const parsed = parseUSTime(usaStr);
-          const tz = detectTZ(stuState, "") || "America/New_York";
-          if (!parsed || !tz) return null;
-          const refDate = new Date();
-          const diffMin =
-            tzOffsetMinutes("Asia/Karachi", refDate) -
-            tzOffsetMinutes(tz, refDate);
-          const totalMin = parsed.hour * 60 + parsed.minute + diffMin;
-          const wrapped = ((totalMin % 1440) + 1440) % 1440;
-          const pakH = Math.floor(wrapped / 60);
-          const pakM = Math.floor((wrapped % 60) / 30) * 30;
-          return (
-            String(pakH).padStart(2, "0") + ":" + String(pakM).padStart(2, "0")
-          );
-        };
-        const norm = (tm) => {
-          if (!tm) return "";
-          const s = String(tm).trim();
-          if (/^\d{2}:\d{2}$/.test(s)) return s;
-          const pkt = usaToPktSlot(s);
-          if (pkt) return pkt;
-          const m = s.match(/(\d{1,2}):?(\d{2})?\s*(AM|PM)?/i);
-          if (!m) return s;
-          let h = parseInt(m[1], 10);
-          const mn = m[2] || "00";
-          const ap = (m[3] || "").toUpperCase();
-          if (ap === "PM" && h < 12) h += 12;
-          if (ap === "AM" && h === 12) h = 0;
-          return String(h).padStart(2, "0") + ":" + mn;
-        };
-        const parsePair = (tm) => {
-          if (!tm)
-            return {
-              day: defaultDay,
-              slot: "",
-            };
-          const s = String(tm).trim();
-          if (s.indexOf("|") >= 0) {
-            const p = s.split("|");
-            return {
-              day: p[0] || defaultDay,
-              slot: norm(p[1] || ""),
-            };
-          }
-          return {
-            day: defaultDay,
-            slot: norm(s),
-          };
-        };
-        const fromPair = parsePair(rec.fromTime);
-        const toPair = parsePair(rec.toTime);
-        if (
-          !confirm(
-            "Delete this shift record AND reverse the booking move?\n\nThis will:\n\u2022 Free " +
-              rec.toT +
-              "\u0027s " +
-              toPair.day +
-              " " +
-              toPair.slot +
-              " slot\n\u2022 Restore " +
-              rec.student +
-              " to " +
-              rec.fromT +
-              "\u0027s " +
-              fromPair.day +
-              " " +
-              fromPair.slot +
-              " slot",
-          )
-        )
-          return;
-        let movedCell = null;
-        {
-          const sch = toT._ttSchedule || {};
-          const cellOv = (sch[toPair.day] || {})[toPair.slot];
-          if (cellOv && typeof cellOv === "object") movedCell = cellOv;
-        }
-        const restoreCell = movedCell
-          ? {
-              ...movedCell,
-              l: rec.fromLead || (stuRec && stuRec.parent) || movedCell.l || "",
-            }
-          : {
-              s: rec.student,
-              a: stuRec ? String(stuRec.age || "") : "",
-              c: (stuRec && stuRec.course) || "Quran",
-              l: rec.fromLead || (stuRec && stuRec.parent) || "",
-              t: "",
-              country: (stuRec && stuRec.country) || "USA",
-              state: stuState,
-              gender: (stuRec && stuRec.gender) || "Any",
-              phone: (stuRec && stuRec.phone) || "",
-              family: (stuRec && stuRec.family) || "",
-              f: [],
-            };
-        setTeachers(
-          teachers.map((t) => {
-            if (t.id === toT.id) {
-              const sch = t._ttSchedule
-                ? JSON.parse(JSON.stringify(t._ttSchedule))
-                : {};
-              if (!sch[toPair.day]) sch[toPair.day] = {};
-              sch[toPair.day][toPair.slot] = "F";
-              return {
-                ...t,
-                _ttSchedule: sch,
-              };
-            }
-            if (t.id === fromT.id) {
-              const sch = t._ttSchedule
-                ? JSON.parse(JSON.stringify(t._ttSchedule))
-                : {};
-              if (!sch[fromPair.day]) sch[fromPair.day] = {};
-              sch[fromPair.day][fromPair.slot] = restoreCell;
-              return {
-                ...t,
-                _ttSchedule: sch,
-              };
-            }
-            return t;
-          }),
-        );
-        if (stuRec && setStudents) {
-          setStudents(
-            students.map((s) =>
-              s.id === stuRec.id
-                ? {
-                    ...s,
-                    teacher: rec.fromT,
-                  }
-                : s,
-            ),
-          );
-        }
-      }
-    }
+    // v74: deleting a record never moves classes
     setShifts(shifts.filter((s) => s.id !== modal.data.id));
     setModal(null);
   };
@@ -773,14 +202,14 @@ const ShiftingMod = ({
           : s,
       ),
     );
-  const rColor = (r) =>
-    r.includes("Resign") || r.includes("Terminated") || r.includes("Fired")
+  const rColor = (why) =>
+    llqaTxt(why).includes("Resign") || llqaTxt(why).includes("Terminated") || llqaTxt(why).includes("Fired")
       ? "danger"
-      : r.includes("Ramadan")
+      : llqaTxt(why).includes("Ramadan")
         ? "purple"
-        : r.includes("Leave") || r.includes("sick")
+        : llqaTxt(why).includes("Leave") || llqaTxt(why).includes("sick")
           ? "warn"
-          : r.includes("Parent") || r.includes("Request")
+          : llqaTxt(why).includes("Parent") || llqaTxt(why).includes("Request")
             ? "accent"
             : "cyan";
   return React.createElement(
@@ -822,15 +251,15 @@ const ShiftingMod = ({
             gap: 8,
           },
         },
-        React.createElement(
+        (office ? React.createElement(
           Btn,
           {
             icon: Plus,
             onClick: oNew,
           },
           "New Shift",
-        ),
-        React.createElement(
+        ) : null),
+        (office ? React.createElement(
           Btn,
           {
             variant: "outline",
@@ -838,7 +267,7 @@ const ShiftingMod = ({
             onClick: oBulk,
           },
           "Bulk Shift",
-        ),
+        ) : null),
       ),
     ),
     React.createElement(
@@ -1294,9 +723,9 @@ const ShiftingMod = ({
                     },
                     React.createElement(Badge, {
                       text:
-                        s.reason.length > 20
+                        llqaTxt(s.reason).length > 20
                           ? s.reason.substring(0, 18) + ".."
-                          : s.reason,
+                          : llqaTxt(s.reason),
                       color: rColor(s.reason),
                     }),
                   ),
@@ -1312,7 +741,7 @@ const ShiftingMod = ({
                           text: "Conveyed",
                           color: "success",
                         })
-                      : React.createElement(
+                      : (office ? React.createElement(
                           "button",
                           {
                             onClick: () => markSps(s.id),
@@ -1328,7 +757,7 @@ const ShiftingMod = ({
                             },
                           },
                           "Mark Done",
-                        ),
+                        ) : null),
                   ),
                   React.createElement(
                     "td",
@@ -1373,6 +802,7 @@ const ShiftingMod = ({
                     React.createElement(
                       "button",
                       {
+                        title: "View",
                         onClick: () => oView(s),
                         style: {
                           background: "none",
@@ -1386,9 +816,10 @@ const ShiftingMod = ({
                         size: 13,
                       }),
                     ),
-                    React.createElement(
+                    (office ? React.createElement(
                       "button",
                       {
+                        title: "Edit",
                         onClick: () => oEdit(s),
                         style: {
                           background: "none",
@@ -1401,10 +832,11 @@ const ShiftingMod = ({
                       React.createElement(Edit2, {
                         size: 13,
                       }),
-                    ),
-                    React.createElement(
+                    ) : null),
+                    (office ? React.createElement(
                       "button",
                       {
+                        title: "Delete",
                         onClick: () => oDel(s),
                         style: {
                           background: "none",
@@ -1417,7 +849,7 @@ const ShiftingMod = ({
                       React.createElement(Trash2, {
                         size: 13,
                       }),
-                    ),
+                    ) : null),
                   ),
                 ),
               ),
@@ -1903,7 +1335,7 @@ const ShiftingMod = ({
                       s.toT,
                     ),
                   ),
-                  React.createElement(
+                  (office ? React.createElement(
                     "button",
                     {
                       onClick: () => markSps(s.id),
@@ -1920,7 +1352,7 @@ const ShiftingMod = ({
                       },
                     },
                     "Mark SPS Conveyed",
-                  ),
+                  ) : null),
                 ),
               ),
           ),
@@ -2063,7 +1495,7 @@ const ShiftingMod = ({
                               gap: 3,
                             },
                           },
-                          React.createElement(
+                          (office ? React.createElement(
                             "button",
                             {
                               onClick: () => markFb(s.id, "Satisfied"),
@@ -2079,8 +1511,8 @@ const ShiftingMod = ({
                               },
                             },
                             "Satisfied",
-                          ),
-                          React.createElement(
+                          ) : null),
+                          (office ? React.createElement(
                             "button",
                             {
                               onClick: () => markFb(s.id, "Not Satisfied"),
@@ -2096,8 +1528,8 @@ const ShiftingMod = ({
                               },
                             },
                             "Not Satisfied",
-                          ),
-                          React.createElement(
+                          ) : null),
+                          (office ? React.createElement(
                             "button",
                             {
                               onClick: () => markFb(s.id, "On Hold"),
@@ -2113,7 +1545,7 @@ const ShiftingMod = ({
                               },
                             },
                             "On Hold",
-                          ),
+                          ) : null),
                         ),
                       ),
                     ),
@@ -2315,9 +1747,9 @@ const ShiftingMod = ({
                   },
                   React.createElement(Badge, {
                     text:
-                      s.reason.length > 25
+                      llqaTxt(s.reason).length > 25
                         ? s.reason.substring(0, 23) + ".."
-                        : s.reason,
+                        : llqaTxt(s.reason),
                     color: rColor(s.reason),
                   }),
                   s.sps === "yes" &&
@@ -2397,6 +1829,7 @@ const ShiftingMod = ({
             React.createElement(
               "button",
               {
+                title: "Close",
                 onClick: () => setModal(null),
                 style: {
                   background: "none",
@@ -2422,7 +1855,7 @@ const ShiftingMod = ({
                 fontSize: 11,
               },
             },
-            "Record a class transfer from one teacher to another. Both teachers and time slots required.",
+            locked ? locked + " Use “Change classes” to move classes." : "Record a class transfer from one teacher to another. Both teachers and time slots required.",
           ),
           React.createElement(
             "div",
@@ -2480,6 +1913,8 @@ const ShiftingMod = ({
             ),
             React.createElement("input", {
               list: "stuShiftOptions",
+              disabled: !!locked,
+              title: locked || undefined,
               value: f.student || "",
               onChange: (e) => {
                 const v = e.target.value;
@@ -2592,6 +2027,8 @@ const ShiftingMod = ({
               React.createElement(
                 NativeSelectWrapper,
                 {
+                  disabled: !!locked,
+                  title: locked,
                   value: f.fromT || "",
                   onChange: (e) => {
                     const v = e.target.value;
@@ -2650,6 +2087,7 @@ const ShiftingMod = ({
             ),
             React.createElement(Inp, {
               label: "Current Time",
+              disabled: locked,
               value: f.fromTime || "",
               onChange: (v) =>
                 setF({
@@ -2718,6 +2156,8 @@ const ShiftingMod = ({
               React.createElement(
                 NativeSelectWrapper,
                 {
+                  disabled: !!locked,
+                  title: locked,
                   value: f.toT || "",
                   onChange: (e) => {
                     const v = e.target.value;
@@ -2776,6 +2216,7 @@ const ShiftingMod = ({
               ),
             ),
             (() => {
+              if (locked) return React.createElement(Inp, { label: "New Time", value: f.toTime || "", onChange: () => {}, disabled: locked });
               if (!f.toT)
                 return React.createElement(Inp, {
                   label: "New Time",
@@ -2799,42 +2240,8 @@ const ShiftingMod = ({
                     }),
                   placeholder: "e.g. 0430 PM",
                 });
-              let tShift = toTeacher.shift || "Night";
-              let baseSched = null;
-              for (const sh of ["Morning", "Evening", "Night", "Weekend"]) {
-                const found = (TT_DATA[sh].teachers || []).find(
-                  (x) => x.name === toTeacher.name || x.code === toTeacher.code,
-                );
-                if (found) {
-                  tShift = sh;
-                  baseSched = found.schedule || {};
-                  break;
-                }
-              }
-              const shiftSlots = (TT_DATA[tShift] || {}).slots || [];
-              const daysForShift =
-                tShift === "Weekend"
-                  ? ["Sat", "Sun"]
-                  : ["Mon", "Tue", "Wed", "Thu", "Fri"];
-              const overlay = toTeacher._ttSchedule || null;
-              const allFreeOpts = [];
-              daysForShift.forEach((day) => {
-                shiftSlots.forEach((pktSlot) => {
-                  const baseVal = baseSched
-                    ? (baseSched[day] || {})[pktSlot]
-                    : undefined;
-                  const ovrVal = overlay
-                    ? (overlay[day] || {})[pktSlot]
-                    : undefined;
-                  const effective = ovrVal !== undefined ? ovrVal : baseVal;
-                  if (!effective || effective === "F") {
-                    allFreeOpts.push({
-                      value: day + "|" + pktSlot,
-                      label: day + " \u00B7 " + to12h(pktSlot) + " PKT",
-                    });
-                  }
-                });
-              });
+              // v93: every shift the teacher works (a teacher on two shifts had "no free slots")
+              const allFreeOpts = LLQABooking.freeSlots(toTeacher).map((x) => ({ value: x.day + "|" + x.slot, label: x.day + " \u00B7 " + to12h(x.slot) + " PKT" }));
               if (allFreeOpts.length === 0) {
                 return React.createElement(
                   "div",
@@ -3075,6 +2482,7 @@ const ShiftingMod = ({
             React.createElement(
               "button",
               {
+                title: "Close",
                 onClick: () => setModal(null),
                 style: {
                   background: "none",
@@ -3454,7 +2862,7 @@ const ShiftingMod = ({
               },
               "Close",
             ),
-            React.createElement(
+            (office ? React.createElement(
               Btn,
               {
                 onClick: () => {
@@ -3465,7 +2873,7 @@ const ShiftingMod = ({
                 icon: Edit2,
               },
               "Edit",
-            ),
+            ) : null),
           ),
         ),
       ),
@@ -3582,67 +2990,11 @@ const ShiftingMod = ({
     modal &&
       modal.type === "bulk" &&
       (() => {
-        const fromBookings = (() => {
-          if (!f.bulkFromT) return [];
-          const t = (teachers || []).find((x) => x.name === f.bulkFromT);
-          if (!t) return [];
-          let tShift = t.shift || "Night";
-          let baseSched = null;
-          for (const sh of ["Morning", "Evening", "Night", "Weekend"]) {
-            const found = (TT_DATA[sh].teachers || []).find(
-              (x) => x.name === t.name || x.code === t.code,
-            );
-            if (found) {
-              tShift = sh;
-              baseSched = found.schedule || {};
-              break;
-            }
-          }
-          const slots = (TT_DATA[tShift] || {}).slots || [];
-          const days =
-            tShift === "Weekend"
-              ? ["Sat", "Sun"]
-              : ["Mon", "Tue", "Wed", "Thu", "Fri"];
-          const overlay = t._ttSchedule || null;
-          const out = [];
-          days.forEach((day) => {
-            slots.forEach((slot) => {
-              const baseVal = baseSched
-                ? (baseSched[day] || {})[slot]
-                : undefined;
-              const ovrVal = overlay ? (overlay[day] || {})[slot] : undefined;
-              const effective = ovrVal !== undefined ? ovrVal : baseVal;
-              if (effective && typeof effective === "object" && effective.s) {
-                out.push({
-                  day: day,
-                  slot: slot,
-                  cell: effective,
-                });
-              }
-            });
-          });
-          return out;
-        })();
-        const checkConflict = (toTeacher, day, slot) => {
-          if (!toTeacher) return false;
-          let tShift = toTeacher.shift || "Night";
-          let baseSched = null;
-          for (const sh of ["Morning", "Evening", "Night", "Weekend"]) {
-            const found = (TT_DATA[sh].teachers || []).find(
-              (x) => x.name === toTeacher.name || x.code === toTeacher.code,
-            );
-            if (found) {
-              tShift = sh;
-              baseSched = found.schedule || {};
-              break;
-            }
-          }
-          const overlay = toTeacher._ttSchedule || null;
-          const baseVal = baseSched ? (baseSched[day] || {})[slot] : undefined;
-          const ovrVal = overlay ? (overlay[day] || {})[slot] : undefined;
-          const effective = ovrVal !== undefined ? ovrVal : baseVal;
-          return effective && typeof effective === "object" && effective.s;
-        };
+        // v93: what the move will do, from the booking engine: every shift, student by student (see llqaBulkPlan)
+        const plan = llqaCached("bulk:" + f.bulkFromT + ">" + f.bulkToT, [teachers, LLQAApp.ctx.students], () => llqaBulkPlan(f.bulkFromT, f.bulkToT));
+        const staying = new Map(plan.failed.map((x) => [String(x.s.id), x.why]));
+        const fromBookings = f.bulkFromT ? plan.cells : [];
+        const going = fromBookings.filter((b) => b.stu && !staying.has(String(b.stu.id))).length;
         // v74: through the booking engine — each student's classes go to the new teacher at the family's same times,
         // nothing is overwritten; a class the new teacher can't take is listed; every move is recorded with the reason
         const doBulkShift = () => {
@@ -3709,6 +3061,7 @@ const ShiftingMod = ({
               React.createElement(
                 "button",
                 {
+                  title: "Close",
                   onClick: () => setModal(null),
                   style: {
                     background: "none",
@@ -3735,7 +3088,7 @@ const ShiftingMod = ({
                   lineHeight: 1.5,
                 },
               },
-              "Use when a teacher resigns or leaves. ALL their booked classes will transfer to the new teacher in one operation. Slot conflicts will be skipped and reported.",
+              "Use when a teacher resigns or leaves. ALL their booked classes will transfer to the new teacher in one operation. A student the new teacher can't take at the same times stays where they are; the list below says why.",
             ),
             React.createElement(
               "div",
@@ -3795,8 +3148,8 @@ const ShiftingMod = ({
                   ),
                   (teachers || []) // v78: a teacher who left with classes still booked is here too
                     .map((t) => {
-                      const cf = computeFree(t);
-                      const booked = cf.total - cf.free;
+                      let booked = 0; // v93: counted in the Timetable (a teacher who left counts no slots: they were missing here)
+                      LLQABooking.eachBooked([t], () => booked++);
                       if (booked === 0) return null;
                       return React.createElement(
                         "option",
@@ -3912,7 +3265,7 @@ const ShiftingMod = ({
                       marginBottom: 6,
                     },
                   },
-                  "Classes to transfer (" + fromBookings.length + ")",
+                  "Classes to transfer (" + going + (going < fromBookings.length ? " of " + fromBookings.length : "") + ")",
                   fromBookings.length === 0
                     ? React.createElement(
                         "span",
@@ -3969,12 +3322,7 @@ const ShiftingMod = ({
                       "tbody",
                       null,
                       fromBookings.map((b, i) => {
-                        const toTe = (teachers || []).find(
-                          (x) => x.name === f.bulkToT,
-                        );
-                        const conflict = toTe
-                          ? checkConflict(toTe, b.day, b.slot)
-                          : false;
+                        const why = !b.stu ? "a name only, not a student in Students: move it by hand" : staying.get(String(b.stu.id)) || "";
                         return React.createElement(
                           "tr",
                           {
@@ -4030,27 +3378,31 @@ const ShiftingMod = ({
                                 padding: "4px 6px",
                               },
                             },
-                            conflict
+                            why
                               ? React.createElement(
                                   "span",
                                   {
+                                    title: why,
                                     style: {
                                       color: c.danger,
                                       fontWeight: 700,
                                     },
                                   },
-                                  llqaLabel("\u26A0 SKIP"),
+                                  llqaLabel("\u26A0 Stays: "),
+                                  React.createElement("span", { style: { fontWeight: 400 } }, why),
                                 )
-                              : React.createElement(
-                                  "span",
-                                  {
-                                    style: {
-                                      color: c.success,
-                                      fontWeight: 600,
+                              : f.bulkToT
+                                ? React.createElement(
+                                    "span",
+                                    {
+                                      style: {
+                                        color: c.success,
+                                        fontWeight: 600,
+                                      },
                                     },
-                                  },
-                                  "\u2713 OK",
-                                ),
+                                    "\u2713 OK",
+                                  )
+                                : "\u2014",
                           ),
                         );
                       }),
@@ -4137,12 +3489,12 @@ const ShiftingMod = ({
                   onClick: doBulkShift,
                   icon: ArrowRightLeft,
                   disabled:
-                    !f.bulkFromT || !f.bulkToT || fromBookings.length === 0,
+                    !f.bulkFromT || !f.bulkToT || going === 0,
                 },
                 "Transfer " +
-                  (fromBookings.length || "0") +
+                  going +
                   " Class" +
-                  (fromBookings.length === 1 ? "" : "es"),
+                  (going === 1 ? "" : "es"),
               ),
             ),
           ),

@@ -70,8 +70,8 @@ const PayrollMod = ({
     if (search)
       d = d.filter(
         (t) =>
-          t.name.toLowerCase().includes(search.toLowerCase()) ||
-          t.code.includes(search),
+          llqaTxt(t.name).toLowerCase().includes(search.toLowerCase()) ||
+          llqaTxt(t.code).includes(search),
       );
     if (fStatus !== "all") d = d.filter((t) => t.pay.status === fStatus);
     if (fShift !== "all") d = d.filter((t) => (t.shift || "").includes(fShift));
@@ -109,7 +109,7 @@ const PayrollMod = ({
       (payHistory[t.id] || []).forEach((r) => {
         if (!months[r.month])
           months[r.month] = {
-            month: r.month.substring(5),
+            month: llqaTxt(r.month).substring(5),
             gross: 0,
             net: 0,
             fines: 0,
@@ -1179,8 +1179,8 @@ const PayrollMod = ({
                 )
                 .sort(
                   (a, b) =>
-                    b.month.localeCompare(a.month) ||
-                    a.teacherName.localeCompare(b.teacherName),
+                    llqaTxt(b.month).localeCompare(llqaTxt(a.month)) ||
+                    llqaTxt(a.teacherName).localeCompare(llqaTxt(b.teacherName)),
                 )
                 .slice(0, 100)
                 .map((r, i) =>
@@ -2045,8 +2045,7 @@ const PayrollMod = ({
                         color: c.textSec,
                       },
                     },
-                    y.months,
-                    " months",
+                    llqaMany(y.months, "month"),
                   ),
                   React.createElement(
                     "td",

@@ -91,13 +91,14 @@ const StudentDetailC = ({ s, onClose, onP, pp, bc, teacherFeedback }) =>
               },
               s.course,
               " \xB7 ",
-              s.teacher,
+              llqaTeacherText(s, ""),
             ),
           ),
         ),
         React.createElement(
           "button",
           {
+            title: "Close",
             onClick: onClose, // v70: a dead duplicate onClick (undefined "t") removed
             style: {
               background: "none",
@@ -123,53 +124,10 @@ const StudentDetailC = ({ s, onClose, onP, pp, bc, teacherFeedback }) =>
         },
         [
           ["Age", s.age || "N/A", Users],
-          ["Parent", s.parent, Shield],
-          ["Location", s.country + " · " + s.state, Globe],
-          ["DOR", s.dor, Calendar],
-          [
-            "USA Time",
-            (() => {
-              const _pk = toPakTime(s.time, s.state);
-              return _pk
-                ? React.createElement(
-                    "div",
-                    {
-                      style: {
-                        display: "flex",
-                        flexDirection: "column",
-                        gap: 2,
-                      },
-                    },
-                    React.createElement("span", null, llqaTimeText(s.time) || "N/A"),
-                    React.createElement(
-                      "span",
-                      {
-                        style: {
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: 5,
-                          color: c.warn,
-                          fontSize: 10,
-                          fontWeight: 600,
-                        },
-                      },
-                      React.createElement(
-                        "span",
-                        {
-                          style: {
-                            fontSize: 11,
-                          },
-                        },
-                        "🇵🇰",
-                      ),
-                      "PK ",
-                      _pk,
-                    ),
-                  )
-                : llqaTimeText(s.time) || "N/A";
-            })(),
-            Clock,
-          ],
+          ["Parent", s.parent || "—", Shield],
+          ["Location", [s.country, s.state].filter(Boolean).join(" · ") || "—", Globe],
+          ["DOR", s.dor || "—", Calendar],
+          ["Class time", llqaTimeText(s.time) || "—", Clock], // v93: the family's own time, whatever the country; a time without a day (old records) said "[object Object]". The Pakistan times are in the list of classes below
           ["Fee", s.fee, CreditCard],
           ["Attendance", llqaPctText(llqaStuStats(s).last30.pct) + " (30 days)", Check], // v73: from the class records
           ["Classes", llqaStuStats(s).last30.classes + " in 30 days", BookOpen], // v73
@@ -340,7 +298,7 @@ const StudentDetailC = ({ s, onClose, onP, pp, bc, teacherFeedback }) =>
                             fontSize: 9,
                           },
                         },
-                        new Date(f.createdAt).toLocaleDateString(),
+                        llqaWhenText(f.createdAt),
                       ),
                     ),
                     React.createElement(

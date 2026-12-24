@@ -8,6 +8,7 @@ const TimetableMod = ({
   setDailyProgress,
   arPayments,
 }) => {
+  const office = llqaCanManage(); // v93: a teacher sees their timetable and logs classes; booking is the office's
   // v65: one trial rule for the Timetable and Subjects screens (trial classes per student)
   const ttStage = (cell) => llqaTrialStage(cell, students, arPayments);
   const [logProgressModal, setLogProgressModal] = useState(null);
@@ -70,20 +71,7 @@ const TimetableMod = ({
       );
       return;
     }
-    const newId = Math.max(0, ...appTeachers.map((at) => at.id || 0)) + 1;
-    setAppTeachers([
-      ...appTeachers,
-      {
-        id: newId,
-        name: t.name,
-        code: t.code,
-        location: t.location || "IBA",
-        teamLead: t.lead || "",
-        status: "active",
-        shift: shift,
-        _ttSchedule: t.schedule,
-      },
-    ]);
+    // v93: the Timetable never makes a teacher (a row that is not a teacher of Teachers used to be saved as a new one)
   };
   const [qbTeacher, setQbTeacher] = useState(0);
   const [qbDay, setQbDay] = useState("Mon");
@@ -103,7 +91,7 @@ const TimetableMod = ({
         "Age",
         "Course",
         "Parent/Lead",
-        "USA Time",
+        "Family Time",
         "Flags",
       ],
     ];
@@ -159,7 +147,7 @@ const TimetableMod = ({
         r.map((v) => '"' + String(v).replace(/"/g, '""') + '"').join(","),
       )
       .join("\n");
-    const blob = new Blob([csv], {
+    const blob = new Blob(["\uFEFF" + csv], { // v93: Excel showed other letters than English ones broken
       type: "text/csv;charset=utf-8;",
     });
     const url = URL.createObjectURL(blob);
@@ -186,114 +174,64 @@ const TimetableMod = ({
       step: 1,
     });
   };
+  // v93: a student of Students is booked as theirs (their record, attendance, logs and fees follow); a name alone only on
+  // a slot that is free by the Timetable's rules. What is missing is said in the window.
   const saveBooking = () => {
-    if (!bookForm.s) return;
     const bT = bookModal.teacher;
     const bD = bookModal.day;
     const bS = bookModal.slot;
-    const conflicts = [];
-    teachers.forEach((otherT) => {
-      if (otherT.code === bT.code) return;
-      const otherCell =
-        otherT.schedule && otherT.schedule[bD] && otherT.schedule[bD][bS];
-      if (
-        otherCell &&
-        typeof otherCell === "object" &&
-        otherCell.s &&
-        otherCell.s.toLowerCase() === bookForm.s.toLowerCase()
-      ) {
-        conflicts.push(otherT.name);
-      }
-    });
-    if (conflicts.length > 0) {
-      if (
-        !confirm(
-          '\u26A0 CONFLICT DETECTED!\n\nStudent "' +
-            bookForm.s +
-            '" is already booked at this same time (' +
-            bD +
-            " " +
-            bS +
-            ") with:\n\n• " +
-            conflicts.join("\n• ") +
-            "\n\nThis would create a double-booking. Continue anyway?",
-        )
-      )
-        return;
+    const say = (m) => setBookForm({ ...bookForm, _err: m });
+    const at = llqaAppTeacher(bT);
+    if (bookForm.sid) {
+      if (!at) return say(bT.name + " isn't saved as a teacher in the CRM yet (HR → Teachers).");
+      const err = llqaBookFor(bookForm.sid, at.id, bD, bS, { note: bookForm.notes, replace: !!bookModal.editing });
+      if (err) return say(err);
+      setBookModal(null);
+      forceRender((n) => n + 1);
+      return;
     }
-    if (!bT.schedule[bD]) bT.schedule[bD] = {};
-    // v66.2: editing a booking keeps its link to the student (same name)
-    const _prev = bookModal.editing ? bT.schedule[bD][bS] : null;
-    const _keep = {};
-    if (_prev && typeof _prev === "object" && String(_prev.s || "").trim().toLowerCase() === String(bookForm.s || "").trim().toLowerCase())
-      ["sid", "day", "sub"].forEach((k) => {
-        if (_prev[k] != null && _prev[k] !== "") _keep[k] = _prev[k];
-      });
-    bT.schedule[bD][bS] = {
-      ..._keep,
-      s: bookForm.s,
-      a: bookForm.a || "",
-      c: bookForm.c || "Quran",
-      l: bookForm.l || "",
-      t: bookForm.t || "",
-      country: bookForm.country || "USA",
-      state: bookForm.state || "",
-      gender: bookForm.gender || "Any",
-      phone: bookForm.phone || "",
-      family: bookForm.family || "",
-      f: bookForm.notes
-        ? bookForm.notes
-            .split(",")
-            .map((x) => x.trim())
-            .filter(Boolean)
-        : [],
-    };
-    persistTeacherSchedule(bT);
-    setBookModal(null);
-    forceRender((n) => n + 1);
-  };
-  const removeBooking = () => {
-    if (!bookModal) return;
-    const bT = bookModal.teacher;
-    const bD = bookModal.day;
-    const bS = bookModal.slot;
-    const oldCell = bT.schedule[bD] && bT.schedule[bD][bS];
-    if (bT.schedule[bD]) {
-      bT.schedule[bD][bS] = "F";
+    const need = [[bookForm.s, "Student Name"], [bookForm.c, "Course"]].filter(([v]) => !llqaClean(v)).map((x) => x[1]);
+    if (need.length) return say("Fill in: " + need.join(", ") + ".");
+    const name = llqaClean(bookForm.s);
+    if (!bookModal.editing && at) {
+      const info = LLQABooking.slotInfo(at, bD, bS);
+      if (info.state !== "free") return say("That slot is " + LLQABooking.reasonText(info) + ".");
     }
+    const conflicts = teachers
+      .filter((o) => o.code !== bT.code)
+      .filter((o) => {
+        const x = o.schedule && o.schedule[bD] && o.schedule[bD][bS];
+        return x && typeof x === "object" && llqaNameKey(x.s) === llqaNameKey(name);
+      })
+      .map((o) => o.name);
     if (
-      oldCell &&
-      typeof oldCell === "object" &&
-      oldCell.s &&
-      setStudents &&
-      students
-    ) {
-      const sNameLc = String(oldCell.s).trim().toLowerCase();
-      const sParentLc = String(oldCell.l || "")
-        .trim()
-        .toLowerCase();
-      setStudents(
-        students.map((s) => {
-          const nm = String(s.name || "")
-            .trim()
-            .toLowerCase();
-          const pa = String(s.parent || "")
-            .trim()
-            .toLowerCase();
-          if (
-            nm === sNameLc &&
-            (!sParentLc || pa === sParentLc) &&
-            s.teacher === bT.name
-          ) {
-            return {
-              ...s,
-              teacher: "Unassigned",
-            };
-          }
-          return s;
-        }),
-      );
-    }
+      conflicts.length > 0 &&
+      !confirm(
+        '\u26A0 CONFLICT DETECTED!\n\nStudent "' + name + '" is already booked at this same time (' + bD + " " + bS + ") with:\n\n• " + conflicts.join("\n• ") +
+          "\n\nThis would create a double-booking. Continue anyway?",
+      )
+    )
+      return;
+    if (!bT.schedule[bD]) bT.schedule[bD] = {};
+    // v66.2: editing a booking keeps its link to the student (v93: whatever it holds that this form doesn't show)
+    const _prev = bookModal.editing ? bT.schedule[bD][bS] : null;
+    const notes = String(bookForm.notes || "").split(",").map((x) => llqaClean(x)).filter(Boolean);
+    bT.schedule[bD][bS] = bookForm.own
+      ? { ..._prev, f: notes }
+      : {
+          ...(_prev && typeof _prev === "object" ? _prev : {}),
+          s: name,
+          a: bookForm.a || "",
+          c: llqaClean(bookForm.c) || "Quran",
+          l: llqaClean(bookForm.l),
+          t: bookForm.t || "",
+          country: bookForm.country || "USA",
+          state: llqaClean(bookForm.state),
+          gender: bookForm.gender || "Any",
+          phone: llqaClean(bookForm.phone),
+          family: bookForm.family || "",
+          f: notes,
+        };
     persistTeacherSchedule(bT);
     setBookModal(null);
     forceRender((n) => n + 1);
@@ -485,9 +423,12 @@ const TimetableMod = ({
     });
     return sch;
   };
+  // v93: a teacher who left stays on the Timetable only while classes are booked with them (their free slots counted as free)
+  const onTT = (t) => LLQABooking.isActive(t) || llqaTeacherBooked(t).length > 0;
   const extras = (appTeachers || [])
     .filter(
       (t) =>
+        onTT(t) &&
         !existingCodes.has(t.code) &&
         (!t.department ||
           t.department === "Quran" ||
@@ -503,6 +444,7 @@ const TimetableMod = ({
       schedule: t._ttSchedule || emptySchedule(),
       _isNew: true,
       _appId: t.id,
+      _left: !LLQABooking.isActive(t), // v93
     }));
   const overlayMap = {};
   (appTeachers || []).forEach((at) => {
@@ -542,8 +484,8 @@ const TimetableMod = ({
       : [...mergedBase, ...extras];
   const filteredTeachers = teachers.filter(
     (t) =>
-      t.name.toLowerCase().includes(search.toLowerCase()) ||
-      t.code.includes(search),
+      llqaTxt(t.name).toLowerCase().includes(search.toLowerCase()) ||
+      llqaTxt(t.code).includes(search),
   );
   const currentTeacher = teachers[teacherIdx] ||
     teachers[0] || {
@@ -565,8 +507,9 @@ const TimetableMod = ({
       days.forEach((d) => {
         const sched = t.schedule[d] || {};
         slots.forEach((s) => {
-          const cell = sched[s];
+          const cell = sched[s] === undefined || sched[s] === null || sched[s] === "" ? "F" : sched[s]; // v93: a slot never written is free, as the grid shows it
           if (cell === "F") {
+            if (t._left) return; // v93: nobody can be booked there
             free++;
             tf++;
           } else if (cell === "N") {
@@ -675,14 +618,14 @@ const TimetableMod = ({
           },
           "Export",
         ),
-        React.createElement(
+        (office ? React.createElement(
           Btn,
           {
             icon: Plus,
             onClick: openQuickBook,
           },
           "Book Slot",
-        ),
+        ) : null),
       ),
     ),
     React.createElement(
@@ -732,6 +675,7 @@ const TimetableMod = ({
             (appTeachers || []).filter(
               (t) =>
                 !st.teachers.some((b) => b.code === t.code) &&
+                onTT(t) &&
                 (!t.department || t.department === "Quran" || t.department === "Both") &&
                 ((t.shift || "").includes(sh) || (!t.shift && sh === "Night")),
             ).length,
@@ -799,7 +743,7 @@ const TimetableMod = ({
         icon: GraduationCap,
         label: "Unique Students",
         value: shiftStats.students,
-        sub: "Across " + teachers.length + " teachers",
+        sub: "Across " + llqaMany(teachers.length, "teacher"),
         color: c.cyan,
       }),
     ),
@@ -967,6 +911,7 @@ const TimetableMod = ({
           React.createElement(
             "button",
             {
+              title: "Previous teacher",
               onClick: () => setTeacherIdx(Math.max(0, teacherIdx - 1)),
               disabled: teacherIdx === 0,
               style: {
@@ -1012,6 +957,7 @@ const TimetableMod = ({
           React.createElement(
             "button",
             {
+              title: "Next teacher",
               onClick: () =>
                 setTeacherIdx(Math.min(teachers.length - 1, teacherIdx + 1)),
               disabled: teacherIdx >= teachers.length - 1,
@@ -1255,7 +1201,7 @@ const TimetableMod = ({
               color: "warn",
             }),
             shift !== "Weekend"
-              ? React.createElement(
+              ? (office ? React.createElement(
                   "button",
                   {
                     onClick: () => copyMonToWeekdays(currentTeacher),
@@ -1274,7 +1220,7 @@ const TimetableMod = ({
                   },
                   React.createElement(llqaIcon("copy"), { size: 12, "aria-hidden": true }),
                   "Copy Mon \u2192 Weekdays", // v70: "Wkdays" written out
-                )
+                ) : null)
               : null,
             React.createElement(
               "button",
@@ -1411,9 +1357,9 @@ const TimetableMod = ({
                       React.createElement(
                         "div",
                         {
-                          draggable: !!(cell && cell.s) || cell === "F",
+                          draggable: office && (!!(cell && cell.s) || cell === "F"),
                           onDragStart:
-                            (cell && cell.s) || cell === "F"
+                            office && ((cell && cell.s) || cell === "F")
                               ? (e) => {
                                   setClipboard(
                                     cell && cell.s
@@ -1454,7 +1400,7 @@ const TimetableMod = ({
                                 slot,
                                 cell,
                               });
-                            } else if (cell === "F" || !cell) {
+                            } else if (office && (cell === "F" || cell === "N" || !cell)) {
                               setBookForm({
                                 s: "",
                                 a: "",
@@ -1534,7 +1480,7 @@ const TimetableMod = ({
                                   fontWeight: 500,
                                 },
                               },
-                              "Click to book",
+                              office ? "Click to book" : "",
                             ),
                           ),
                         cell === "N" &&
@@ -1575,7 +1521,7 @@ const TimetableMod = ({
                                   fontWeight: 500,
                                 },
                               },
-                              "Click to book",
+                              office ? "Click to book" : "",
                             ),
                           ),
                         !cell &&
@@ -2075,7 +2021,7 @@ const TimetableMod = ({
                                 slot,
                                 cell,
                               });
-                            } else if (isFree || !cell) {
+                            } else if (office && (isFree || !cell)) {
                               setBookForm({
                                 s: "",
                                 a: "",
@@ -2094,7 +2040,7 @@ const TimetableMod = ({
                           title: isBooked
                             ? cell.s + " (" + cell.a + ") - " + cell.c + (cell.sub ? " · " + cell.sub : "")
                             : isFree
-                              ? "Click to book this slot"
+                              ? office ? "Click to book this slot" : "Free"
                               : "",
                           style: {
                             background: hasFlag
@@ -2734,6 +2680,7 @@ const TimetableMod = ({
             React.createElement(
               "button",
               {
+                title: "Close",
                 onClick: () => setQuickBook(null),
                 style: {
                   background: "none",
@@ -3071,6 +3018,7 @@ const TimetableMod = ({
             React.createElement(
               "button",
               {
+                title: "Close",
                 onClick: () => setBookModal(null),
                 style: {
                   background: "none",
@@ -3142,6 +3090,18 @@ const TimetableMod = ({
               " Shift",
             ),
           ),
+          // v93: the student is chosen from Students (typing a name never linked it: their record said "no classes")
+          bookForm._err ? llqaV77Box(bookForm._err, c.danger) : null,
+          bookForm.own
+            ? llqaV77Box([
+                React.createElement("div", { key: "t" }, bookForm.own.name + " is a student in Students" + (bookForm.own.parent ? " (parent " + bookForm.own.parent + ")" : "") + ". Here you change only this class's notes; their details are in Students."),
+                React.createElement("div", { key: "b", style: { marginTop: 6 } }, llqaMini("📅 Change classes (day, time or teacher)", () => { const id = bookForm.own.id; setBookModal(null); llqaOpen("reschedule", { studentId: id }); }, { key: "cc", tone: "accent" })),
+              ])
+            : React.createElement(LLQAStudentPick, {
+                f: bookForm, subject: false, teacher: llqaAppTeacher(bookModal.teacher), day: bookModal.day, slot: bookModal.slot,
+                onPick: (s) => setBookForm(s ? { ...bookForm, _err: "", sid: s.id, s: s.name, a: s.age || "", l: s.parent || "", c: s.course || "Quran", country: s.country || "USA", state: s.state || "", gender: s.gender || "Any", phone: s.phone || "", family: s.family || "", t: (LLQABooking.pktDayOf(bookModal.day, bookModal.slot, LLQABooking.timezoneFor(s.country, s.state) || s.tz || "").famTime || "").replace(":", "") } : { ...bookForm, _err: "", sid: "" }),
+                onNew: bookModal.editing ? null : () => { const w = { teacher: bookModal.teacher.name, day: bookModal.day, slot: bookModal.slot, pf: { name: llqaClean(bookForm.s), parent: llqaClean(bookForm.l), age: bookForm.a || "", phone: bookForm.phone || "", ...(bookForm.state ? { country: bookForm.country || "USA", state: bookForm.state } : {}) } }; setBookModal(null); llqaOpen("addStudent", { want: w }); },
+              }),
           React.createElement(
             "div",
             {
@@ -3153,6 +3113,7 @@ const TimetableMod = ({
             },
             React.createElement(Inp, {
               label: "Student Name *",
+              disabled: !!(bookForm.own || bookForm.sid),
               value: bookForm.s || "",
               onChange: (v) =>
                 setBookForm({
@@ -3163,6 +3124,7 @@ const TimetableMod = ({
             }),
             React.createElement(Inp, {
               label: "Age",
+              disabled: !!(bookForm.own || bookForm.sid),
               value: bookForm.a || "",
               onChange: (v) =>
                 setBookForm({
@@ -3175,6 +3137,7 @@ const TimetableMod = ({
           ),
           React.createElement(Inp, {
             label: "Parent / Lead",
+            disabled: !!(bookForm.own || bookForm.sid),
             value: bookForm.l || "",
             onChange: (v) =>
               setBookForm({
@@ -3194,6 +3157,7 @@ const TimetableMod = ({
             },
             React.createElement(Inp, {
               label: "Course *",
+              disabled: !!(bookForm.own || bookForm.sid),
               value: bookForm.c || "",
               onChange: (v) =>
                 setBookForm({
@@ -3203,7 +3167,8 @@ const TimetableMod = ({
               placeholder: "e.g. Quran, EN-Quaida",
             }),
             React.createElement(Inp, {
-              label: "USA Time (Pakistan time auto-shown)",
+              label: "Family's time (Pakistan time auto-shown)",
+              disabled: !!(bookForm.own || bookForm.sid),
               value: bookForm.t || "",
               onChange: (v) =>
                 setBookForm({
@@ -3222,7 +3187,7 @@ const TimetableMod = ({
                 gap: "0 14px",
               },
             },
-            React.createElement(Inp, {
+            bookForm.own || bookForm.sid ? null : React.createElement(Inp, {
               label: "Country",
               value: bookForm.country || "USA",
               onChange: (v) =>
@@ -3233,7 +3198,7 @@ const TimetableMod = ({
                 }),
               options: ["USA", "Canada", "UK", "UAE", "Australia", "Other"],
             }),
-            bookForm.country === "Other"
+            bookForm.own || bookForm.sid ? null : bookForm.country === "Other"
               ? React.createElement(Inp, {
                   label: "State / Region",
                   value: bookForm.state || "",
@@ -3245,7 +3210,7 @@ const TimetableMod = ({
                   placeholder: "Enter state / region",
                 })
               : React.createElement(Inp, {
-                  label: "State / Province (auto-detects USA timezone)",
+                  label: "State / Province (sets the time zone)",
                   value: bookForm.state || "",
                   onChange: (v) =>
                     setBookForm({
@@ -3267,7 +3232,7 @@ const TimetableMod = ({
                 gap: "0 14px",
               },
             },
-            React.createElement(Inp, {
+            bookForm.own || bookForm.sid ? null : React.createElement(Inp, {
               label: "Student Gender",
               value: bookForm.gender || "Any",
               onChange: (v) =>
@@ -3279,6 +3244,7 @@ const TimetableMod = ({
             }),
             React.createElement(Inp, {
               label: "Phone / WhatsApp (optional)",
+              disabled: !!(bookForm.own || bookForm.sid),
               value: bookForm.phone || "",
               onChange: (v) =>
                 setBookForm({
@@ -3309,7 +3275,8 @@ const TimetableMod = ({
                 flexWrap: "wrap",
               },
             },
-            React.createElement(
+            // v93: only for a slot that isn't free already (No Class, or a booking being edited)
+            !bookModal.editing && ((bookModal.teacher.schedule || {})[bookModal.day] || {})[bookModal.slot] !== "N" ? React.createElement("span", null) : React.createElement(
               Btn,
               {
                 variant: "outline",
@@ -3410,6 +3377,7 @@ const TimetableMod = ({
             React.createElement(
               "button",
               {
+                title: "Close",
                 onClick: () => setCellModal(null),
                 style: {
                   background: "none",
@@ -3483,7 +3451,7 @@ const TimetableMod = ({
                     textTransform: "uppercase",
                   },
                 },
-                "Day / Time (PKT)",
+                "Family's day / Time (PKT)",
               ),
               React.createElement(
                 "span",
@@ -3516,7 +3484,7 @@ const TimetableMod = ({
                     textTransform: "uppercase",
                   },
                 },
-                "USA Time",
+                "Family's time",
               ),
               React.createElement(
                 "span",
@@ -3532,20 +3500,7 @@ const TimetableMod = ({
                 },
                 llqaCellTime(cellModal.cell.t), // v66
                 (() => {
-                  const _state =
-                    cellModal.cell.state ||
-                    (cellModal.cell.s === "Self"
-                      ? cellModal.cell.l
-                      : (
-                          initStudents.find(
-                            (x) =>
-                              x.name &&
-                              cellModal.cell.s &&
-                              x.name.toLowerCase() ===
-                                String(cellModal.cell.s).toLowerCase(),
-                          ) || {}
-                        ).state || cellModal.cell.l);
-                  const _pk = toPakTime(cellModal.cell.t, _state);
+                  const _pk = llqaCellPk(cellModal.cell, cellModal.day, cellModal.slot); // v93: from the place in the Timetable
                   return _pk
                     ? React.createElement(
                         "span",
@@ -3609,24 +3564,11 @@ const TimetableMod = ({
               cellModal.cell.s === "Self"
                 ? ["Parent / Lead", cellModal.cell.l]
                 : null,
-              ["USA Time", llqaCellTime(cellModal.cell.t) || "Not set"],
+              ["Family's time", llqaCellTime(cellModal.cell.t) || "Not set"],
               [
                 "Pakistan Time",
                 (() => {
-                  const _state =
-                    cellModal.cell.state ||
-                    (cellModal.cell.s === "Self"
-                      ? cellModal.cell.l
-                      : (
-                          initStudents.find(
-                            (x) =>
-                              x.name &&
-                              cellModal.cell.s &&
-                              x.name.toLowerCase() ===
-                                String(cellModal.cell.s).toLowerCase(),
-                          ) || {}
-                        ).state || cellModal.cell.l);
-                  const _pk = toPakTime(cellModal.cell.t, _state);
+                  const _pk = llqaCellPk(cellModal.cell, cellModal.day, cellModal.slot); // v93: from the place in the Timetable
                   return _pk
                     ? React.createElement(
                         "span",
@@ -3771,7 +3713,7 @@ const TimetableMod = ({
                   flexWrap: "wrap",
                 },
               },
-              React.createElement(
+              (office ? React.createElement(
                 Btn,
                 {
                   variant: "outline",
@@ -3779,7 +3721,7 @@ const TimetableMod = ({
                   onClick: () => copyCell(cellModal.cell),
                 },
                 "Copy",
-              ),
+              ) : null),
               React.createElement(
                 Btn,
                 {
@@ -3841,7 +3783,7 @@ const TimetableMod = ({
               llqaCanManage() && cellModal.cell.sid != null && cellModal.cell.sid !== "" &&
                 React.createElement(Btn, { variant: "outline", onClick: () => { const id = cellModal.cell.sid; setCellModal(null); llqaOpen("message", { studentId: id }); } }, "💬 Message"),
               React.createElement(LLQAExtraBtn, { t: cellModal.teacher, day: cellModal.day, slot: cellModal.slot, cell: cellModal.cell, onDone: () => setCellModal(null) }), // v76: Mark as Extra / Regular
-              React.createElement(
+              (office ? React.createElement(
                 Btn,
                 {
                   variant: "danger",
@@ -3858,7 +3800,7 @@ const TimetableMod = ({
                   },
                 },
                 "Mark as Free",
-              ),
+              ) : null),
             ),
             React.createElement(
               "div",
@@ -3876,7 +3818,7 @@ const TimetableMod = ({
                 },
                 "Close",
               ),
-              React.createElement(
+              (office ? React.createElement(
                 Btn,
                 {
                   icon: Edit2,
@@ -3892,6 +3834,8 @@ const TimetableMod = ({
                       gender: cellModal.cell.gender || "Any",
                       phone: cellModal.cell.phone || "",
                       notes: (cellModal.cell.f || []).join(", "),
+                      family: cellModal.cell.family || "",
+                      own: llqaCellStudent(cellModal.cell, { teacher: cellModal.teacher.name, day: cellModal.day, slot: cellModal.slot }), // v93: a student of Students
                     });
                     setBookModal({
                       teacher: cellModal.teacher,
@@ -3903,7 +3847,7 @@ const TimetableMod = ({
                   },
                 },
                 "Edit Booking",
-              ),
+              ) : null),
             ),
           ),
         ),

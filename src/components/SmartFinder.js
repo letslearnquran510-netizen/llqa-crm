@@ -20,7 +20,7 @@ const SmartFinder = () => {
       const ds =
         sh === "Weekend" ? ["Sat", "Sun"] : ["Mon", "Tue", "Wed", "Thu", "Fri"];
       llqaShiftTeachers(sh).forEach((t) => { // v66.2: the same teachers as the grid (was only the built-in list, which is empty)
-        if (fTeach && !t.name.toLowerCase().includes(fTeach.toLowerCase()))
+        if (fTeach && !llqaTxt(t.name).toLowerCase().includes(fTeach.toLowerCase()))
           return;
         if (fLoc !== "All" && t.location !== fLoc) return;
         ds.forEach((d) => {
@@ -31,7 +31,7 @@ const SmartFinder = () => {
             if (fTo !== "Any" && sl > fTo) return;
             const cell = sched[sl] === undefined ? "F" : sched[sl]; // v66.2: shown as FREE in the grid
             if (fm === "freeslots") {
-              if (cell === "F")
+              if (cell === "F" && !t._left) // v93: not the free slots of a teacher who left
                 rows.push({
                   shift: sh,
                   teacher: t.name,
@@ -204,7 +204,7 @@ const SmartFinder = () => {
           "Parent",
           "Day",
           "Time (PKT)",
-          "USA Time",
+          "Family Time",
         ];
   return React.createElement(
     "div",

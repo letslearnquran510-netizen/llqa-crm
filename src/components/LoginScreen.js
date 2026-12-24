@@ -1375,13 +1375,7 @@ const LLQA_LGN_MERI_CSS = `
 @media (prefers-reduced-motion:reduce){#llqa-login.lgn-meri *,#llqa-login.lgn-meri *::before,#llqa-login.lgn-meri *::after{animation:none !important;transition:none !important}#llqa-login .lgn-msec{display:none}}
 `;
 
-const LoginScreen = ({
-  onLogin,
-  teachers: llqaTeachers0,
-  appSettings: llqaSet0,
-  customRoles: llqaRoles0,
-  students,
-}) => {
+const LoginScreen = ({ onLogin, appSettings: llqaSet0 }) => {
   // v81: before a sign-in the CRM's lists can't be read: the names come from the sign-in directory
   const [dir, setDir] = useState(null);
   const [v81, setV81] = useState({ secret: "", secret2: "", email: "", busy: false, owner: llqaOwnerKnown() ? true : null, who: "owner", pick: "", tlKey: "", stKey: "", change: null });
@@ -1390,23 +1384,9 @@ const LoginScreen = ({
     LLQAAuth.start();
     llqaDirLoad().then((d) => {
       setDir(d || {});
-      const tl = ((d && d.teamLeads) || []).map((x) => x.name);
-      if (tl.length) setTlName((cur) => (tl.includes(cur) ? cur : tl[0])); // the first team lead with a sign-in
     });
   }, []);
   const appSettings = llqaLoginBrand(llqaSet0, dir);
-  const teachers = llqaDirTeachers(dir);
-  const customRoles = llqaDirRoles(dir);
-  const [parentIdInput, setParentIdInput] = useState(() => llqaLinkParent()); // v66: from an approval link
-  const customRolesList = customRoles || [];
-  const [customRoleName, setCustomRoleName] = useState(
-    customRolesList[0] ? customRolesList[0].name : "",
-  );
-  const [customUserName, setCustomUserName] = useState("");
-  const [step, setStep] = useState("login"); // v87: one sign-in page
-  const [pwd, setPwd] = useState("");
-  const [tlName, setTlName] = useState("Qazi Junaid");
-  const [teacherId, setTeacherId] = useState("");
   const [error, setError] = useState("");
   // v87: one sign-in page — who (a name from the list, a teacher's code or a Parent ID), then the password or PIN
   const [who, setWho] = useState(llqaLgnStart);
@@ -1505,18 +1485,6 @@ const LoginScreen = ({
     const p = llqaLgnPeople(dir).find((x) => x.key === who.key);
     if (p && (p.name !== who.name || p.tag !== who.tag || p.loc !== who.loc)) setWho(p);
   }, [dir]);
-  // v81.2: the chosen person's sign-in name is looked up ahead, so Sign In waits only for the password check
-  React.useEffect(() => {
-    const role = { superadmin: "superadmin", teamlead: "teamlead", teacher: "teacher", parent: "parent" }[step];
-    if (!role || (role === "superadmin" && v81.owner !== true)) return;
-    const t = setTimeout(() => {
-      try {
-        llqaLoginSoon(llqaLoginKeyFor(role, { v81, dir, tlName, teacherId, parentIdInput, customRoleName }));
-        llqaWarm(); // v81.5
-      } catch (e) {}
-    }, 300);
-    return () => clearTimeout(t);
-  }, [step, v81.owner, v81.who, dir, tlName, teacherId, parentIdInput, pwd, v81.secret]); // v81.5: and while they type
   // v82: as soon as the sign-in screen opens — does a Super Admin sign-in exist (remembered on this computer, asked
   // again), the connection to Google's sign-in server; and why an instant sign-in was undone, if it was
   React.useEffect(() => {
@@ -1533,96 +1501,11 @@ const LoginScreen = ({
       }
     } catch (e) {}
   }, []);
-  const [pendingUser, setPendingUser] = useState(null);
-  const [network, setNetwork] = useState(null);
-  const [bioMethod, setBioMethod] = useState(null);
-  const [photo, setPhoto] = useState(null);
-  const [geo, setGeo] = useState(null);
-  const [fingerprint, setFingerprint] = useState(null);
-  const teamLeads = ((dir && dir.teamLeads) || []).map((x) => x.name); // v81: team leads with a sign-in
-  const isWFH =
-    pendingUser?.role === "teacher" && pendingUser?.location === "WFH";
-  const buildUser = (role) => {
-    if (role === "superadmin")
-      return {
-        role: "superadmin",
-        name: "Mohsin",
-        display: "Super Admin",
-        location: "IBA",
-      };
-    if (role === "teamlead")
-      return {
-        role: "teamlead",
-        name: tlName,
-        display: "Team Lead — " + tlName,
-        location: "IBA",
-      };
-    if (role === "teacher") {
-      const t = teachers.find((x) => x.id === Number(teacherId));
-      return t
-        ? {
-            role: "teacher",
-            id: t.id,
-            name: t.name,
-            display: "Teacher — " + t.name,
-            teacherId: t.id,
-            teacherCode: t.code,
-            location: t.location,
-          }
-        : null;
-    }
-    if (role === "parent") {
-      const pid = String(parentIdInput || "")
-        .trim()
-        .toUpperCase();
-      if (!pid) return null;
-      const stu = (students || []).find(
-        (s) => String(s.parentId || "").toUpperCase() === pid,
-      );
-      if (!stu) return null;
-      return {
-        role: "parent",
-        name: stu.parent || "Parent",
-        display: "Parent of " + stu.name,
-        parentId: pid,
-        studentId: stu.id,
-        studentName: stu.name,
-        location: "USA",
-      };
-    }
-    if (typeof role === "string" && role.indexOf("custom:") === 0) {
-      const roleName = role.substring(7);
-      const roleRec = customRolesList.find((r) => r.name === roleName);
-      if (!roleRec) return null;
-      const userName = (customUserName && customUserName.trim()) || roleName;
-      return {
-        role: role,
-        name: userName,
-        display: roleName + " — " + userName,
-        location: "IBA",
-        customPermissions: roleRec.permissions || {},
-        customRoleName: roleName,
-      };
-    }
-    return null;
-  };
-  // v66: approval links sign the parent in once their record has loaded
-  useEffect(() => {
-    const pid = llqaLinkParent();
-    if (firebaseConfig) return; // v81: the link fills in the Parent ID; the family's PIN is still needed
-    if (!pid || LLQAApp.linkTried) return;
-    if (!(students || []).some((s) => String(s.parentId || "").toUpperCase() === pid)) return;
-    LLQAApp.linkTried = true;
-    const u = buildUser("parent");
-    if (!u) return;
-    pushAuditLog({ user: u.name, role: "parent", action: "login (approval link)", status: "success" });
-    onLogin(u);
-  }, [students]);
   // v81: the sign-in with the person's own password or PIN; then the steps that followed before
   const v81Login = async (role, over) => {
     if (v81.busy) return;
     setError("");
-    const p = llqaLoginPlan(role, { v81, dir, tlName, teacherId, parentIdInput, customRoleName, pwd, ...(over || {}) }); // v87: the sign-in page says who
+    const p = llqaLoginPlan(role, { v81, dir, ...(over || {}) }); // v87: the sign-in page says who
     if (p.error) return setError(p.error);
     v81Set({ busy: true });
     const net = llqaSignIn(p.key, p.secret, p.what);
@@ -1630,13 +1513,15 @@ const LoginScreen = ({
     // in the background (nothing is kept or sent until it does; if it refuses, the CRM starts again with the reason)
     if (p.what === "password" && LLQAQuick.can(p.key)) {
       const c = await LLQAQuick.unlock(p.key, p.secret);
-      if (c) {
+      // v93: Google can be faster than the lock (a slow computer): then the sign-in is confirmed already, and goes on as
+      // usual. It waited for a confirmation that had come: work not sent yet was not kept on the computer
+      if (c && LLQAAuth.get().status !== "in") {
         LLQAQuick.begin(c, net);
         v81Set({ busy: false, secret: "" });
         if (over && over.who) llqaLgnLast.set(over.who); // v87
         return v81Go(role, c.u);
       }
-      LLQAQuick.keep(p.key, p.secret); // none yet (or it did not open): locked with this password once the sign-in is in
+      if (!c) LLQAQuick.keep(p.key, p.secret); // none yet (or it did not open): locked with this password once the sign-in is in
     }
     const r = await net;
     if (!r.ok) {
@@ -1653,7 +1538,7 @@ const LoginScreen = ({
   };
   const v81Go = (role, u) => {
     if (role === "superadmin" || role === "teamlead" || role === "teacher") return tryLogin(role, u);
-    pushAuditLog({ user: u.name, role: u.role === "parent" ? "parent" : u.customRoleName || u.role, action: "login", status: "success" });
+    v91Audit(u, u.role === "parent" ? "parent" : u.customRoleName || u.role); // v93: a family's sign-in had no time or device in the log
     onLogin(u);
   };
   const v81SetUp = async () => {
@@ -1707,7 +1592,6 @@ const LoginScreen = ({
       browser: getBrowser(),
       status: "success",
       autoAttendance: role === "teacher",
-      location: u.location || "",
     };
     LOGIN_AUDIT.unshift({ id: Date.now(), ...e });
     pushAuditLog(e);
@@ -1726,112 +1610,8 @@ const LoginScreen = ({
       onLogin({ ...u0, verified: true, checkInTime: new Date().toISOString() });
     }
   };
-  const onNetworkConnected = (n) => {
-    setNetwork(n);
-    setStep("biometric");
-  };
-  const onBioVerified = (m) => {
-    setBioMethod(m);
-    const p = captureSilentPhoto(pendingUser.name);
-    const g = genGeo(pendingUser.location);
-    const fp = genFingerprint();
-    setPhoto(p);
-    setGeo(g);
-    setFingerprint(fp);
-    setStep("attendance");
-  };
-  const onComplete = () => {
-    const trusted = Math.random() > 0.15;
-    LOGIN_AUDIT.unshift({
-      id: Date.now(),
-      user:
-        pendingUser.role === "teacher"
-          ? pendingUser.name + " (" + pendingUser.teacherCode + ")"
-          : pendingUser.name,
-      role: pendingUser.role,
-      time: new Date().toISOString(),
-      network: network?.ssid + (network?.viaOTP ? " (OTP)" : ""),
-      method: bioMethod?.label,
-      ip: genIP(),
-      mac: genMAC(),
-      device: detectDevice(),
-      browser: getBrowser(),
-      status: "success",
-      autoAttendance: pendingUser.role === "teacher",
-      location: pendingUser.location,
-      geo: geo,
-      photo: photo,
-      fingerprint: fingerprint,
-      trusted: trusted,
-    });
-    pushAuditLog({
-      user:
-        pendingUser.role === "teacher"
-          ? pendingUser.name + " (" + pendingUser.teacherCode + ")"
-          : pendingUser.name,
-      role: pendingUser.role,
-      time: new Date().toISOString(),
-      network: network?.ssid + (network?.viaOTP ? " (OTP)" : ""),
-      method: bioMethod?.label,
-      ip: genIP(),
-      mac: genMAC(),
-      device: detectDevice(),
-      browser: getBrowser(),
-      status: "success",
-      autoAttendance: pendingUser.role === "teacher",
-      location: pendingUser.location,
-      geo: geo,
-      photo: photo,
-      fingerprint: fingerprint,
-      trusted: trusted,
-    });
-    onLogin({
-      ...pendingUser,
-      network: network?.ssid,
-      verified: true,
-      checkInTime: new Date().toISOString(),
-    });
-  };
-  const restart = () => {
-    // v81: going back after a sign-in signs out first (the page starts again)
-    if (LLQAAuth.get().status === "in") return llqaSignOutAll();
-    setStep("login");
-    setPendingUser(null);
-    setNetwork(null);
-    setBioMethod(null);
-    setPhoto(null);
-    setGeo(null);
-    setFingerprint(null);
-    setError("");
-    setPwd("");
-  };
   if (v81.change)
     return React.createElement(LLQANewPassScreen, { v81, v81Set, error, onSave: v81Change, onBack: () => llqaSignOutAll() });
-  if (step === "network")
-    return React.createElement(NetworkScanScreen, {
-      onConnected: onNetworkConnected,
-      onCancel: restart,
-      isWFH: isWFH,
-      userRole: pendingUser?.role,
-    });
-  if (step === "biometric")
-    return React.createElement(BiometricScreen, {
-      user: pendingUser,
-      network: network,
-      onVerified: onBioVerified,
-      onCancel: restart,
-    });
-  if (step === "attendance")
-    return React.createElement(AttendanceMarkedScreen, {
-      user: pendingUser,
-      network: network,
-      method: bioMethod,
-      photo: photo,
-      geo: geo,
-      fingerprint: fingerprint,
-      trusted: Math.random() > 0.15,
-      onContinue: onComplete,
-    });
   // v87: the sign-in page — one sign-in for everyone (it replaced the role cards and their forms)
   const lgnPeople = llqaLgnPeople(dir);
   const isOwner = !!who && who.kind === "superadmin" && who.key === "owner";
@@ -1914,7 +1694,9 @@ const LoginScreen = ({
         ? "Enter the 6-digit PIN the academy gave you."
         : "Enter your password to continue.";
   const go = setup ? "Set the password and sign in" : who && (who.kind === "teamlead" || who.kind === "teacher") ? "Continue" : "Sign in";
-  const help = !who
+  const help = llqaNoSdk() // v93
+    ? React.createElement("p", { className: "lgn-help" }, "A part of the CRM did not load \u2014 the internet was interrupted. ", React.createElement("button", { type: "button", className: "lgn-link", "data-llqa-plain": "", onClick: () => location.reload() }, "Reload"))
+    : !who
     ? React.createElement("p", { className: "lgn-help" }, "No sign-in yet? The academy makes every sign-in \u2014 ask the office.")
     : isOwner && v81.owner === "unknown"
       ? React.createElement("p", { className: "lgn-help" }, "The sign-in service can't be reached right now. ", React.createElement("button", { type: "button", className: "lgn-link", "data-llqa-plain": "", onClick: lgnRetry }, "Try again"))

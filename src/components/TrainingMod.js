@@ -68,12 +68,12 @@ const TrainingMod = ({ teachers, trainingPrograms, setTrainingPrograms }) => {
   };
   const oEdit = (p) => {
     if (!canEdit) return llqaTrainNoEdit(); // v80
-    setForm({
+    setForm(llqaFormOpen({
       ...p,
       attendees: (p.attendees || []).map((a) => ({
         ...a,
       })),
-    });
+    }));
     setAttInput("");
     setModal({
       type: "edit",
@@ -83,22 +83,16 @@ const TrainingMod = ({ teachers, trainingPrograms, setTrainingPrograms }) => {
   const save = () => {
     // v80: what is wrong is said in the form; the hours come from the times; a typed name that is a teacher is
     // linked to them; everyone marked after its day → Completed, with certificate numbers
-    const bad = llqaTrainCheck(form);
+    const cur = modal.type === "edit" ? progs.find((p) => p.id === form.id) : null;
+    const now = llqaFormNow(form, cur); // v93: attendance marked on another computer meanwhile stays
+    const bad = modal.type === "edit" && !cur ? LLQA_GONE_TEXT : llqaTrainCheck(now);
     if (bad) {
       setForm({ ...form, _err: bad });
       return;
     }
-    const rec = llqaTrainPrep(llqaFormClean(form), modal.type === "edit" ? modal.data : null);
-    if (modal.type === "edit")
-      setTrainingPrograms(progs.map((p) => (p.id === form.id ? rec : p)));
-    else
-      setTrainingPrograms([
-        ...progs,
-        {
-          ...rec,
-          id: Date.now(),
-        },
-      ]);
+    const rec = llqaTrainPrep(llqaFormClean(now), cur);
+    if (cur) setTrainingPrograms((prev) => (prev || []).map((p) => (p.id === rec.id ? { ...p, ...rec } : p)));
+    else setTrainingPrograms((prev) => [...(prev || []), { ...rec, id: llqaNewNum() }]);
     setModal(null);
   };
   const oDel = (p) =>
@@ -273,15 +267,6 @@ const TrainingMod = ({ teachers, trainingPrograms, setTrainingPrograms }) => {
         ),
       ),
     );
-  const mLabel = (m) => {
-    const d = new Date(m + "-01T00:00:00");
-    return isNaN(d)
-      ? m
-      : d.toLocaleDateString("en-US", {
-          month: "long",
-          year: "numeric",
-        });
-  };
   const tabs = [
     ["programs", "Programs"],
     ["certified", "Certified Graduates"],
@@ -1580,6 +1565,7 @@ const TrainingMod = ({ teachers, trainingPrograms, setTrainingPrograms }) => {
             React.createElement(
               "button",
               {
+                title: "Close",
                 onClick: () => setModal(null),
                 style: {
                   background: "none",
@@ -1654,7 +1640,8 @@ const TrainingMod = ({ teachers, trainingPrograms, setTrainingPrograms }) => {
             }),
             React.createElement(Inp, {
               label: "Duration (hours)",
-              value: form.duration || "",
+              value: llqaTrainHours(form) != null ? String(llqaTrainHours(form)) : form.duration || "", // v93: the times say it (what was typed here was replaced when saving)
+              disabled: llqaTrainHours(form) != null ? "Worked out from the start and the end time" : false,
               onChange: (v) =>
                 setForm({
                   ...form,
