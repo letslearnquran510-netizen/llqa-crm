@@ -119,8 +119,28 @@ const DashMod = ({ teachers, setPage, students }) => {
           },
           "Record Payment",
         ),
+        llqaCanManage() && llqaCanOpen("reports") && // v95
+        React.createElement(
+          "button",
+          {
+            onClick: () => llqaOpen("daylook", {}),
+            title: "Yesterday, or any day: classes, teachers, students, fees",
+            style: {
+              padding: "8px 14px",
+              background: c.warnBg,
+              border: "1px solid " + llqaAlpha(c.warn, "44"),
+              borderRadius: 7,
+              cursor: "pointer",
+              color: c.warn,
+              fontSize: 11,
+              fontWeight: 600,
+            },
+          },
+          "Day Report",
+        ),
       ),
     ),
+    React.createElement(LLQAStartCard, null), // v95
     React.createElement(LLQADashCards, null), // v65
     React.createElement(LLQADashCards3, null), // v67
     // v68: figures, charts, needs-attention and activity — all from the CRM's own records

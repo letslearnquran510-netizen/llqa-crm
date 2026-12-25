@@ -272,12 +272,17 @@ const StudentsMod = ({
       ),
       canAdd &&
         React.createElement(
-          Btn,
-          {
-            icon: Plus,
-            onClick: oAdd,
-          },
-          "Add Student",
+          "div",
+          { style: { display: "flex", gap: 8, flexWrap: "wrap" } },
+          llqaCanImport("students") ? React.createElement(Btn, { icon: Upload, variant: "outline", onClick: () => llqaOpen("importPeople", { kind: "students" }) }, "Import") : null, // v95
+          React.createElement(
+            Btn,
+            {
+              icon: Plus,
+              onClick: oAdd,
+            },
+            "Add Student",
+          ),
         ),
     ),
     React.createElement(
@@ -1466,6 +1471,8 @@ const StudentsMod = ({
       React.createElement(
         "div",
         {
+          role: "dialog",
+          "aria-modal": "true",
           style: {
             position: "fixed",
             inset: 0,

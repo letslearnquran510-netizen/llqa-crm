@@ -2,6 +2,8 @@ const StudentDetailC = ({ s, onClose, onP, pp, bc, teacherFeedback }) =>
   React.createElement(
     "div",
     {
+      role: "dialog",
+      "aria-modal": "true",
       style: {
         position: "fixed",
         inset: 0,

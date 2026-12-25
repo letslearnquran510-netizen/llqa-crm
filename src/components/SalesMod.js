@@ -2174,7 +2174,7 @@ const SalesMod = ({
               type: "date",
             }),
             // v64.5: every field of the Add Student form can be edited here
-            React.createElement(Inp, { label: "Phone / WhatsApp", value: editForm.phone || "", onChange: (v) => setEditForm({ ...editForm, phone: v }) }),
+            React.createElement(Inp, { label: "Phone / WhatsApp", hint: llqaPhoneHint(editForm.phone, editForm.country), value: editForm.phone || "", onChange: (v) => setEditForm({ ...editForm, phone: v }) }),
             React.createElement(Inp, { label: "Email", value: editForm.email || "", onChange: (v) => setEditForm({ ...editForm, email: v }) }),
             React.createElement(Inp, { label: "Gender", value: editForm.gender || "", onChange: (v) => setEditForm({ ...editForm, gender: v }), options: ["", "Male", "Female"] }),
             React.createElement(Inp, { label: "Family Group", value: editForm.family || "", onChange: (v) => setEditForm({ ...editForm, family: v }) }),

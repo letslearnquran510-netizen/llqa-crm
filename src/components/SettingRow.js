@@ -50,7 +50,7 @@ const SettingRow = ({ label, desc, children, off }) =>
       {
         style: {
           flexShrink: 0,
-          ...(off ? { opacity: 0.45 } : {}),
+          ...(off && LLQA_SET_OFF[off] ? { opacity: 0.45 } : {}),
         },
       },
       React.Children.map(children, (x) => (x && x.type === Toggle && !x.props.label ? React.cloneElement(x, { label }) : x)), // v94: a switch has its row's name

@@ -3029,6 +3029,8 @@ const SubjectsMod = ({
       React.createElement(
         "div",
         {
+          role: "dialog",
+          "aria-modal": "true",
           style: {
             position: "fixed",
             inset: 0,
@@ -3273,6 +3275,8 @@ const SubjectsMod = ({
       React.createElement(
         "div",
         {
+          role: "dialog",
+          "aria-modal": "true",
           style: {
             position: "fixed",
             inset: 0,

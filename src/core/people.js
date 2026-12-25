@@ -118,6 +118,23 @@ const llqaTeacherCheck = (f, teachers, was) => {
   }
   return { rec: r };
 };
+// the numbers and defaults of a new teacher's record (the form and the import of v95)
+const llqaTeacherMake = (rec, now) => ({
+  ...rec,
+  payType: now.payType === "class" ? "class" : "month", // v78
+  classRate: Math.round(Number(now.classRate)) || 0,
+  classRateS: Math.round(Number(now.classRateS)) || 0,
+  salary: Number(now.salary) || 0,
+  students: now.students || 0,
+  freeSlots: now.freeSlots || 16,
+  totalSlots: 16,
+  leaveBalance: now.leaveBalance || Number(((LLQAApp.ctx && LLQAApp.ctx.appSettings) || {}).annualLeave) || 14, // v72: Settings → Leave Allocation
+  leaveTaken: now.leaveTaken || 0,
+  perfRating: now.perfRating || 0,
+  classCompletion: now.classCompletion || 0,
+  studentSatisfaction: now.studentSatisfaction || 0,
+  attendanceRate: now.attendanceRate || 0,
+});
 // the next S/No (after a teacher was deleted, "how many + 1" was a number already in use)
 const llqaNextSno = (teachers) => (teachers || []).reduce((m, t) => Math.max(m, Number(t && t.sno) || 0), 0) + 1;
 
@@ -253,11 +270,12 @@ const llqaTeacherBooked = (t) => {
 };
 
 /* ---------- where a family lives ---------- */
-const LLQA_COUNTRIES = ["USA", "Canada", "UK", "UAE", "Australia", "Other"];
+// v95: countries with one clock are known by themselves (their city is optional); "Other": the nearest big city sets the clock
+const LLQA_COUNTRIES = ["USA", "Canada", "UK", "UAE", "Australia", "Saudi Arabia", "Qatar", "Kuwait", "Bahrain", "Oman", "Ireland", "Germany", "France", "Netherlands", "Belgium", "Norway", "Sweden", "Denmark", "Finland", "Switzerland", "Austria", "Italy", "Spain", "Portugal", "Greece", "Turkey", "New Zealand", "Malaysia", "Singapore", "South Africa", "Egypt", "Pakistan", "India", "Bangladesh", "Other"];
 // "United States", "uk", "England" → the list's own name
 const llqaCountryOf = (v) => {
   const t = llqaClean(v), k = t.toLowerCase().replace(/\./g, "");
-  const map = { us: "USA", usa: "USA", america: "USA", "united states": "USA", "united states of america": "USA", uk: "UK", gb: "UK", england: "UK", britain: "UK", "great britain": "UK", "united kingdom": "UK", uae: "UAE", emirates: "UAE", "united arab emirates": "UAE" };
+  const map = { us: "USA", usa: "USA", america: "USA", "united states": "USA", "united states of america": "USA", uk: "UK", gb: "UK", england: "UK", britain: "UK", "great britain": "UK", "united kingdom": "UK", uae: "UAE", emirates: "UAE", "united arab emirates": "UAE", ksa: "Saudi Arabia", saudi: "Saudi Arabia", holland: "Netherlands", "the netherlands": "Netherlands", nz: "New Zealand", "republic of ireland": "Ireland", "türkiye": "Turkey", turkiye: "Turkey" };
   return map[k] || LLQA_COUNTRIES.find((x) => x.toLowerCase() === k) || t;
 };
 // the state in the list's own spelling ("texas" → "Texas")
@@ -268,6 +286,16 @@ const llqaStateOf = (country, state) => {
 // v93: another country's state is not kept when the country is changed: "Canada" with "Texas" still behind it showed an
 // empty State box, and the class times were worked out with Texas's clock
 const llqaStateKeep = (country, state) => ((COUNTRY_STATES[country] || []).includes(state) ? state : "");
+// v95: a country without a list of states: the city box, and what the CRM makes of it
+const llqaCityBox = (country, state) => {
+  const own = LLQABooking.timezoneFor(country, "");
+  const tz = own || LLQABooking.timezoneFor(country, state);
+  return {
+    label: own ? "City (optional)" : "City (sets the time zone)",
+    placeholder: own ? "e.g. " + llqaZoneLabel(own) : "Nearest big city, e.g. Nairobi",
+    hint: tz ? { ok: true, text: "✓ Clock of " + llqaZoneLabel(tz) } : { ok: false, text: String(state || "").trim() ? "⚠ This city isn't known: type the nearest big city." : "⚠ Needed: class times are worked out from it." },
+  };
+};
 // the choices of a State box: a value that isn't in the list is shown too, not hidden
 const llqaStateOpts = (country, state) => [...new Set(["", ...(COUNTRY_STATES[country || "USA"] || []), ...(state ? [state] : [])])];
 
@@ -366,6 +394,29 @@ const llqaKinOf = (r, lists) => {
 const llqaFamilyAsk = (r, x) =>
   "“" + r.family + "” is already the family group of " + x.name + " (parent " + (x.parent || "—") + (x.phone ? ", " + x.phone : "") + ").\n\nIs " + r.name + " from the same family?\n\n" +
   "OK = the same family: one Parent ID, and the parents see all these children in their portal.\n";
+// the record of a new student, from a checked form and its booking plan (one place: the forms, and the import of v95)
+const llqaStudentMake = (r, pl, o) => {
+  const B = LLQABooking, today = todayPK(), both = o.twin && o.twin.both, rows = Array.isArray(r.schedule) ? r.schedule : [];
+  const trial = llqaInTrial(r);
+  const fields = llqaClassFields(pl.items.map((it) => ({ day: it.day, time: it.time, teacher: it.teacher, pktDay: it.pktDay, pktSlot: it.slot })));
+  const named = !pl.items.length && r.teacher && r.teacher !== "Unassigned" && rows[0] && rows[0].teacher === r.teacher ? r.teacher : ""; // chosen without a time
+  return {
+    id: B.nextStudentId([o.list, o.master, ...(o.more || [])], o.teachers),
+    name: r.name, code: r.code || "", age: parseInt(r.age) || 0, gender: r.gender || "", parent: r.parent, family: r.family || (both && both.family) || "",
+    country: r.country || "USA", state: r.state || "", course: r.course,
+    ...fields,
+    teacher: pl.items.length ? fields.teacher : named || "Unassigned",
+    hoursPerWeek: pl.items.length ? fields.hoursPerWeek : r.hoursPerWeek || "",
+    fee: r.fee || "trial", dor: r.dor || today, phone: r.phone || (both && both.phone) || "", email: r.email || (both && both.email) || "", classType: r.classType || "Regular",
+    fee_amount: r.fee_amount || "", currency: r.currency || "USD", status: "active",
+    page: 0, qaida: 0, attended: 0, totalClasses: 0, attendance: 100, lastLesson: "", lastDate: "", lB: "Good", lP: "Satisfactory", lH: "Not Assigned", lR: "N/A", lT: "N/A",
+    notes: r.notes, referredBy: r.referredBy || "", specificSubject: r.specificSubject,
+    trial: trial ? "trial" : "", trialStart: trial ? r.dor || today : "", trialTarget: trial ? llqaTrialTarget(r) : "", // v65
+    tz: pl.tz || "", addedAt: today, teacherGender: r.teacherGender || "", // v66, v67
+    addedBy: llqaPayActor(), ...llqaFamFields(r), // v95: who added them (the admins hear of it), the family discount
+    parentId: (((o.kin || {}).sib || (o.kin || {}).ask) || {}).parentId || B.newParentId([...o.list, ...o.master]),
+  };
+};
 const llqaPlanProblem = (list) => "Student NOT saved — please fix the class schedule first:\n\n• " + list.join("\n• ");
 // a new student, from any page: checked, booked in the Timetable (every class or none) and saved in one step
 // → {error} | {cancelled} | {ok, student}. o: {refId, waitId, leadId}
@@ -396,24 +447,7 @@ const llqaStudentAdd = (form, o) => {
     fit: (t) => llqaTeacherMisfit(t, r.course, r.specificSubject),
   });
   if (pl.problems.length) return { error: llqaPlanProblem(pl.problems) };
-  const trial = llqaInTrial(r);
-  const fields = llqaClassFields(pl.items.map((it) => ({ day: it.day, time: it.time, teacher: it.teacher, pktDay: it.pktDay, pktSlot: it.slot })));
-  const named = !pl.items.length && r.teacher && r.teacher !== "Unassigned" && rows[0] && rows[0].teacher === r.teacher ? r.teacher : ""; // chosen without a time
-  const stu = {
-    id: B.nextStudentId([list, lsRead("students", []), master, lsRead("salesMasterData", [])], teachers),
-    name: r.name, code: r.code || "", age: parseInt(r.age) || 0, gender: r.gender || "", parent: r.parent, family: r.family || (twin.both && twin.both.family) || "",
-    country: r.country || "USA", state: r.state || "", course: r.course,
-    ...fields,
-    teacher: pl.items.length ? fields.teacher : named || "Unassigned",
-    hoursPerWeek: pl.items.length ? fields.hoursPerWeek : r.hoursPerWeek || "",
-    fee: r.fee || "trial", dor: r.dor || today, phone: r.phone || (twin.both && twin.both.phone) || "", email: r.email || (twin.both && twin.both.email) || "", classType: r.classType || "Regular",
-    fee_amount: r.fee_amount || "", currency: r.currency || "USD", status: "active",
-    page: 0, qaida: 0, attended: 0, totalClasses: 0, attendance: 100, lastLesson: "", lastDate: "", lB: "Good", lP: "Satisfactory", lH: "Not Assigned", lR: "N/A", lT: "N/A",
-    notes: r.notes, referredBy: r.referredBy || "", specificSubject: r.specificSubject,
-    trial: trial ? "trial" : "", trialStart: trial ? r.dor || today : "", trialTarget: trial ? llqaTrialTarget(r) : "", // v65
-    tz: pl.tz || "", addedAt: today, teacherGender: r.teacherGender || "", // v66, v67
-    parentId: ((kin.sib || kin.ask) || {}).parentId || B.newParentId([...list, ...master]),
-  };
+  const stu = llqaStudentMake(r, pl, { list, master, teachers, twin, kin, more: [lsRead("students", []), lsRead("salesMasterData", [])] });
   const sibNew = base && ((stu.family && !base.family) || !base.parentId) ? { family: base.family || stu.family, parentId: base.parentId || stu.parentId } : null;
   let next = null;
   if (pl.items.length) {
@@ -618,6 +652,7 @@ const llqaStudentEdit = (id, form, second) => {
   // the hours follow the classes; typed by hand only while there are none
   if (!rows.length && has("hoursPerWeek")) fields.hoursPerWeek = r.hoursPerWeek || "";
   const saved = { ...pick, ...llqaTrialFields(s, r), ...(next.tz !== undefined ? { tz: next.tz } : {}), ...fields };
+  if (s.famPct && pick.fee_amount !== undefined && Number(pick.fee_amount) !== Number(s.fee_amount)) Object.assign(saved, { famPct: "", feeFull: "" }); // v95: another fee now
   if (list) ctx.setTeachers(list);
   ctx.setStudents((prev) => (prev || []).map((x) => (x && String(x.id) === String(id) ? { ...x, ...saved } : x)));
   if (typeof ctx.upsertSalesMaster === "function") ctx.upsertSalesMaster([{ ...s, ...saved }]);

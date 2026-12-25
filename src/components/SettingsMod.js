@@ -1159,13 +1159,19 @@ const SettingsMod = ({
             React.createElement(
               SettingRow,
               { off: "pushEnabled",
-                label: "Push Notifications",
-                desc: "Browser push notifications",
+                label: "Desktop Notices",
+                desc: "Notices that need somebody also show on the desktop while the CRM is behind other windows",
               },
-              React.createElement(Toggle, {
-                value: settings.pushEnabled,
-                onChange: (v) => update("pushEnabled", v),
-              }),
+              React.createElement(
+                "div",
+                { style: { display: "flex", gap: 10, alignItems: "center" } },
+                settings.pushEnabled !== false ? React.createElement(LLQADeskRow, null) : null, // v95: each computer allows it once
+                React.createElement(Toggle, {
+                  label: "Desktop Notices",
+                  value: settings.pushEnabled !== false,
+                  onChange: (v) => update("pushEnabled", v),
+                }),
+              ),
             ),
             React.createElement(
               SettingRow,
@@ -1190,7 +1196,7 @@ const SettingsMod = ({
               SettingRow,
               { off: "notifyFeeOverdue",
                 label: "Fee Overdue Alert",
-                desc: "Notify when student fee is 5+ days overdue",
+                desc: "When a student's fee becomes overdue (grace period: Fees & Pricing)",
               },
               React.createElement(Toggle, {
                 value: settings.notifyFeeOverdue,
@@ -1201,7 +1207,7 @@ const SettingsMod = ({
               SettingRow,
               { off: "notifyAttendance",
                 label: "Attendance Alert",
-                desc: "Notify if teacher doesn't check in by shift start",
+                desc: "10 minutes after a shift starts: who hasn't signed in. You hear it, and each team lead for their own teachers",
               },
               React.createElement(Toggle, {
                 value: settings.notifyAttendance,
@@ -1212,7 +1218,7 @@ const SettingsMod = ({
               SettingRow,
               { off: "notifyNewEnroll",
                 label: "New Enrollment",
-                desc: "Notify admin on new student registration",
+                desc: "When somebody else adds a student, the admins hear of it",
               },
               React.createElement(Toggle, {
                 value: settings.notifyNewEnroll,
@@ -1223,7 +1229,7 @@ const SettingsMod = ({
               SettingRow,
               { off: "notifyTeacherLate",
                 label: "Teacher Late Arrival",
-                desc: "Alert team lead when teacher is late",
+                desc: "Who came late and by how much: you, and the teacher's team lead",
               },
               React.createElement(Toggle, {
                 value: settings.notifyTeacherLate,
@@ -1233,8 +1239,8 @@ const SettingsMod = ({
             React.createElement(
               SettingRow,
               { off: "notifyDailyReport",
-                label: "Daily Report Email",
-                desc: "Send end-of-day summary to admin",
+                label: "Daily Report",
+                desc: "Each morning: yesterday in one look. Print it, copy it or send it on WhatsApp",
               },
               React.createElement(Toggle, {
                 value: settings.notifyDailyReport,
@@ -1270,7 +1276,7 @@ const SettingsMod = ({
               SettingRow,
               { off: "familyDiscount2",
                 label: "Family Discount (2 siblings)",
-                desc: "Automatic 10% off when 2+ students from same family",
+                desc: "Offered with one press on the fee when a second child is added",
               },
               React.createElement(
                 "div",
@@ -1288,26 +1294,15 @@ const SettingsMod = ({
                       : true,
                   onChange: (v) => update("familyDiscount2", v),
                 }),
-                React.createElement(
-                  "span",
-                  {
-                    style: {
-                      color: c.text,
-                      fontSize: 12,
-                      fontWeight: 600,
-                      minWidth: 28,
-                      textAlign: "right",
-                    },
-                  },
-                  "10%",
-                ),
+                React.createElement(LLQANum, { type: "number", min: 0, max: 90, "aria-label": "Family discount, percent (2 children)", value: settings.familyDiscount2Pct !== undefined ? settings.familyDiscount2Pct : 10, onChange: (e) => update("familyDiscount2Pct", Math.max(0, Math.min(90, parseInt(e.target.value) || 0))), style: { width: 56, padding: "6px 8px", background: c.bgInput, border: "1px solid " + c.border, borderRadius: 5, color: c.text, fontSize: 12, textAlign: "center" } }), // v95
+                React.createElement("span", { style: { color: c.textSec, fontSize: 12 } }, "%"),
               ),
             ),
             React.createElement(
               SettingRow,
               { off: "familyDiscount3",
                 label: "Family Discount (3+ siblings)",
-                desc: "Larger discount for bigger families",
+                desc: "Offered from the third child on",
               },
               React.createElement(
                 "div",
@@ -1325,26 +1320,15 @@ const SettingsMod = ({
                       : true,
                   onChange: (v) => update("familyDiscount3", v),
                 }),
-                React.createElement(
-                  "span",
-                  {
-                    style: {
-                      color: c.text,
-                      fontSize: 12,
-                      fontWeight: 600,
-                      minWidth: 28,
-                      textAlign: "right",
-                    },
-                  },
-                  "15%",
-                ),
+                React.createElement(LLQANum, { type: "number", min: 0, max: 90, "aria-label": "Family discount, percent (3 or more)", value: settings.familyDiscount3Pct !== undefined ? settings.familyDiscount3Pct : 15, onChange: (e) => update("familyDiscount3Pct", Math.max(0, Math.min(90, parseInt(e.target.value) || 0))), style: { width: 56, padding: "6px 8px", background: c.bgInput, border: "1px solid " + c.border, borderRadius: 5, color: c.text, fontSize: 12, textAlign: "center" } }), // v95
+                React.createElement("span", { style: { color: c.textSec, fontSize: 12 } }, "%"),
               ),
             ),
             React.createElement(
               SettingRow,
               { off: "annualDiscount",
                 label: "Annual Payment Discount",
-                desc: "Pay 12 months upfront, save 1 month",
+                desc: "Record Payment offers a whole year for the price of 11 months; the 12th month is free",
               },
               React.createElement(Toggle, {
                 value:
@@ -1394,7 +1378,7 @@ const SettingsMod = ({
               SettingRow,
               { off: "gracePeriod",
                 label: "Grace Period (days)",
-                desc: "Days before late fee applies",
+                desc: "Days after the due day until a fee is overdue",
               },
               React.createElement(LLQANum, {
                 type: "number",
@@ -2272,6 +2256,7 @@ const SettingsMod = ({
               SettingRow,
               { off: "maxStudentsPerTeacher",
                 label: "Max Students per Teacher",
+                desc: "A teacher at this number comes last in the matching, and the form says so. 0 = no limit",
               },
               React.createElement(LLQANum, {
                 type: "number",
@@ -2452,6 +2437,8 @@ const SettingsMod = ({
       React.createElement(
         "div",
         {
+          role: "dialog",
+          "aria-modal": "true",
           style: {
             position: "fixed",
             inset: 0,
@@ -2638,6 +2625,8 @@ const SettingsMod = ({
       React.createElement(
         "div",
         {
+          role: "dialog",
+          "aria-modal": "true",
           style: {
             position: "fixed",
             inset: 0,
@@ -2854,6 +2843,8 @@ const SettingsMod = ({
       React.createElement(
         "div",
         {
+          role: "dialog",
+          "aria-modal": "true",
           style: {
             position: "fixed",
             inset: 0,
@@ -3019,6 +3010,8 @@ const SettingsMod = ({
       React.createElement(
         "div",
         {
+          role: "dialog",
+          "aria-modal": "true",
           style: {
             position: "fixed",
             inset: 0,
@@ -3265,6 +3258,8 @@ const SettingsMod = ({
       React.createElement(
         "div",
         {
+          role: "dialog",
+          "aria-modal": "true",
           style: {
             position: "fixed",
             inset: 0,
@@ -3402,6 +3397,8 @@ const SettingsMod = ({
       React.createElement(
         "div",
         {
+          role: "dialog",
+          "aria-modal": "true",
           style: {
             position: "fixed",
             inset: 0,

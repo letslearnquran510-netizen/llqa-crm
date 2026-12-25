@@ -1,6 +1,6 @@
 // v91: selectStyle (optional) goes to the dropdown — e.g. { minWidth: 0 } in a narrow grid column
 // v93: disabled — shown, not typed (worked out by the CRM; or a text: why)
-const Inp = ({ label, value, onChange, type = "text", placeholder, options, selectStyle, disabled }) =>
+const Inp = ({ label, value, onChange, type = "text", placeholder, options, selectStyle, disabled, hint }) =>
   React.createElement(
     "div",
     {
@@ -51,4 +51,6 @@ const Inp = ({ label, value, onChange, type = "text", placeholder, options, sele
             boxSizing: "border-box",
           },
         }),
+    // v95: a line under the box ({ ok, text }), e.g. whether a phone number can work
+    hint ? React.createElement("div", { "data-llqa": "hint", style: { marginTop: 3, fontSize: 10.5, lineHeight: 1.4, color: hint.ok ? c.textSec : c.warn } }, hint.text) : null,
   );
