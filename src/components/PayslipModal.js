@@ -20,9 +20,9 @@ const PayslipModal = ({ t, onClose, selectedMonth, appSettings }) => {
     if (!w) return;
 
     const logoHtml =
-      appSettings && appSettings.logoDataUrl
-        ? `<img src="${appSettings.logoDataUrl}" style="max-height: 60px; max-width: 250px; object-fit: contain;" alt="Logo" />`
-        : `<div class="brand">LLQA Academy</div>`;
+      llqaAcadLogoUrl()
+        ? `<img src="${llqaAcadLogoUrl()}" style="max-height: 60px; max-width: 250px; object-fit: contain;" alt="Logo" />`
+        : `<div class="brand">${escHTML(llqaAcademy())}</div>`; // v97: the name in Settings
 
     const html = `<!DOCTYPE html>
 <html>
@@ -118,7 +118,8 @@ const PayslipModal = ({ t, onClose, selectedMonth, appSettings }) => {
       <div>Paid Date: ${escHTML(t.pay.paidDate || "—")}</div>
     </div>
     <div style="text-align: right;">
-      <div style="font-weight: 900; color: #006838; font-size: 15px; margin-bottom: 6px; letter-spacing: 1px;">LLQA ACADEMY</div>
+      <div style="font-weight: 900; color: #006838; font-size: 15px; margin-bottom: 6px; letter-spacing: 1px;">${escHTML(llqaAcademy())}</div>
+      ${llqaAcadLines().map((x) => `<div>${escHTML(x)}</div>`).join("")}
       <div style="font-style: italic;">Computer-generated official document &bull; No signature required</div>
     </div>
   </div>
@@ -323,7 +324,7 @@ const PayslipModal = ({ t, onClose, selectedMonth, appSettings }) => {
                   marginBottom: 4,
                 },
               },
-              "LLQA Academy",
+              llqaAcademy(), // v97
             ),
             React.createElement(
               "div",
@@ -867,7 +868,7 @@ const PayslipModal = ({ t, onClose, selectedMonth, appSettings }) => {
                   letterSpacing: 0.5,
                 },
               },
-              "LLQA Academy",
+              llqaAcademy(), // v97
             ),
             React.createElement(
               "div",

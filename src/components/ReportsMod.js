@@ -719,7 +719,7 @@ const ReportsMod = ({
           },
           {
             h: "Margin",
-            render: (x) => x.margin + "%",
+            render: (x) => llqaMarginPct(x.margin), // v97
           },
         ],
         "No revenue or expense records yet \u2014 post payments and liabilities to build the P&L.",

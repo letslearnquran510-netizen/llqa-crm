@@ -463,7 +463,7 @@ const llqaProcPrint = (p) => {
   const total = llqaR2(llqaPoLines(p).reduce((a, l) => a + llqaPN(l.qty) * llqaPN(l.unitCost), 0));
   return llqaPrintDoc(
     p.poNum,
-    "<div class='muted'>" + escHTML(llqaAcademy()) + "</div><h1>Purchase Order " + escHTML(p.poNum) + "</h1>" +
+    llqaAcadLogo() + "<div class='muted'>" + escHTML(llqaAcademy()) + "</div><h1>Purchase Order " + escHTML(p.poNum) + "</h1>" +
       "<div class='muted'>" + escHTML(llqaDateLabel(p.date) || p.date || "") + " · " + escHTML((LLQA_PO_STATES[p.status] || [p.status || ""])[0]) + "</div>" +
       "<h2>Supplier</h2><div>" + escHTML(p.vendor || "—") + "</div>" +
       (vd.contact || vd.phone || vd.email ? "<div class='muted'>" + escHTML([vd.contact, vd.phone, vd.email].filter(Boolean).join(" · ")) + "</div>" : "") +
@@ -846,9 +846,9 @@ const ProcurementMod = ({ procInventory, setProcInventory, procPurchases, setPro
             React.createElement(
               "div",
               { key: x.m, style: { display: "flex", alignItems: "center", gap: 8, marginBottom: 6, fontSize: 12 } },
-              React.createElement("span", { style: { width: 72, color: c.textSec } }, llqaMonthLabel(x.m)),
+              React.createElement("span", { style: { minWidth: 104, whiteSpace: "nowrap", color: c.textSec } }, llqaMonthLabel(x.m)), // v97: one line
               React.createElement("div", { style: { flex: 1, height: 8, background: c.bgDeep, borderRadius: 4 } }, React.createElement("div", { style: { width: Math.round((x.v / maxM) * 100) + "%", height: 8, borderRadius: 4, background: c.accent } })),
-              React.createElement("span", { style: { width: 96, textAlign: "right", color: c.text, fontWeight: 700 } }, llqaPKR(x.v)),
+              React.createElement("span", { style: { minWidth: 96, whiteSpace: "nowrap", textAlign: "right", color: c.text, fontWeight: 700 } }, llqaPKR(x.v)),
             ),
           ),
         ],

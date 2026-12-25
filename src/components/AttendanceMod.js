@@ -914,16 +914,7 @@ const AttendanceMod = ({
                         padding: "8px",
                       },
                     },
-                    React.createElement(Badge, {
-                      text: t.shift,
-                      color: (t.shift || "").includes("Morning")
-                        ? "warn"
-                        : (t.shift || "").includes("Evening")
-                          ? "cyan"
-                          : (t.shift || "").includes("Night")
-                            ? "purple"
-                            : "accent",
-                    }),
+                    React.createElement(LLQAShiftTags, { t }),
                   ),
                   React.createElement(
                     "td",
@@ -1948,16 +1939,7 @@ const AttendanceMod = ({
                         padding: "7px 6px",
                       },
                     },
-                    React.createElement(Badge, {
-                      text: t.shift,
-                      color: (t.shift || "").includes("Morning")
-                        ? "warn"
-                        : (t.shift || "").includes("Evening")
-                          ? "cyan"
-                          : (t.shift || "").includes("Night")
-                            ? "purple"
-                            : "accent",
-                    }),
+                    React.createElement(LLQAShiftTags, { t }),
                   ),
                   React.createElement(
                     "td",
@@ -2338,16 +2320,7 @@ const AttendanceMod = ({
                           padding: "8px",
                         },
                       },
-                      React.createElement(Badge, {
-                        text: t.shift,
-                        color: (t.shift || "").includes("Morning")
-                          ? "warn"
-                          : (t.shift || "").includes("Evening")
-                            ? "cyan"
-                            : (t.shift || "").includes("Night")
-                              ? "purple"
-                              : "accent",
-                      }),
+                      React.createElement(LLQAShiftTags, { t }),
                     ),
                     React.createElement(
                       "td",

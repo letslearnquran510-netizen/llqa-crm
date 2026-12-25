@@ -34,7 +34,7 @@ const DashMod = ({ teachers, setPage, students }) => {
               fontWeight: 700,
             },
           },
-          llqaGreeting() + ", " + llqaFirstName(), // v69: good morning / afternoon / evening, the person signed in
+          llqaGreeting() + (llqaFirstName() ? ", " + llqaFirstName() : ""), // v69: good morning / afternoon / evening, the person signed in
         ),
         React.createElement(
           "p",

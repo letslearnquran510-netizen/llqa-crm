@@ -8614,10 +8614,17 @@ const llqaGreeting = () => {
   const h = new Date().getHours();
   return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
 };
+// v97: a name that is only the role ("super admin") is not said as a name ("Good morning, super"); "mohsin" → "Mohsin"
 const llqaFirstName = () => {
-  const u = (LLQAApp.ctx && LLQAApp.ctx.user) || {};
-  return String(u.name || "").trim().split(/\s+/)[0] || "there";
+  const n = String(((LLQAApp.ctx && LLQAApp.ctx.user) || {}).name || "").trim();
+  if (/^(super[\s_-]*admin(istrator)?|admin(istrator)?|owner|super|office|crm)$/i.test(n)) return "";
+  const f = n.split(/\s+/)[0] || "";
+  return f.charAt(0).toUpperCase() + f.slice(1);
 };
+// v97: the profit as a share of the revenue. In a month that has just begun the salaries are many times the revenue, and
+// "margin -25641.2%" says nothing
+const llqaMarginText = (m) => (m == null || !isFinite(m) ? "" : m < -100 ? "costs more than twice the revenue" : "margin " + m + "%");
+const llqaMarginPct = (m) => (m == null || !isFinite(m) ? "\u2014" : m < -100 ? "under \u2212100%" : m + "%");
 const llqaShortMonth = (ym) => {
   const [y, m] = String(ym).split("-").map(Number);
   return new Date(Date.UTC(y, (m || 1) - 1, 15)).toLocaleDateString("en-US", { month: "short", timeZone: "UTC" });
@@ -10199,6 +10206,73 @@ const llqaAcademy = () => {
   const a = ((LLQAApp.ctx || {}).appSettings || {});
   return a.academyName || a.orgName || a.name || "Let's Learn Quran Academy";
 };
+/* v97: the academy's own details (Settings → Academy Profile) on what is printed for families, teachers and suppliers. They
+   were kept but printed nowhere, and the invoice named an e-mail address nobody had set. The numbers the first version
+   came with were only examples: they count as empty */
+const LLQA_ACAD_SAMPLE = { whatsapp: "+92 300 0000000", regNumber: "LLQA-2021-3847", ntnNumber: "7823456-9", facebook: "facebook.com/llqa", instagram: "instagram.com/llqa", youtube: "youtube.com/@llqa" };
+const llqaAcadSample = (k, v) => !!LLQA_ACAD_SAMPLE[k] && String(v || "").trim() === LLQA_ACAD_SAMPLE[k];
+const llqaAcadHint = (k, v) => (llqaAcadSample(k, v) ? { ok: false, text: "This is an example from the first version, not yours. It is never printed. Write your own, or empty the box." } : null);
+const llqaAcadSet = (set) => set || (LLQAApp.ctx || {}).appSettings || {};
+const llqaAcadVal = (k, set) => {
+  const v = String(llqaAcadSet(set)[k] || "").trim();
+  return llqaAcadSample(k, v) ? "" : v;
+};
+// what the office switched off there ("On receipts, invoices and payslips") stays off the paper
+const llqaAcadOff = (set) => (Array.isArray(llqaAcadSet(set).printOff) ? llqaAcadSet(set).printOff : []);
+const llqaAcadOut = (k, set) => (llqaAcadOff(set).includes(k) ? "" : llqaAcadVal(k, set));
+// "Phone … · WhatsApp … · mail · website"
+const llqaAcadReach = (set, noSite) => {
+  const ph = llqaAcadOut("phone", set), wa = llqaAcadOut("whatsapp", set), one = ph && wa && ph.replace(/\D/g, "") === wa.replace(/\D/g, "");
+  return [ph ? (one ? "Phone and WhatsApp " : "Phone ") + ph : "", wa && !one ? "WhatsApp " + wa : "", llqaAcadOut("email", set), noSite ? "" : llqaAcadOut("website", set).replace(/^https?:\/\//i, "").replace(/\/+$/, "")].filter(Boolean).join(" · ");
+};
+const llqaAcadIds = (set) => [["Registration No. ", "regNumber"], ["NTN ", "ntnNumber"]].filter(([, k]) => llqaAcadOut(k, set)).map(([l, k]) => l + llqaAcadOut(k, set)).join(" · ");
+const llqaAcadLines = (set) => [llqaAcadOut("address", set), llqaAcadReach(set), llqaAcadIds(set)].filter(Boolean);
+// the foot of a printed page
+const llqaAcadFoot = () => {
+  const l = llqaAcadLines();
+  return l.length ? "<div class='acad' style='margin-top:32px;padding-top:10px;border-top:1px solid #ddd;color:#555;font-size:11.5px;line-height:1.6;text-align:center'><b>" + escHTML(llqaAcademy()) + "</b><br>" + l.map(escHTML).join("<br>") + "</div>" : "";
+};
+const llqaAcadLogoUrl = (set) => (llqaAcadOff(set).includes("logoDataUrl") ? "" : llqaAcadSet(set).logoDataUrl || "");
+/* Settings → Academy Profile → On receipts, invoices and payslips: what is written there is printed by itself; each detail
+   can be switched off, and the paper is shown as it will be */
+const LLQA_ACAD_PRINT = [["logoDataUrl", "Logo"], ["address", "Address"], ["phone", "Phone"], ["whatsapp", "WhatsApp"], ["email", "Email"], ["website", "Website"], ["regNumber", "Registration No."], ["ntnNumber", "NTN"]];
+const LLQAAcadPrint = ({ settings, update }) => {
+  const off = llqaAcadOff(settings), lines = llqaAcadLines(settings), logo = llqaAcadLogoUrl(settings);
+  return React.createElement(
+    React.Fragment,
+    null,
+    React.createElement("div", { style: { color: c.textSec, fontSize: 12, lineHeight: 1.5, margin: "6px 0 14px" } }, "What you write above is printed by itself on receipts, invoices, payslips, certificates, progress reports and purchase orders. Change a number above and the next one printed has it. Switch off what should not be printed."),
+    React.createElement(
+      "div",
+      { style: { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: "12px 14px", marginBottom: 16 } },
+      LLQA_ACAD_PRINT.map(([k, label]) => {
+        const has = !!llqaAcadVal(k, settings);
+        return React.createElement(
+          "div",
+          { key: k, style: { display: "flex", alignItems: "center", gap: 10, opacity: has ? 1 : 0.65 } },
+          React.createElement(Toggle, { size: "sm", value: has && !off.includes(k), disabled: !has, label: "Print: " + label, onChange: (v) => update("printOff", v ? off.filter((x) => x !== k) : [...off.filter((x) => x !== k), k]) }),
+          React.createElement(
+            "div",
+            { style: { minWidth: 0 } },
+            React.createElement("div", { style: { color: c.text, fontSize: 12, fontWeight: 600 } }, label),
+            has ? null : React.createElement("div", { style: { color: c.textSec, fontSize: 10.5 } }, llqaAcadSample(k, settings[k]) ? "still the example" : k === "logoDataUrl" ? "no logo yet" : "nothing written"),
+          ),
+        );
+      }),
+    ),
+    React.createElement(
+      "div",
+      { "data-llqa": "paper", style: { background: "#ffffff", border: "1px solid " + c.border, borderRadius: 8, padding: "18px 20px", textAlign: "center", color: "#444", fontSize: 11.5, lineHeight: 1.6, overflowWrap: "anywhere" } },
+      logo ? React.createElement("img", { src: logo, alt: "", style: { maxHeight: 48, maxWidth: 200, objectFit: "contain", display: "block", margin: "0 auto 8px" } }) : null,
+      React.createElement("b", { style: { color: "#111" } }, settings.academyName || "Let's Learn Quran Academy"),
+      lines.map((l, i) => React.createElement("div", { key: i }, l)),
+    ),
+  );
+};
+const llqaAcadLogo = (mid) => {
+  const u = llqaAcadLogoUrl();
+  return u ? "<img alt='' src='" + escHTML(u) + "' style='max-height:56px;max-width:220px;object-fit:contain;display:block;margin:0 " + (mid ? "auto" : "0") + " 12px'>" : "";
+};
 const LLQAInvoiceWin = ({ studentId, ym, onClose }) => {
   const ctx = LLQAApp.ctx;
   const s = llqaFindStudent(studentId);
@@ -10224,7 +10298,7 @@ const LLQAInvoiceWin = ({ studentId, ym, onClose }) => {
     const w = window.open("", "_blank");
     if (!w) return;
     const esc = (t) => String(t).replace(/[&<>]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[ch]);
-    w.document.write("<html><head><title>" + esc(no) + "</title><style>body{font-family:Arial,sans-serif;padding:32px;color:#111}h1{font-size:20px;margin:0 0 4px}table{border-collapse:collapse;margin-top:18px;width:100%;max-width:560px}td{padding:7px 10px;border-bottom:1px solid #ddd;font-size:13px}td:first-child{color:#555;width:140px}</style></head><body><h1>" + esc(llqaAcademy()) + "</h1><div>Fee invoice</div><table>" + lines.map((r) => "<tr><td>" + esc(r[0]) + "</td><td>" + esc(r[1]) + "</td></tr>").join("") + "</table></body></html>");
+    w.document.write("<html><head><title>" + esc(no) + "</title><style>body{font-family:Arial,sans-serif;padding:32px;color:#111}h1{font-size:20px;margin:0 0 4px}table{border-collapse:collapse;margin-top:18px;width:100%;max-width:560px}td{padding:7px 10px;border-bottom:1px solid #ddd;font-size:13px}td:first-child{color:#555;width:140px}</style></head><body>" + llqaAcadLogo() + "<h1>" + esc(llqaAcademy()) + "</h1><div>Fee invoice</div><table>" + lines.map((r) => "<tr><td>" + esc(r[0]) + "</td><td>" + esc(r[1]) + "</td></tr>").join("") + "</table>" + llqaAcadFoot() + "</body></html>");
     w.document.close();
     if (w.print) w.print();
   };
@@ -11800,12 +11874,14 @@ const llqaTrainNotice = (u, day) => {
   return toast ? { sig: "o:" + day, toast } : null;
 };
 /* printing (certificates, receipts, reports) */
-const llqaPrintDoc = (title, body) => {
+// v97: with the academy's details at the foot; own = the office's own report, without them
+const llqaPrintDoc = (title, body, own) => {
   const w = window.open("", "_blank");
   if (!w) return false;
   w.document.write(
     "<!DOCTYPE html><html><head><meta charset='utf-8'><title>" + escHTML(title) + "</title><style>body{font-family:Arial,Helvetica,sans-serif;color:#111;padding:32px;max-width:760px;margin:auto}h1{font-size:22px;margin:0 0 4px}h2{font-size:15px;margin:22px 0 6px}table{border-collapse:collapse;width:100%;margin-top:10px}td,th{padding:7px 9px;border-bottom:1px solid #ddd;font-size:13px;text-align:left;vertical-align:top}th{color:#555;font-weight:600}.muted{color:#666;font-size:12px}.cert{border:6px double #926f18;padding:40px;text-align:center}.cert h1{font-size:30px;color:#926f18;margin:10px 0}.cert .name{font-size:26px;font-weight:700;margin:18px 0 6px}</style></head><body>" +
       body +
+      (own ? "" : llqaAcadFoot()) +
       "</body></html>",
   );
   w.document.close();
@@ -11818,7 +11894,7 @@ const llqaPrintDoc = (title, body) => {
 const llqaCertPrint = (p, a) =>
   llqaPrintDoc(
     a.certNo || "Certificate",
-    "<div class='cert'><div class='muted'>" + escHTML(llqaAcademy()) + "</div><h1>Certificate of Completion</h1><div>This is to certify that</div><div class='name'>" + escHTML(llqaAttName(a)) + "</div><div>has completed</div><h2>" + escHTML(p.topic || "") + "</h2><div class='muted'>" +
+    "<div class='cert'>" + llqaAcadLogo(true) + "<div class='muted'>" + escHTML(llqaAcademy()) + "</div><h1>Certificate of Completion</h1><div>This is to certify that</div><div class='name'>" + escHTML(llqaAttName(a)) + "</div><div>has completed</div><h2>" + escHTML(p.topic || "") + "</h2><div class='muted'>" +
       escHTML([p.category, llqaIsDay(p.date) ? llqaDateLabel(p.date) : "", Number(p.duration) ? llqaMany(p.duration, "hour") : "", a.score !== "" && a.score != null ? "score " + a.score + "%" : "", p.trainer ? "trainer " + p.trainer : ""].filter(Boolean).join(" · ")) +
       "</div><p class='muted' style='margin-top:30px'>Certificate " + escHTML(a.certNo || "") + "</p></div>",
   );
@@ -11993,7 +12069,7 @@ const llqaFamPaidCheck = (s, f) => {
 const llqaReceiptPrint = (s, p) =>
   llqaPrintDoc(
     p.receiptNo || "Receipt",
-    "<h1>" + escHTML(llqaAcademy()) + "</h1><div class='muted'>Payment receipt</div><table>" +
+    llqaAcadLogo() + "<h1>" + escHTML(llqaAcademy()) + "</h1><div class='muted'>Payment receipt</div><table>" +
       [
         ["Receipt", p.receiptNo || "—"],
         ["Received from", (s && s.parent) || ""],
@@ -12042,7 +12118,7 @@ const llqaFamMonths = (s) => {
 const llqaFamReportPrint = (s, r) =>
   llqaPrintDoc(
     s.name + " — " + llqaMonthLabel(r.ym),
-    "<h1>" + escHTML(s.name) + " — " + escHTML(llqaMonthLabel(r.ym)) + "</h1><div class='muted'>" + escHTML(llqaAcademy()) + " · monthly progress report" + (r.teachers.length ? " · teacher " + escHTML(r.teachers.join(", ")) : "") + "</div><table>" +
+    llqaAcadLogo() + "<h1>" + escHTML(s.name) + " — " + escHTML(llqaMonthLabel(r.ym)) + "</h1><div class='muted'>" + escHTML(llqaAcademy()) + " · monthly progress report" + (r.teachers.length ? " · teacher " + escHTML(r.teachers.join(", ")) : "") + "</div><table>" +
       [
         ["Classes", r.classes + (r.pct == null ? "" : " · attended " + r.attended + " (" + r.pct + "%)")],
         ["Late / absent / excused", r.late + " / " + r.absent + " / " + r.excused],
@@ -13269,7 +13345,7 @@ const llqaRepSummary = (ym, m, prev) => {
   const st = m.students || {};
   const parts = [];
   if (mm.revenue != null) parts.push("revenue " + llqaPKR(mm.revenue) + (pm.revenue ? " (" + llqaRepDelta(mm.revenue, pm.revenue, true).replace(/ \(.*\)$/, "") + " on " + llqaMonthLabel(llqaMonthAdd(ym, -1)).slice(0, 3) + ")" : ""));
-  if (mm.net != null) parts.push("net " + llqaPKR(mm.net) + (mm.margin != null ? " (margin " + mm.margin + "%)" : ""));
+  if (mm.net != null) parts.push("net " + llqaPKR(mm.net) + (mm.margin != null ? " (" + llqaMarginText(mm.margin) + ")" : ""));
   if (mm.cashIn != null) parts.push("collected " + llqaPKR(mm.cashIn) + (mm.rate != null ? " (" + mm.rate + "% of billed)" : ""));
   if (st.new != null) parts.push("+" + st.new + " new paying, " + st.quits + " quit" + (st.churn != null ? " (churn " + st.churn + "%)" : ""));
   return "📈 " + llqaMonthLabel(ym) + " closed — " + parts.join(", ") + ".";
@@ -13316,14 +13392,15 @@ const llqaRepOpen = (ym) => {
 /* ---------- the views ---------- */
 const llqaRepRow = (label, a, b, opt) => {
   const o = opt || {};
-  const f = (v) => (v == null ? "—" : o.money ? llqaPKR(v) : o.pct ? v + "%" : String(v));
+  const f = (v) => (v == null ? "—" : o.money ? llqaPKR(v) : o.pct ? llqaMarginPct(v) : String(v));
+  const far = o.pct && (Number(a) < -100 || Number(b) < -100); // v97
   return React.createElement(
     "tr",
     { key: o.key || label },
     llqaTd(React.createElement("span", { style: { fontWeight: o.bold ? 800 : 500, color: c.text, paddingLeft: o.indent ? 14 : 0 } }, label), "l"),
     llqaTd(React.createElement("span", { style: { fontWeight: o.bold ? 800 : 600, color: o.col || c.text, whiteSpace: "nowrap" } }, f(a)), "a", { textAlign: "right" }),
     llqaTd(f(b), "b", { textAlign: "right", color: c.textSec, whiteSpace: "nowrap" }),
-    llqaTd(React.createElement("span", { style: { color: a == null || b == null || Number(a) === Number(b) ? c.textMuted : (Number(a) > Number(b)) === !o.lowGood ? c.success : c.danger, whiteSpace: "nowrap", fontSize: 11 } }, a == null || b == null ? "" : llqaRepDelta(a, b, o.money)), "d", { textAlign: "right" }),
+    llqaTd(React.createElement("span", { style: { color: a == null || b == null || Number(a) === Number(b) ? c.textMuted : (Number(a) > Number(b)) === !o.lowGood ? c.success : c.danger, whiteSpace: "nowrap", fontSize: 11 } }, a == null || b == null || far ? "" : llqaRepDelta(a, b, o.money)), "d", { textAlign: "right" }),
   );
 };
 const llqaRepTable = (rows, ymA, ymB) => llqaTable(["", llqaMonthLabel(ymA), llqaMonthLabel(ymB), "Change"], rows.filter(Boolean));
@@ -13389,7 +13466,7 @@ const LLQARepMonthView = ({ month }) => {
     llqaRepKpi("rev", "Revenue", M.revenue == null ? "—" : llqaPKR(M.revenue), [vs(M.revenue, PM.revenue, true), lyv(M.revenue, ly && ly.money && ly.money.revenue, true)].filter(Boolean).join(" · ") || "fees billed for the month + other income", tgt("revenue", M.revenue, true)),
     llqaRepKpi("in", "Collected", M.cashIn == null ? "—" : llqaPKR(M.cashIn), [M.rate != null ? M.rate + "% of the month's fees" : "", vs(M.cashIn, PM.cashIn, true)].filter(Boolean).join(" · "), tg.collected > 0 ? tgt("collected", M.cashIn, true) : tgt("collectionRate", M.rate)),
     llqaRepKpi("cost", "Costs", M.costs == null ? "—" : llqaPKR(M.costs), (M.salariesEst ? "salaries estimated · " : "") + vs(M.costs, PM.costs, true)),
-    llqaRepKpi("net", "Net profit", M.net == null ? "—" : llqaPKR(M.net), [M.margin != null ? "margin " + M.margin + "%" : "", vs(M.net, PM.net, true)].filter(Boolean).join(" · "), { col: M.net < 0 ? c.danger : null, ...tgt("net", M.net, true) }),
+    llqaRepKpi("net", "Net profit", M.net == null ? "—" : llqaPKR(M.net), [llqaMarginText(M.margin), vs(M.net, PM.net, true)].filter(Boolean).join(" · "), { col: M.net < 0 ? c.danger : null, ...tgt("net", M.net, true) }),
     S ? llqaRepKpi("stu", "Paying students", S.end, "started with " + S.start + " · +" + S.new + " new · −" + S.quitPaid + " left", tgt("newStudents", S.new)) : null,
     S ? llqaRepKpi("churn", "Churn", S.churn == null ? "—" : S.churn + "%", S.quits + " quit" + (PS.churn != null ? " · " + llqaRepDelta(S.churn, PS.churn) + " pts on " + llqaMonthLabel(prevYm).slice(0, 3) : ""), { col: tg.churnMax > 0 && S.churn > tg.churnMax ? c.danger : null, ...tgt("churnMax", S.churn, false, true) }) : null,
     m.sales ? llqaRepKpi("sales", "Leads", m.sales.leads, m.sales.won + " won · " + m.sales.lost + " lost" + (m.sales.rate != null ? " · " + m.sales.rate + "% won" : "")) : null,
@@ -13558,7 +13635,7 @@ const LLQARepTrendsView = ({ month }) => {
       "div",
       { style: { display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 14 } },
       llqaStat("Revenue, 12 months", llqaPKR(sumOf("revenue")), null, null, "r"),
-      llqaStat("Net profit, 12 months", llqaPKR(sumOf("net")), sumOf("revenue") ? "margin " + Math.round((sumOf("net") / sumOf("revenue")) * 1000) / 10 + "%" : null, sumOf("net") < 0 ? c.danger : null, "n"),
+      llqaStat("Net profit, 12 months", llqaPKR(sumOf("net")), sumOf("revenue") > 0 ? llqaMarginText(Math.round((sumOf("net") / sumOf("revenue")) * 1000) / 10) : null, sumOf("net") < 0 ? c.danger : null, "n"),
       llqaStat("Collected, 12 months", llqaPKR(sumOf("cashIn")), null, null, "c"),
       llqaStat("New paying · quit", sumOf("new") + " · " + sumOf("quits"), null, null, "s"),
     ),
@@ -13573,7 +13650,7 @@ const LLQARepTrendsView = ({ month }) => {
               { key: r.ym },
               llqaTd([React.createElement("div", { key: "m", style: { fontWeight: 700, color: c.text, cursor: "pointer" }, onClick: () => llqaRepOpen(r.ym) }, llqaMonthLabel(r.ym)), r.closed ? llqaSmall("closed", c.success, "c") : r.ym === cur ? llqaSmall("in progress", c.accent, "p") : null], "m"),
               llqaTd(React.createElement("div", { style: { minWidth: 160 } }, React.createElement("div", { style: { fontSize: 11, color: c.text } }, llqaPKR(r.revenue) + " / " + llqaPKR(r.costs)), bar(r.revenue, c.accent), React.createElement("div", { style: { height: 3 } }), bar(r.costs, c.warn)), "r"),
-              llqaTd(React.createElement("span", { style: { fontWeight: 700, color: (r.net || 0) < 0 ? c.danger : c.success, whiteSpace: "nowrap" } }, llqaPKR(r.net) + (r.margin != null ? " · " + r.margin + "%" : "")), "n"),
+              llqaTd(React.createElement("span", { style: { fontWeight: 700, color: (r.net || 0) < 0 ? c.danger : c.success, whiteSpace: "nowrap" } }, llqaPKR(r.net) + (r.margin != null ? " · " + llqaMarginPct(r.margin) : "")), "n"),
               llqaTd(llqaPKR(r.cashIn) + (r.rate != null ? " · " + r.rate + "%" : ""), "c", { whiteSpace: "nowrap" }),
               llqaTd(r.start == null ? "—" : r.start + " → " + r.end + " (+" + r.new + " / −" + r.quits + ")", "s", { whiteSpace: "nowrap" }),
               llqaTd(r.churn == null ? "—" : r.churn + "%", "ch"),
@@ -13667,8 +13744,8 @@ const llqaRepPrint = (ym) => {
   const tg = llqaRepTargets(ym);
   const M = m.money || {};
   const PM = (p && p.money) || {};
-  const f = (v, money, pct) => (v == null ? "—" : money ? llqaPKR(v) : pct ? v + "%" : String(v));
-  const row = (label, a, b, money, pct, bold) => "<tr><td>" + (bold ? "<b>" : "") + escHTML(label) + (bold ? "</b>" : "") + "</td><td style='text-align:right'>" + escHTML(f(a, money, pct)) + "</td><td style='text-align:right'>" + escHTML(f(b, money, pct)) + "</td><td style='text-align:right'>" + escHTML(a == null || b == null ? "" : llqaRepDelta(a, b, money)) + "</td></tr>";
+  const f = (v, money, pct) => (v == null ? "—" : money ? llqaPKR(v) : pct ? llqaMarginPct(v) : String(v));
+  const row = (label, a, b, money, pct, bold) => "<tr><td>" + (bold ? "<b>" : "") + escHTML(label) + (bold ? "</b>" : "") + "</td><td style='text-align:right'>" + escHTML(f(a, money, pct)) + "</td><td style='text-align:right'>" + escHTML(f(b, money, pct)) + "</td><td style='text-align:right'>" + escHTML(a == null || b == null || (pct && (a < -100 || b < -100)) ? "" : llqaRepDelta(a, b, money)) + "</td></tr>";
   const table = (title, rows) => "<h2>" + escHTML(title) + "</h2><table><thead><tr><th></th><th style='text-align:right'>" + escHTML(llqaMonthLabel(ym)) + "</th><th style='text-align:right'>" + escHTML(llqaMonthLabel(llqaMonthAdd(ym, -1))) + "</th><th style='text-align:right'>Change</th></tr></thead><tbody>" + rows.join("") + "</tbody></table>";
   const S = m.students;
   const PS = (p && p.students) || {};
@@ -13686,7 +13763,7 @@ const llqaRepPrint = (ym) => {
     (m.owed ? "<h2>Owed by families</h2><table><tbody>" + LLQA_AGE_NAMES.map((n, i) => "<tr><td>" + escHTML(n) + "</td><td style='text-align:right'>" + escHTML(llqaPKR(m.owed.buckets[i])) + "</td></tr>").join("") + "<tr><td><b>Total</b></td><td style='text-align:right'><b>" + escHTML(llqaPKR(m.owed.total)) + "</b></td></tr></tbody></table>" : "") +
     (Object.keys(tg).length ? "<h2>Targets</h2><table><tbody>" + LLQA_REP_TARGETS.filter(([k]) => tg[k] != null).map(([k, l]) => "<tr><td>" + escHTML(l) + "</td><td style='text-align:right'>" + escHTML(String(tg[k])) + "</td></tr>").join("") + "</tbody></table>" : "") +
     "<p class='muted' style='margin-top:24px'>Printed " + escHTML(llqaDateLabel(todayPK()) || todayPK()) + " by " + escHTML(llqaPayActor()) + "</p>";
-  return llqaPrintDoc("Monthly Report " + llqaMonthLabel(ym), html);
+  return llqaPrintDoc("Monthly Report " + llqaMonthLabel(ym), html, true);
 };
 // the report as a CSV (opens in Excel)
 const llqaRepCsv = (ym) => {

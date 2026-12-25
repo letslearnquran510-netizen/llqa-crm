@@ -1,4 +1,28 @@
 const { useState, useMemo, useEffect } = React;
+// v97: a short value with a number in it (an amount, a day, a time, a code) stays on one line in a table's cell: on a phone
+// and in narrow columns "Rs 45,000" and "25 Dec 2026" broke into two or three
+(() => {
+  if (React.createElement.llqaCells) return;
+  const make = React.createElement;
+  const short = (kids) => {
+    let t = "";
+    for (let i = 0; i < kids.length; i++) {
+      const k = kids[i];
+      if (k == null || k === false || k === true) continue;
+      if (typeof k !== "string" && typeof k !== "number") return false;
+      t += k;
+      if (t.length > 16) return false;
+    }
+    return /\d/.test(t);
+  };
+  const el = function (type, props) {
+    if (type !== "td" || arguments.length < 3 || (props && props.style && props.style.whiteSpace)) return make.apply(React, arguments);
+    const kids = Array.prototype.slice.call(arguments, 2);
+    return short(kids) ? make("td", { ...props, style: { ...(props && props.style), whiteSpace: "nowrap" } }, ...kids) : make.apply(React, arguments);
+  };
+  el.llqaCells = true;
+  React.createElement = el;
+})();
 
 const {
   BarChart: RcBarChart,
@@ -9953,15 +9977,15 @@ const DEFAULT_SETTINGS = {
   tagline: "Learn Quran Online with Qualified Teachers",
   website: "https://letslearnquran.net",
   email: "admin@letslearnquran.net",
-  phone: "+92 312 6285005",
-  whatsapp: "+92 300 0000000",
+  phone: "", // v97: the numbers here were only examples (LLQA_ACAD_SAMPLE, LLQAAuto.js)
+  whatsapp: "",
   address: "IBA Building, Rawalpindi, Pakistan",
   timezone: "Asia/Karachi (PKT)",
-  regNumber: "LLQA-2021-3847",
-  ntnNumber: "7823456-9",
-  facebook: "facebook.com/llqa",
-  instagram: "instagram.com/llqa",
-  youtube: "youtube.com/@llqa",
+  regNumber: "",
+  ntnNumber: "",
+  facebook: "",
+  instagram: "",
+  youtube: "",
   emailEnabled: true,
   smsEnabled: true,
   pushEnabled: true,
@@ -10285,7 +10309,7 @@ const SearchableSelect = ({ options, value, onChange, style, placeholder = "Sele
           outline: "none",
         },
       },
-      React.createElement("span", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, selectedOpt ? selectedOpt.label : placeholder),
+      React.createElement("span", { title: selectedOpt ? String(selectedOpt.label) : undefined, style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, selectedOpt ? selectedOpt.label : placeholder), // v97: the whole text on hover
       React.createElement(ChevronDown, { size: 14, color: c.textSec, style: { flexShrink: 0, transform: open ? "rotate(180deg)" : "none", transition: "transform .15s" } }),
     ),
     React.createElement(
@@ -10431,7 +10455,7 @@ const CustomSelect = ({ options, value, onChange, style, placeholder = "Select..
           outline: "none",
         },
       },
-      React.createElement("span", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, selectedOpt ? selectedOpt.label : placeholder),
+      React.createElement("span", { title: selectedOpt ? String(selectedOpt.label) : undefined, style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, selectedOpt ? selectedOpt.label : placeholder), // v97: the whole text on hover
       React.createElement(ChevronDown, { size: 14, color: c.textSec, style: { flexShrink: 0, transform: open ? "rotate(180deg)" : "none", transition: "transform .15s" } }),
     ),
     React.createElement(
@@ -10567,7 +10591,7 @@ const CustomMultiSelect = ({ options, value, onChange, label, placeholder = "Sel
           outline: "none",
         },
       },
-      React.createElement("span", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, selectedVals.length > 0 ? selectedVals.join(", ") : placeholder),
+      React.createElement("span", { title: selectedVals.length > 0 ? selectedVals.join(", ") : undefined, style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, selectedVals.length > 0 ? selectedVals.join(", ") : placeholder),
       React.createElement(ChevronDown, { size: 14, color: c.textSec, style: { flexShrink: 0, transform: open ? "rotate(180deg)" : "none", transition: "transform .15s" } }),
     ),
     React.createElement(

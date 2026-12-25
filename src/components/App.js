@@ -16,15 +16,18 @@ function App() {
     if (llqaMine && llqaMine.view && (llqaMine.role === "teacher" || llqaMine.role === "parent")) LLQAView.start(llqaMine.view);
   }, [llqaMine && llqaMine.view]);
   // v81: a staff computer keeps teachers' and families' views, the sign-in names and new people's sign-ins up to date
+  // v97: from the moment Google confirms the sign-in. After an instant sign-in (v82) the CRM is open before that: this was
+  // looked at once, too early, and nothing of it ran until the page was opened again
+  const llqaStaffOn = !!user && llqaIsStaffSignIn();
   React.useEffect(() => {
-    if (!user || !llqaIsStaffSignIn()) return;
+    if (!llqaStaffOn) return;
     const t0 = setTimeout(llqaPrivacyTick, 3000);
     const id = setInterval(llqaPrivacyTick, 10000);
     return () => {
       clearTimeout(t0);
       clearInterval(id);
     };
-  }, [user]);
+  }, [llqaStaffOn]);
   const [appSettings, setAppSettings] = useFirestoreDoc(
     "settings/preferences",
     DEFAULT_SETTINGS,
