@@ -1570,7 +1570,7 @@ const TeachMod = ({
               React.createElement(
                 "div",
                 { style: { display: "flex", flexWrap: "wrap", gap: 6 } },
-                ["Morning", "Evening", "Night", "Weekend"].map((s) => {
+                LLQA_SHIFTS.map((s) => {
                   const currentShifts = (form.shift || "Night")
                     .split(",")
                     .map((x) => x.trim());
@@ -1579,6 +1579,8 @@ const TeachMod = ({
                     "div",
                     {
                       key: s,
+                      role: "checkbox", "aria-checked": selected, tabIndex: 0, title: s + ": " + llqaShiftHours(s) + " (Pakistan time)", // v96
+                      onKeyDown: (e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); e.currentTarget.click(); } },
                       onClick: () => {
                         let cur = [...currentShifts];
                         if (cur.includes(s)) {
@@ -1604,6 +1606,9 @@ const TeachMod = ({
                   );
                 }),
               ),
+              // v96: when each one is, and who the weekend ones are for
+              React.createElement("div", { style: { color: c.textSec, fontSize: 11, margin: "6px 0 10px", lineHeight: 1.5 } },
+                (form.shift || "Night").split(",").map((x) => x.trim()).filter((x) => LLQA_SHIFTS.includes(x)).map((x) => x + " " + llqaShiftHours(x)).join(" · ") + " (Pakistan time). Weekend Evening and Weekend Night: Saturday and Sunday in the daytime of the USA and Canada."),
             ),
             React.createElement(Inp, {
               label: "Qualification",

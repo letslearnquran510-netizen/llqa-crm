@@ -438,9 +438,9 @@ const LLQAScheduleBuilder = ({ pf, setPf, appTeachers, own }) => {
                 React.createElement(
                   "div",
                   { style: { color: c.textSec, fontSize: 11, marginBottom: 6 } },
-                  sug.length
-                    ? "No teacher is free at " + r.day + " " + B.timeLabel(r.time) + ". Closest free times:"
-                    : "No teacher is free at " + r.day + " " + B.timeLabel(r.time) + " or within 3 hours.",
+                  "No teacher is free at " + r.day + " " + B.timeLabel(r.time) + (sug.length ? "." : " or within 3 hours."),
+                  llqaShiftGap(r.day, pk.slot, teachers, deptOk), // v96
+                  sug.length ? " Closest free times:" : "",
                 ),
                 React.createElement(
                   "div",
@@ -480,7 +480,7 @@ const LLQAScheduleBuilder = ({ pf, setPf, appTeachers, own }) => {
       }),
     isQuran && noShift.length > 0 &&
       React.createElement("div", { style: { color: c.textMuted, fontSize: 10, marginTop: -6, marginBottom: 8 } },
-        noShift.length + " teacher(s) hidden because their shift is not set to Morning, Evening, Night or Weekend: " + noShift.map((t) => t.name).join(", ")),
+        noShift.length + " teacher(s) hidden because no shift of the Timetable is set for them: " + noShift.map((t) => t.name).join(", ")),
     notice ? box(c.warnBg, c.warn, notice) : null,
     valid.length === 0
       ? box(c.bgDeep, c.textSec, "No class time yet — you can still save the student and book later.")

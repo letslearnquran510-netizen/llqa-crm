@@ -74,7 +74,7 @@ const PayrollMod = ({
           llqaTxt(t.code).includes(search),
       );
     if (fStatus !== "all") d = d.filter((t) => t.pay.status === fStatus);
-    if (fShift !== "all") d = d.filter((t) => (t.shift || "").includes(fShift));
+    if (fShift !== "all") d = d.filter((t) => llqaHasShift(t, fShift));
     return d;
   }, [currentRecs, search, fStatus, fShift]);
   const ytd = useMemo(() => {
@@ -604,34 +604,7 @@ const PayrollMod = ({
               },
               "All Shifts",
             ),
-            React.createElement(
-              "option",
-              {
-                value: "Morning",
-              },
-              "Morning",
-            ),
-            React.createElement(
-              "option",
-              {
-                value: "Evening",
-              },
-              "Evening",
-            ),
-            React.createElement(
-              "option",
-              {
-                value: "Night",
-              },
-              "Night",
-            ),
-            React.createElement(
-              "option",
-              {
-                value: "Subject",
-              },
-              "Subject",
-            ),
+            SHIFTS_ATT.map((x) => React.createElement("option", { key: x, value: x }, x)), // v96: the weekend shifts too
           ),
           selected.length > 0 &&
             React.createElement(

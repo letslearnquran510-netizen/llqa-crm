@@ -3705,7 +3705,7 @@ const llqaEmptyNote = (text) =>
 const llqaTeacherStudents = (tx) => {
   if (!tx) return 0;
   let base = {};
-  for (const sh of ["Morning", "Evening", "Night", "Weekend"]) {
+  for (const sh of LLQA_SHIFTS) {
     const found = ((TT_DATA[sh] || {}).teachers || []).find((x) => x.name === tx.name || x.code === tx.code);
     if (found) { base = found.schedule || {}; break; }
   }
@@ -3779,8 +3779,10 @@ const llqaNoTeachers = (shift, small) => {
     icon: "users",
     compact: !!small,
     title: "No teachers in the " + shift + " shift yet",
-    text: "Add a teacher in HR → Teachers and choose the " + shift + " shift. Their weekly timetable shows here, ready to book.",
-    action: canAdd ? ["Add a teacher", () => llqaGo("teachers"), "user-plus"] : null,
+    text: (ctx.teachers || []).length
+      ? "In HR → Teachers, edit the teacher who works then and tick “" + shift + "” under Shifts" + (shift === "Weekend Evening" || shift === "Weekend Night" ? ": it is Saturday and Sunday daytime for families in the USA and Canada." : ".")
+      : "Add a teacher in HR → Teachers and choose the " + shift + " shift. Their weekly timetable shows here, ready to book.",
+    action: canAdd ? [(ctx.teachers || []).length ? "Open Teachers" : "Add a teacher", () => llqaGo("teachers"), "user-plus"] : null,
   });
 };
 // an empty table says so: one row across every column (the number of columns is read from the table itself).
@@ -4103,13 +4105,30 @@ const llqaSyncClock = () => {
     return Promise.resolve(false);
   }
 };
-const LLQA_OFFICE_SHIFTS = ["Morning", "Evening", "Night", "Weekend", "Subject"];
+/* v96: the shifts. A row of the Timetable is the family's own day and its time is Pakistan's: Saturday 1 PM in Texas is the
+   Saturday row at 12 AM. The Weekend shift had the day hours only (good for the UK and Australia), so a family in the USA or
+   Canada could not be booked at all in the daytime of its weekend. The three weekend shifts together cover the 24 hours. */
+const LLQA_SHIFTS = ["Morning", "Evening", "Night", "Weekend", "Weekend Evening", "Weekend Night"];
+const llqaWkShift = (sh) => /^Weekend/.test(String(sh || ""));
+const llqaShiftDays = (sh) => (llqaWkShift(sh) ? ["Sat", "Sun"] : ["Mon", "Tue", "Wed", "Thu", "Fri"]);
+const LLQA_OFFICE_SHIFTS = [...LLQA_SHIFTS, "Subject"];
+// "5 PM–12 AM", from the Timetable's own slots
+const llqaShiftHours = (sh) => {
+  const s = (TT_DATA[sh] || {}).slots || [];
+  if (!s.length) return "";
+  const f = (m) => ((Math.floor(m / 60) % 12) || 12) + (m % 60 ? ":" + String(m % 60).padStart(2, "0") : "") + (Math.floor(m / 60) % 24 < 12 ? " AM" : " PM");
+  return f(llqaHm2m(s[0])) + "–" + f(llqaHm2m(s[s.length - 1]) + 30);
+};
+// the shift a class falls in: the family's day and Pakistan's time → "Weekend Night"
+const llqaShiftFor = (rowDay, slot) => LLQA_SHIFTS.find((sh) => llqaShiftDays(sh).includes(rowDay) && ((TT_DATA[sh] || {}).slots || []).includes(slot)) || "";
 const LLQA_OFFICE_DEFAULT = {
   // from the timetable's own slots (first slot → end of the last 30-minute slot); Subject as the old code had it (10:00)
   Morning: { start: "08:00", end: "16:00" },
   Evening: { start: "16:00", end: "00:00" },
   Night: { start: "00:00", end: "08:00" },
   Weekend: { start: "09:00", end: "17:00" },
+  "Weekend Evening": { start: "17:00", end: "00:00" },
+  "Weekend Night": { start: "00:00", end: "09:00" },
   Subject: { start: "10:00", end: "18:00" },
 };
 const LLQA_WIN = 240; // minutes before the start / after the exit that still belong to that office day
@@ -4130,9 +4149,21 @@ const llqaHm12 = (s) => {
 };
 // v91: a teacher's shifts, in the office order. A date (Pakistan) makes it day-aware: on Saturday and Sunday a
 // teacher who has the Weekend shift works the Weekend shift, not their weekday one.
+// v96: by their names ("Weekend Night" is not the Night shift); a text written another way, by the words in it as before
 const llqaShiftsOf = (t) => {
-  const s = String((t && t.shift) || "");
-  return LLQA_OFFICE_SHIFTS.filter((k) => s.includes(k));
+  const s = String((t && t.shift) || ""), l = s.split(",").map((x) => x.trim());
+  const own = LLQA_OFFICE_SHIFTS.filter((k) => l.includes(k));
+  return own.length ? own : LLQA_OFFICE_SHIFTS.filter((k) => !k.includes(" ") && s.includes(k));
+};
+const llqaHasShift = (t, sh) => llqaShiftsOf(t).includes(sh);
+// is a weekend shift worked on this day of Pakistan? The day and the evening one on Saturday and Sunday. The night one
+// starts after midnight, so Saturday's row is Sunday morning here: worked on Sunday and Monday (unless its hours in
+// Settings start in the evening)
+const llqaWkOn = (sh, date, settings) => {
+  const wd = new Date(String(date).slice(0, 10) + "T12:00:00Z").getUTCDay();
+  if (sh !== "Weekend Night") return wd === 0 || wd === 6;
+  const st = llqaHm2m(llqaFineRules(settings || (LLQAApp.ctx || {}).appSettings).times["Weekend Night"].start);
+  return st != null && st >= 720 ? wd === 0 || wd === 6 : wd === 0 || wd === 1;
 };
 const llqaWeekendDate = (date) => {
   if (!date) return false;
@@ -4141,7 +4172,12 @@ const llqaWeekendDate = (date) => {
 };
 const llqaShiftOf = (t, date) => {
   const l = llqaShiftsOf(t);
-  if (date && l.length > 1 && l.includes("Weekend") && llqaWeekendDate(date)) return "Weekend";
+  if (date && l.length > 1) {
+    const week = l.filter((k) => !llqaWkShift(k)), wk = l.find((k) => llqaWkShift(k) && llqaWkOn(k, date));
+    // Monday after midnight and Monday's own shift are one office day: a Morning or Evening teacher's Monday is that shift
+    if (wk && (llqaWeekendDate(date) || !week.length || week.every((k) => k === "Night"))) return wk;
+    if (week.length) return week[0];
+  }
   return l[0] || "Morning";
 };
 // the rules, from Settings (an admin changes them in Settings → HR & Attendance → Office times & fines)
@@ -4240,7 +4276,7 @@ const llqaWorkDay = (t, date, settings) => {
   const wd = new Date(String(date).slice(0, 10) + "T12:00:00Z").getUTCDay();
   const name = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][wd] || "";
   const sh = llqaShiftOf(t, date);
-  if (sh === "Weekend") return wd === 0 || wd === 6 ? { ok: true } : { ok: false, why: name + " (Weekend shift)" };
+  if (llqaWkShift(sh)) return llqaWkOn(sh, date, s) ? { ok: true } : { ok: false, why: name + " (" + sh + " shift)" }; // v96
   if (wd === 6 && s.workingSat === false) return { ok: false, why: "Saturday is not a working day" };
   if (wd === 0 && s.workingSun === false) return { ok: false, why: "Sunday is not a working day" };
   // v91: a Night shift that starts after midnight is the night after a timetable day (Monday's row is 12 AM – 8 AM
@@ -4863,9 +4899,9 @@ const LLQAOfficeCard = ({ settings, update, teachers, setTeachers }) => {
   const pick = ""; // the list always shows its prompt: picking adds at once
   const setTime = (sh, k, v) => update("officeTimes", { ...times, [sh]: { ...LLQA_OFFICE_DEFAULT[sh], ...(times[sh] || {}), [k]: v } });
   const own = (teachers || []).filter((t) => llqaOkHours(t.officeStart, t.officeEnd));
-  const noShift = (teachers || []).filter((t) => !own.includes(t) && !LLQA_OFFICE_SHIFTS.some((k) => String(t.shift || "").includes(k)));
+  const noShift = (teachers || []).filter((t) => !own.includes(t) && !llqaShiftsOf(t).length);
   // v91: two weekday shifts (e.g. Evening + Night) and no hours of their own: only the first shift's hours are used
-  const twoShift = (teachers || []).filter((t) => !own.includes(t) && !llqaTeacherGone(t) && llqaShiftsOf(t).filter((k) => k !== "Weekend").length > 1);
+  const twoShift = (teachers || []).filter((t) => !own.includes(t) && !llqaTeacherGone(t) && llqaShiftsOf(t).filter((k) => !llqaWkShift(k)).length > 1);
   const setOwn = (id, k, v) => typeof setTeachers === "function" && setTeachers((teachers || []).map((t) => (t.id === id ? { ...t, [k]: v } : t)));
   const addOwn = (id) => {
     const t = (teachers || []).find((x) => String(x.id) === String(id));
@@ -4888,7 +4924,7 @@ const LLQAOfficeCard = ({ settings, update, teachers, setTeachers }) => {
     LLQA_OFFICE_SHIFTS.map((sh) =>
       row(
         sh,
-        sh === "Evening" || sh === "Night" ? "an exit at or before the start is the next day" : sh === "Weekend" ? "Saturday and Sunday" : "",
+        sh === "Evening" || sh === "Night" ? "an exit at or before the start is the next day" : sh === "Weekend" ? "Saturday and Sunday" : sh === "Weekend Evening" ? "Saturday and Sunday evening" : sh === "Weekend Night" ? "after midnight: Sunday and Monday, for the families' Saturday and Sunday" : "",
         React.createElement(
           "div",
           { style: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" } },
@@ -8309,7 +8345,7 @@ const LLQAPayChecks = ({ ym, recs, appSettings }) => {
   const s = llqaPayStateOf(ym, rows, appSettings);
   const noDate = (recs || []).filter((t) => t && !t.pay && llqaTeacherGone(t) && !llqaIsDay(t.leftOn));
   const noRate = rows.filter((x) => x.r.status !== "paid" && x.r.extraClasses && ((x.r.extraClasses.n && !x.r.extraClasses.rate) || (x.r.extraClasses.ns && !x.r.extraClasses.rateS))); // v76
-  const wkx = rows.filter((x) => x.r.status !== "paid" && llqaShiftOf(x.t) === "Weekend" && x.r.extraClasses && x.r.extraClasses.n + x.r.extraClasses.ns > 0); // v76: their classes are all at the weekend
+  const wkx = rows.filter((x) => x.r.status !== "paid" && llqaShiftsOf(x.t).length > 0 && llqaShiftsOf(x.t).every(llqaWkShift) && x.r.extraClasses && x.r.extraClasses.n + x.r.extraClasses.ns > 0); // v76: their classes are all at the weekend
   const off = llqaOffClasses(ym), offAsk = off.filter((q) => q.state === "ask"); // v95
   const today = todayPK();
   const names = (l) => l.slice(0, 3).map((x) => x.t.name).join(", ") + (l.length > 3 ? " and " + (l.length - 3) + " more" : "");
@@ -9288,7 +9324,7 @@ const computeFree = (tx) => {
   }
   let tShift = tx.shift || "Night";
   let baseSched = null;
-  for (const sh of ["Morning", "Evening", "Night", "Weekend"]) {
+  for (const sh of LLQA_SHIFTS) {
     const found = (TT_DATA[sh].teachers || []).find(
       (x) => x.name === tx.name || x.code === tx.code,
     );
@@ -9304,8 +9340,7 @@ const computeFree = (tx) => {
       total: 0,
     };
   const slots = TT_DATA[tShift].slots || [];
-  const days =
-    tShift === "Weekend" ? ["Sat", "Sun"] : ["Mon", "Tue", "Wed", "Thu", "Fri"];
+  const days = llqaShiftDays(tShift);
   const overlay = tx._ttSchedule || null;
   let free = 0,
     total = 0;
@@ -9406,6 +9441,49 @@ const TT_DATA = {
       "15:30",
       "16:00",
       "16:30",
+    ],
+    teachers: [],
+  },
+  // v96: Saturday and Sunday in the daytime of the USA and Canada
+  "Weekend Evening": {
+    slots: [
+      "17:00",
+      "17:30",
+      "18:00",
+      "18:30",
+      "19:00",
+      "19:30",
+      "20:00",
+      "20:30",
+      "21:00",
+      "21:30",
+      "22:00",
+      "22:30",
+      "23:00",
+      "23:30",
+    ],
+    teachers: [],
+  },
+  "Weekend Night": {
+    slots: [
+      "00:00",
+      "00:30",
+      "01:00",
+      "01:30",
+      "02:00",
+      "02:30",
+      "03:00",
+      "03:30",
+      "04:00",
+      "04:30",
+      "05:00",
+      "05:30",
+      "06:00",
+      "06:30",
+      "07:00",
+      "07:30",
+      "08:00",
+      "08:30",
     ],
     teachers: [],
   },
@@ -9573,7 +9651,7 @@ const ATT_STATUS = [
   "Holiday",
 ];
 
-const SHIFTS_ATT = ["Morning", "Evening", "Night", "Subject"];
+const SHIFTS_ATT = LLQA_OFFICE_SHIFTS; // v96: the weekend shifts too
 
 const initAttHist = {};
 
@@ -10516,11 +10594,10 @@ const CustomMultiSelect = ({ options, value, onChange, label, placeholder = "Sel
    ============================================================ */
 const LLQABooking = (() => {
   const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-  const SHIFTS = ["Morning", "Evening", "Night", "Weekend"];
+  const SHIFTS = LLQA_SHIFTS; // v96
   const pad = (n) => String(n).padStart(2, "0");
   const norm = (v) => String(v == null ? "" : v).trim().toLowerCase();
-  const rowDaysOf = (sh) =>
-    sh === "Weekend" ? ["Sat", "Sun"] : ["Mon", "Tue", "Wed", "Thu", "Fri"];
+  const rowDaysOf = llqaShiftDays; // v96
   const copy = (o) => JSON.parse(JSON.stringify(o || {}));
 
   /* ---------- timezones ---------- */

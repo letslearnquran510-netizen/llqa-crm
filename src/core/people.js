@@ -118,6 +118,12 @@ const llqaTeacherCheck = (f, teachers, was) => {
   }
   return { rec: r };
 };
+// v96: why nobody is free: nobody of this department works that shift yet → what to do, else ""
+const llqaShiftGap = (rowDay, slot, teachers, ok) => {
+  const sh = llqaShiftFor(rowDay, slot);
+  if (!sh || (teachers || []).some((t) => t && LLQABooking.isActive(t) && (!ok || ok(t)) && LLQABooking.shiftsOf(t).includes(sh))) return "";
+  return " It is the " + sh + " shift (" + llqaShiftHours(sh) + " in Pakistan) and no " + (ok ? "suitable " : "") + "teacher works it yet: tick it under Shifts in HR → Teachers.";
+};
 // the numbers and defaults of a new teacher's record (the form and the import of v95)
 const llqaTeacherMake = (rec, now) => ({
   ...rec,
@@ -220,7 +226,7 @@ const llqaTeacherSaved = (was, now) => {
 // two weekday shifts and no office hours of their own: only the first shift's hours count, so a sign-in for the other one alone
 // is an absence with its fine. Said when the teacher is saved (it stood only in Settings)
 const llqaTwoShiftNote = (was, now) => {
-  const two = (t) => (t && !llqaTeacherGone(t) && !llqaOkHours(t.officeStart, t.officeEnd) ? llqaShiftsOf(t).filter((k) => k !== "Weekend") : []);
+  const two = (t) => (t && !llqaTeacherGone(t) && !llqaOkHours(t.officeStart, t.officeEnd) ? llqaShiftsOf(t).filter((k) => !llqaWkShift(k)) : []);
   const l = two(now);
   if (l.length < 2 || (was && two(was).join() === l.join())) return;
   const o = llqaOffice({ ...now, shift: l[0] }, (LLQAApp.ctx || {}).appSettings);
