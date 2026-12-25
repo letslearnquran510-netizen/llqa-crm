@@ -405,6 +405,7 @@ const TeachMod = ({
           padding: 3,
           marginBottom: 14,
           width: "fit-content",
+          flexWrap: "wrap", // v97: on a phone the last tab was outside the page
         },
       },
       [

@@ -336,12 +336,12 @@ const FinanceMod = () => {
       ...(p.wo ? [["Fees written off", llqaPKR(p.wo)]] : []),
       ["Total expenses", llqaPKR(p.costAll), true],
       [p.net >= 0 ? "NET PROFIT" : "NET LOSS", llqaPKR(p.net), true],
-      ["Operating margin", p.margin == null ? "—" : p.margin + "%"],
+      ["Operating margin", llqaMarginPct(p.margin)],
     ];
     csv = [["Month", "Revenue PKR", "Expenses PKR", "Net PKR", "Margin %"], ...six.map((x) => [x.ym, Math.round(x.revenue), Math.round(x.costAll), Math.round(x.net), x.margin == null ? "" : x.margin])];
     const maxN = Math.max(1, ...six.map((x) => Math.abs(x.net)));
     content = [
-      row([stat("Revenue — " + ML, llqaPKR(p.revenue), "fees billed + other income", c.success, "a"), stat("Expenses — " + ML, llqaPKR(p.costAll), "salaries, bills, write-offs", c.warn, "b"), stat(p.net >= 0 ? "Net profit" : "Net loss", llqaPKR(p.net), p.margin == null ? "" : "margin " + p.margin + "%", p.net >= 0 ? c.success : c.danger, "c"), stat("Year to date", llqaPKR(tot("net")), "revenue " + llqaPKR(tot("revenue")) + " · expenses " + llqaPKR(tot("costAll")), tot("net") >= 0 ? c.success : c.danger, "d")], "st"),
+      row([stat("Revenue — " + ML, llqaPKR(p.revenue), "fees billed + other income", c.success, "a"), stat("Expenses — " + ML, llqaPKR(p.costAll), "salaries, bills, write-offs", c.warn, "b"), stat(p.net >= 0 ? "Net profit" : "Net loss", llqaPKR(p.net), llqaMarginText(p.margin), p.net >= 0 ? c.success : c.danger, "c"), stat("Year to date", llqaPKR(tot("net")), "revenue " + llqaPKR(tot("revenue")) + " · expenses " + llqaPKR(tot("costAll")), tot("net") >= 0 ? c.success : c.danger, "d")], "st"),
       React.createElement(
         "div",
         { key: "g", style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 10 } },
@@ -353,7 +353,7 @@ const FinanceMod = () => {
           ],
           { key: "s" },
         ),
-        llqaCard([llqaH("Net profit trend — last 6 months"), legend([["Profit", c.success], ["Loss", c.danger]]), bars(six.map((x) => [llqaMonthLabel(x.ym), [x.net]]), maxN, [c.success]), llqaTable(["Month", "Revenue", "Expenses", "Net", "Margin"], six.slice().reverse().map((x) => React.createElement("tr", { key: x.ym }, llqaTd(llqaMonthLabel(x.ym), "m"), llqaTd(llqaPKR(x.revenue), "r"), llqaTd(llqaPKR(x.costAll), "e"), llqaTd(llqaPKR(x.net), "n", { color: x.net >= 0 ? c.success : c.danger, fontWeight: 700 }), llqaTd(x.margin == null ? "—" : x.margin + "%", "g"))))], { key: "t" }),
+        llqaCard([llqaH("Net profit trend — last 6 months"), legend([["Profit", c.success], ["Loss", c.danger]]), bars(six.map((x) => [llqaMonthLabel(x.ym), [x.net]]), maxN, [c.success]), llqaTable(["Month", "Revenue", "Expenses", "Net", "Margin"], six.slice().reverse().map((x) => React.createElement("tr", { key: x.ym }, llqaTd(llqaMonthLabel(x.ym), "m"), llqaTd(llqaPKR(x.revenue), "r"), llqaTd(llqaPKR(x.costAll), "e"), llqaTd(llqaPKR(x.net), "n", { color: x.net >= 0 ? c.success : c.danger, fontWeight: 700 }), llqaTd(llqaMarginPct(x.margin), "g"))))], { key: "t" }),
       ),
     ];
   } else if (tab === "cashflow") {

@@ -299,7 +299,16 @@ let llqaEarlyTrust = null; // a trusted computer's proof, started with Google's 
 /* ---------- a code before a change ---------- */
 // true once this person showed it is them: a code from the mail (or a recovery code) in the last minutes. Without codes
 // (the mail service isn't set up yet) the change goes on as before
+// v97: an instant sign-in opens the CRM before Google confirms it, and in those seconds nobody's settings are known: a code
+// that is switched on was not asked for. The change waits for the confirmation
+const llqaAcctSure = async () => {
+  for (let i = 0; i < 120 && LLQAQuick.held(); i++) await new Promise((r) => setTimeout(r, 100));
+  if (!LLQAQuick.held()) return true;
+  llqaToast({ kind: "warn", key: "notsure", ttl: 9000, text: "Google has not confirmed your sign-in yet. Check the internet and try again in a moment." });
+  return false;
+};
 const llqaAskCode = async (why) => {
+  if (!(await llqaAcctSure())) return false;
   const a = llqaAcct();
   if (!a || a.role !== "superadmin") return true;
   if (!a.codes) return true;
@@ -331,7 +340,7 @@ const llqaCodeOn = (a, kind) => {
   const row = LLQA_CODE_FOR.find((x) => x[0] === kind);
   return !!(a && a.role === "superadmin" && a.codes && row) && (!!row[2] || (a.codeFor || {})[kind] !== false);
 };
-const llqaCodeFor = async (kind, why) => (llqaCodeOn(llqaAcct(), kind) ? llqaAskCode(why) : true);
+const llqaCodeFor = async (kind, why) => ((await llqaAcctSure()) ? (llqaCodeOn(llqaAcct(), kind) ? llqaAskCode(why) : true) : false);
 
 /* ---------- changing one's own account ---------- */
 const llqaAcctSave = async (patch) => {

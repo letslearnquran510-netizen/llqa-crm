@@ -369,6 +369,7 @@ const SettingsMod = ({
                 label: "WhatsApp",
                 value: settings.whatsapp,
                 onChange: (v) => update("whatsapp", v),
+                hint: llqaAcadHint("whatsapp", settings.whatsapp), // v97
               }),
             ),
             React.createElement(Inp, {
@@ -400,13 +401,21 @@ const SettingsMod = ({
                 label: "Registration No.",
                 value: settings.regNumber,
                 onChange: (v) => update("regNumber", v),
+                hint: llqaAcadHint("regNumber", settings.regNumber), // v97
               }),
               React.createElement(Inp, {
                 label: "NTN Number",
                 value: settings.ntnNumber,
                 onChange: (v) => update("ntnNumber", v),
+                hint: llqaAcadHint("ntnNumber", settings.ntnNumber), // v97
               }),
             ),
+          ),
+          // v97: what is printed, with a switch for each detail and the paper as it will look
+          React.createElement(
+            SettingCard,
+            { title: "On receipts, invoices and payslips", icon: llqaIcon("printer"), color: c.success },
+            React.createElement(LLQAAcadPrint, { settings, update }),
           ),
           React.createElement(
             SettingCard,
@@ -428,16 +437,19 @@ const SettingsMod = ({
                 label: "Facebook",
                 value: settings.facebook,
                 onChange: (v) => update("facebook", v),
+                hint: llqaAcadHint("facebook", settings.facebook), // v97
               }),
               React.createElement(Inp, {
                 label: "Instagram",
                 value: settings.instagram,
                 onChange: (v) => update("instagram", v),
+                hint: llqaAcadHint("instagram", settings.instagram), // v97
               }),
               React.createElement(Inp, {
                 label: "YouTube",
                 value: settings.youtube,
                 onChange: (v) => update("youtube", v),
+                hint: llqaAcadHint("youtube", settings.youtube), // v97
               }),
             ),
           ),
@@ -473,6 +485,7 @@ const SettingsMod = ({
                     "logoFileName",
                     "logoFit",
                     "logoBg",
+                    "printOff",
                   ];
                   const snapshot = initialSettingsRef.current;
                   if (!snapshot) {

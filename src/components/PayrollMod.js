@@ -1,3 +1,9 @@
+// v97: an amount with its sign, on one line; nothing is a quiet dash (every teacher had a red "-Rs 0")
+const llqaPayAmt = (sign, v) => {
+  const n = Number(v) || 0;
+  if (!n) return React.createElement("span", { style: { color: c.textSec, fontWeight: 400 } }, "\u2014");
+  return (n > 0 ? sign : sign === "-" ? "+" : "-") + "Rs " + Math.abs(n).toLocaleString("en-US");
+};
 const PayrollMod = ({
   user,
   teachers: propTeachers,
@@ -827,22 +833,14 @@ const PayrollMod = ({
                         padding: "7px 8px",
                       },
                     },
-                    React.createElement(Badge, {
-                      text: t.shift,
-                      color: (t.shift || "").includes("Morning")
-                        ? "warn"
-                        : (t.shift || "").includes("Evening")
-                          ? "cyan"
-                          : (t.shift || "").includes("Night")
-                            ? "purple"
-                            : "accent",
-                    }),
+                    React.createElement(LLQAShiftTags, { t }),
                   ),
                   React.createElement(
                     "td",
                     {
                       style: {
                         padding: "7px 8px",
+                        whiteSpace: "nowrap", // v97
                         color: c.text,
                         fontWeight: 600,
                       },
@@ -855,18 +853,19 @@ const PayrollMod = ({
                     {
                       style: {
                         padding: "7px 8px",
+                        whiteSpace: "nowrap", // v97
                         color: c.purple,
                         fontWeight: 600,
                       },
                     },
-                    "+Rs ",
-                    t.pay.bonuses.toLocaleString(),
+                    llqaPayAmt("+", t.pay.bonuses), // v97
                   ),
                   React.createElement(
                     "td",
                     {
                       style: {
                         padding: "7px 8px",
+                        whiteSpace: "nowrap", // v97
                         color: c.accent,
                         fontWeight: 700,
                       },
@@ -879,51 +878,52 @@ const PayrollMod = ({
                     {
                       style: {
                         padding: "7px 8px",
+                        whiteSpace: "nowrap", // v97
                         color: c.danger,
                       },
                     },
-                    "-Rs ",
-                    Number(t.pay.fine || 0).toLocaleString("en-US"), // v72
+                    llqaPayAmt("-", t.pay.fine), // v97
                   ),
                   React.createElement(
                     "td",
                     {
                       style: {
                         padding: "7px 8px",
+                        whiteSpace: "nowrap", // v97
                         color: c.warn,
                       },
                     },
-                    "-Rs ",
-                    Number(t.pay.advance || 0).toLocaleString("en-US"), // v72
+                    llqaPayAmt("-", t.pay.advance), // v97
                   ),
                   React.createElement(
                     "td",
                     {
                       style: {
                         padding: "7px 8px",
+                        whiteSpace: "nowrap", // v97
                         color: c.textSec,
                       },
                     },
-                    "-Rs ",
-                    Number(t.pay.tax || 0).toLocaleString("en-US"), // v72
+                    llqaPayAmt("-", t.pay.tax), // v97
                   ),
                   React.createElement(
                     "td",
                     {
                       style: {
                         padding: "7px 8px",
+                        whiteSpace: "nowrap", // v97
                         color: c.danger,
                         fontWeight: 600,
                       },
                     },
-                    "-Rs ",
-                    t.pay.deductions.toLocaleString(),
+                    llqaPayAmt("-", t.pay.deductions), // v97
                   ),
                   React.createElement(
                     "td",
                     {
                       style: {
                         padding: "7px 8px",
+                        whiteSpace: "nowrap", // v97
                         color: c.success,
                         fontWeight: 700,
                         fontSize: 12,

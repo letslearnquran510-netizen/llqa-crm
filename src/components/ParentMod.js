@@ -120,23 +120,23 @@ const ParentMod = ({
     );
     w.document.write(
       '<div class="header"><div>' +
-        (appSettings && appSettings.logoDataUrl
+        (llqaAcadLogoUrl()
           ? '<img src="' +
-            appSettings.logoDataUrl +
+            llqaAcadLogoUrl() +
             '" style="max-height: 60px; max-width: 200px; margin-bottom: 10px;" />'
           : '<div class="brand">' +
             escHTML(
-              (appSettings && appSettings.academyName) || "LLQA Academy",
+              llqaAcademy(),
             ) +
             "</div>") +
         '<div class="meta">' +
-        escHTML((appSettings && appSettings.tagline) || "Let's Learn Quran") +
+        escHTML((appSettings && appSettings.tagline) || "") +
         '</div><div class="meta">' +
         escHTML(
-          (appSettings && appSettings.address) || "Rawalpindi, Pakistan",
+          llqaAcadOut("address"),
         ) +
         '</div><div class="meta">' +
-        escHTML((appSettings && appSettings.website) || "letslearnquran.net") +
+        escHTML(llqaAcadOut("website")) +
         '</div></div><div style="text-align:right;"><h1 style="margin:0;border:none;padding:0;">INVOICE</h1><div class="meta">Invoice #: INV-' +
         escHTML(inv.id) +
         '</div><div class="meta">Date: ' +
@@ -209,7 +209,8 @@ const ParentMod = ({
         "</div>",
     );
     w.document.write(
-      '<div class="muted">Thank you for choosing LLQA Academy. For queries: support@letslearnquran.net</div>',
+      // v97: the academy's own name and numbers (an e-mail address nobody had set was printed here)
+      '<div class="muted">Thank you for choosing ' + escHTML(llqaAcademy()) + "." + [llqaAcadReach(null, true), llqaAcadIds()].filter(Boolean).map((x) => "<br>" + escHTML(x)).join("") + "</div>",
     );
     w.document.write(
       "<script>window.onload=function(){window.print();};</" + "script>",
@@ -3218,6 +3219,7 @@ const ParentMod = ({
                   "th",
                   {
                     key: h,
+                    className: h === "Invoice" ? "llqa-ph-hide" : undefined, // v97: a phone has no room for it (it is on the invoice)
                     style: {
                       padding: "10px 12px",
                       textAlign: "left",
@@ -3245,6 +3247,7 @@ const ParentMod = ({
                 React.createElement(
                   "td",
                   {
+                    className: "llqa-ph-hide",
                     style: {
                       padding: "10px 12px",
                       color: c.accent,

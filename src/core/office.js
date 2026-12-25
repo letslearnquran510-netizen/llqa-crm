@@ -207,7 +207,7 @@ const LLQADayLookWin = ({ date, onClose }) => {
   const x = llqaDayLook(d), lines = llqaDayLines95(x);
   const text = () => llqaAcademy() + "\n" + llqaDayName95(d) + "\n\n" + lines.map(([h, l]) => "*" + h + "*\n" + l.map((t) => "• " + t).join("\n")).join("\n\n");
   const print = () =>
-    llqaPrintDoc("Day report " + d, "<div class='muted'>" + escHTML(llqaAcademy()) + "</div><h1>" + escHTML(llqaDayName95(d)) + "</h1>" + lines.map(([h, l]) => "<h2>" + escHTML(h) + "</h2><ul>" + l.map((t) => "<li>" + escHTML(t) + "</li>").join("") + "</ul>").join("") + "<p class='muted'>Printed " + escHTML(llqaDateLabel(today) || today) + " by " + escHTML(llqaPayActor()) + "</p>");
+    llqaPrintDoc("Day report " + d, "<div class='muted'>" + escHTML(llqaAcademy()) + "</div><h1>" + escHTML(llqaDayName95(d)) + "</h1>" + lines.map(([h, l]) => "<h2>" + escHTML(h) + "</h2><ul>" + l.map((t) => "<li>" + escHTML(t) + "</li>").join("") + "</ul>").join("") + "<p class='muted'>Printed " + escHTML(llqaDateLabel(today) || today) + " by " + escHTML(llqaPayActor()) + "</p>", true);
   const go = (to) => () => (onClose(), llqaGo(to[0], to[1]));
   return llqaShell(
     "The day in one look",
@@ -383,7 +383,8 @@ const LLQAStartCard = () => {
     [S > 0, "Students", S ? S + " in the CRM" : "After the teachers: their classes go into the Timetable, brothers and sisters share a Parent ID.", [["Import", () => llqaOpen("importPeople", { kind: "students" })], ["Add one", () => llqaGo("students")]]],
     [inn > 0, "Sign-ins", inn ? inn + " teacher" + (inn === 1 ? " has" : "s have") + " signed in" : "Each teacher and family gets a PIN by itself. Send it to them.", [["Open", () => llqaOpenSettings("users")]]],
     [fees && rates, "Fees and rates", "The usual fee of each course, and what a dollar or a pound is in rupees.", [["Course fees", () => llqaOpenSettings("pricing")], ["Rates", () => llqaOpenSettings()]]],
-    [!!(s.academyName && (s.phone || s.whatsapp)), "The academy's details", "The name and numbers on receipts, payslips and messages.", [["Open", () => llqaOpenSettings("profile")]]],
+    // v97: the examples of the first version are not the academy's own numbers
+    [!!(s.academyName && (llqaAcadVal("phone") || llqaAcadVal("whatsapp"))) && !["whatsapp", "regNumber", "ntnNumber"].some((k) => llqaAcadSample(k, s[k])), "The academy's details", ["whatsapp", "regNumber", "ntnNumber"].some((k) => llqaAcadSample(k, s[k])) ? "Some numbers there are still examples. Write your own: they are printed on receipts, invoices and payslips." : "The name, address and numbers printed on receipts, invoices and payslips.", [["Open", () => llqaOpenSettings("profile")]]],
   ];
   return llqaCard(
     React.createElement(

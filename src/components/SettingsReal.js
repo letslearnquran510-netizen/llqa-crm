@@ -486,7 +486,7 @@ const llqaClearLocal = () => {
 };
 
 // Settings → Advanced → Reset: the rules, switches and look; never the academy's own details or money settings
-const LLQA_SET_OWN = ["academyName", "tagline", "website", "email", "phone", "whatsapp", "address", "timezone", "regNumber", "ntnNumber", "facebook", "instagram", "youtube", "logoDataUrl", "logoFileName", "logoFit", "logoBg", "familyPayInfo", "fxRates", "courseFees", "currency"];
+const LLQA_SET_OWN = ["academyName", "tagline", "website", "email", "phone", "whatsapp", "address", "timezone", "regNumber", "ntnNumber", "facebook", "instagram", "youtube", "logoDataUrl", "logoFileName", "logoFit", "logoBg", "printOff", "familyPayInfo", "fxRates", "courseFees", "currency"];
 const llqaResetSettings = async (setSettings, say) => {
   if (prompt("Fines, office times, bonuses, working days, switches and the look go back to the defaults. The academy's details, payment details, exchange rates and course fees stay.\n\nA copy of everything is kept first (Backup & Data).\n\nType RESET to confirm:") !== "RESET") return;
   if (!(await llqaCodeFor("restore", "resetting the settings"))) return; // v94
