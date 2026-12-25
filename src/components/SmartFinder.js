@@ -8,17 +8,16 @@ const SmartFinder = () => {
   const [fSearch, setFSearch] = React.useState("");
   const allSlots = React.useMemo(() => {
     const s = new Set();
-    ["Morning", "Evening", "Night", "Weekend"].forEach((sh) =>
+    LLQA_SHIFTS.forEach((sh) =>
       TT_DATA[sh].slots.forEach((t) => s.add(t)),
     );
     return Array.from(s).sort();
   }, []);
   const results = React.useMemo(() => {
     const rows = [];
-    ["Morning", "Evening", "Night", "Weekend"].forEach((sh) => {
+    LLQA_SHIFTS.forEach((sh) => {
       const sd = TT_DATA[sh];
-      const ds =
-        sh === "Weekend" ? ["Sat", "Sun"] : ["Mon", "Tue", "Wed", "Thu", "Fri"];
+      const ds = llqaShiftDays(sh);
       llqaShiftTeachers(sh).forEach((t) => { // v66.2: the same teachers as the grid (was only the built-in list, which is empty)
         if (fTeach && !llqaTxt(t.name).toLowerCase().includes(fTeach.toLowerCase()))
           return;
@@ -684,7 +683,7 @@ const SmartFinder = () => {
             "tbody",
             null,
             !results.length && (() => { // v70: an empty result says why
-              const anyTeacher = ["Morning", "Evening", "Night", "Weekend"].some((sh) => llqaShiftTeachers(sh).length);
+              const anyTeacher = LLQA_SHIFTS.some((sh) => llqaShiftTeachers(sh).length);
               if (!anyTeacher) return llqaEmptyRow("No teachers yet", "Add teachers in HR \u2192 Teachers. Their free times and classes show here.");
               if (fm === "freeslots") return llqaEmptyRow("No free slots match these filters", "Try another day, time or location.");
               return fSearch ? llqaEmptyRow("Nothing matches \u201c" + fSearch + "\u201d", "Check the spelling, or search with part of the name.") : llqaEmptyRow("No classes booked yet", "Booked classes show here.");

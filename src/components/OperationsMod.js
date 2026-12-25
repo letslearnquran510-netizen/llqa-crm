@@ -18,7 +18,7 @@ const OperationsMod = ({ setPage, teachers, students, shifts }) => {
       color: c.accent,
       stat: llqaMany(act, "teacher"),
       sub: slots + " total slots scheduled",
-      desc: "Per-teacher weekly schedules across Morning, Evening, Night and Weekend shifts.",
+      desc: "Per-teacher weekly schedules across the weekday and weekend shifts.",
     },
     {
       id: "students",

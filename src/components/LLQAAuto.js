@@ -4884,7 +4884,7 @@ const llqaShiftTeachers = (sh) => {
   const app = LLQAApp.ctx.teachers || [];
   const base = sd.teachers || [];
   const codes = new Set(base.map((t) => t.code));
-  const days = sh === "Weekend" ? ["Sat", "Sun"] : ["Mon", "Tue", "Wed", "Thu", "Fri"];
+  const days = llqaShiftDays(sh);
   const empty = () => {
     const o = {};
     days.forEach((d) => {
@@ -4915,7 +4915,7 @@ const llqaShiftTeachers = (sh) => {
           t && !codes.has(t.code) &&
           (LLQABooking.isActive(t) || llqaTeacherBooked(t).length > 0) && // v93: who left is listed only while classes are booked with them
           (!t.department || t.department === "Quran" || t.department === "Both") &&
-          (String(t.shift || "").includes(sh) || (!t.shift && sh === "Night")),
+          (llqaHasShift(t, sh) || (!t.shift && sh === "Night")),
       )
       .map((t, i) => ({ sno: base.length + i + 1, name: t.name, code: t.code || "", location: t.location || "IBA", lead: t.teamLead || t.lead || "", schedule: t._ttSchedule || empty(), _left: !LLQABooking.isActive(t) })),
   ];
@@ -6931,7 +6931,7 @@ const llqaCapacity = (sh) => {
   return llqaCached("cap:" + sh, [ctx.teachers, ctx.waitlist, llqaLen(ctx.teachers), llqaLen(ctx.waitlist)], () => {
     const sd = TT_DATA[sh];
     if (!sd) return null;
-    const days = sh === "Weekend" ? ["Sat", "Sun"] : ["Mon", "Tue", "Wed", "Thu", "Fri"];
+    const days = llqaShiftDays(sh);
     const byCode = new Map((ctx.teachers || []).map((t) => [t.code, t]));
     const list = llqaShiftTeachers(sh).filter((t) => {
       const a = byCode.get(t.code);

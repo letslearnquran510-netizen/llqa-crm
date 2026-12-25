@@ -21,7 +21,11 @@ const TimetableMod = ({
     homework: "Completed",
     notes: "",
   });
-  const [shift, setShift] = useState("Night");
+  // v96: a teacher's page opens on their own shift (it was always Night: "You have no classes in the Night shift")
+  const [shift, setShift] = useState(() => {
+    const own = user && user.role === "teacher" ? (appTeachers || []).filter(Boolean).flatMap((t) => LLQABooking.shiftsOf(t))[0] : "";
+    return own || "Night";
+  });
   const [mode, setMode] = useState(() => llqaTakeTab("timetable", "individual"));
   useEffect(() => llqaOnTab("timetable", setMode), []); // v65
   const [teacherIdx, setTeacherIdx] = useState(0);
@@ -98,10 +102,7 @@ const TimetableMod = ({
     const shiftD = TT_DATA[shift];
     // v66.2: every teacher in this shift's grid (the built-in list alone is empty)
     teachers.forEach((t) => {
-      const daysToExport =
-        shift === "Weekend"
-          ? ["Sat", "Sun"]
-          : ["Mon", "Tue", "Wed", "Thu", "Fri"];
+      const daysToExport = llqaShiftDays(shift);
       daysToExport.forEach((day) => {
         const sched = t.schedule[day] || {};
         shiftD.slots.forEach((slot) => {
@@ -161,7 +162,7 @@ const TimetableMod = ({
   };
   const openQuickBook = () => {
     setQbTeacher(0);
-    setQbDay(shift === "Weekend" ? "Sat" : "Mon"); // v66.2
+    setQbDay(llqaShiftDays(shift)[0]); // v66.2
     setBookForm({
       s: "",
       a: "",
@@ -332,10 +333,7 @@ const TimetableMod = ({
   const printSchedule = (targetTeacher) => {
     const w = window.open("", "_blank", "width=900,height=700");
     if (!w) return;
-    const days =
-      shift === "Weekend"
-        ? ["Sat", "Sun"]
-        : ["Mon", "Tue", "Wed", "Thu", "Fri"];
+    const days = llqaShiftDays(shift);
     const slts = shiftData.slots;
     const tName = escHTML(targetTeacher.name);
     let html =
@@ -405,14 +403,13 @@ const TimetableMod = ({
     llqaClassFreed(oldCell, targetTeacher.name, targetDay, targetSlot);
     forceRender((n) => n + 1);
   };
-  const days =
-    shift === "Weekend" ? ["Sat", "Sun"] : ["Mon", "Tue", "Wed", "Thu", "Fri"];
+  const days = llqaShiftDays(shift);
+  const viewDay = days.includes(selectedDay) ? selectedDay : days[0]; // v96: the weekend shifts opened on "Mon", a day they don't have
   const shiftData = TT_DATA[shift];
   const slots = shiftData.slots;
   const baseTeachers = shiftData.teachers;
   const existingCodes = new Set(baseTeachers.map((t) => t.code));
-  const daysAll =
-    shift === "Weekend" ? ["Sat", "Sun"] : ["Mon", "Tue", "Wed", "Thu", "Fri"];
+  const daysAll = days;
   const emptySchedule = () => {
     const sch = {};
     daysAll.forEach((d) => {
@@ -433,7 +430,7 @@ const TimetableMod = ({
         (!t.department ||
           t.department === "Quran" ||
           t.department === "Both") &&
-        ((t.shift || "").includes(shift) || (!t.shift && shift === "Night")),
+        (llqaHasShift(t, shift) || (!t.shift && shift === "Night")),
     )
     .map((t, i) => ({
       sno: baseTeachers.length + i + 1, // v70: every teacher was "#1" / "S/No: 1"
@@ -599,7 +596,7 @@ const TimetableMod = ({
         teachers.length,
         teachers.length === 1 ? " teacher \u00B7 " : " teachers \u00B7 ", // v70
         slots.length,
-        shift === "Weekend" ? " slots a day \u00B7 Sat-Sun schedule" : " slots a day \u00B7 Mon-Fri schedule", // v70: the Weekend shift runs Sat\u2013Sun
+        llqaWkShift(shift) ? " slots a day \u00B7 Sat-Sun schedule" : " slots a day \u00B7 Mon-Fri schedule", // v70: the Weekend shift runs Sat\u2013Sun
       ),
       React.createElement(
         "div",
@@ -639,9 +636,11 @@ const TimetableMod = ({
           padding: 3,
           marginBottom: 12,
           width: "fit-content",
+          maxWidth: "100%",
+          flexWrap: "wrap", // v96: six shifts now
         },
       },
-      ["Morning", "Evening", "Night", "Weekend"].map((sh) => {
+      LLQA_SHIFTS.map((sh) => {
         const st = TT_DATA[sh];
         return React.createElement(
           "button",
@@ -677,7 +676,7 @@ const TimetableMod = ({
                 !st.teachers.some((b) => b.code === t.code) &&
                 onTT(t) &&
                 (!t.department || t.department === "Quran" || t.department === "Both") &&
-                ((t.shift || "").includes(sh) || (!t.shift && sh === "Night")),
+                (llqaHasShift(t, sh) || (!t.shift && sh === "Night")),
             ).length,
           ")",
           React.createElement(
@@ -708,7 +707,7 @@ const TimetableMod = ({
       },
       React.createElement(SC, {
         icon: Users,
-        label: shift + " Teachers",
+        label: shift.includes(" ") ? "Teachers" : shift + " Teachers", // v96: "Weekend Night Teachers" ran into the icon
         value: teachers.length,
         color: c.accent,
       }),
@@ -1200,7 +1199,7 @@ const TimetableMod = ({
               text: ((shiftStats.perTeacher[teacherIdx] || {}).free || 0) + " free", // v70
               color: "warn",
             }),
-            shift !== "Weekend"
+            !llqaWkShift(shift)
               ? (office ? React.createElement(
                   "button",
                   {
@@ -1839,8 +1838,8 @@ const TimetableMod = ({
                     cursor: "pointer",
                     fontSize: 11,
                     fontWeight: 500,
-                    background: selectedDay === d ? c.accentFill : "transparent",
-                    color: selectedDay === d ? c.accentText : c.textSec,
+                    background: viewDay === d ? c.accentFill : "transparent",
+                    color: viewDay === d ? c.accentText : c.textSec,
                   },
                 },
                 d,
@@ -1995,7 +1994,7 @@ const TimetableMod = ({
                     ),
                   ),
                   slots.map((slot) => {
-                    const cell = t.schedule[selectedDay]?.[slot] || "F";
+                    const cell = t.schedule[viewDay]?.[slot] || "F";
                     const isBooked = cell && cell.s;
                     const isFree = cell === "F";
                     const hasFlag = isBooked && cell.f && cell.f.length > 0;
@@ -2017,7 +2016,7 @@ const TimetableMod = ({
                             if (isBooked) {
                               setCellModal({
                                 teacher: t,
-                                day: selectedDay,
+                                day: viewDay,
                                 slot,
                                 cell,
                               });
@@ -2032,7 +2031,7 @@ const TimetableMod = ({
                               });
                               setBookModal({
                                 teacher: t,
-                                day: selectedDay,
+                                day: viewDay,
                                 slot,
                               });
                             }
@@ -2127,7 +2126,7 @@ const TimetableMod = ({
                             "FREE",
                           ),
                         !cell &&
-                          selectedDay === "Mon" &&
+                          viewDay === "Mon" &&
                           React.createElement(
                             "div",
                             {
@@ -2139,7 +2138,7 @@ const TimetableMod = ({
                             "\u2014",
                           ),
                         !cell &&
-                          selectedDay !== "Mon" &&
+                          viewDay !== "Mon" &&
                           React.createElement(
                             "div",
                             {
@@ -2790,7 +2789,7 @@ const TimetableMod = ({
                       flexWrap: "wrap",
                     },
                   },
-                  (shift === "Weekend" ? ["Sat", "Sun"] : ["Mon", "Tue", "Wed", "Thu", "Fri"]).map((d) => // v66.2: the shift's days only
+                  llqaShiftDays(shift).map((d) => // v66.2: the shift's days only
                     React.createElement(
                       "button",
                       {
@@ -2852,7 +2851,7 @@ const TimetableMod = ({
                       teachers[qbTeacher]?.schedule[qbDay]?.[slot] || "F";
                     const isFree = cell === "F";
                     const isEmpty =
-                      !cell && qbDay === (shift === "Weekend" ? "Sat" : "Mon");
+                      !cell && qbDay === llqaShiftDays(shift)[0];
                     const isBooked = cell && cell.s;
                     return React.createElement(
                       "button",

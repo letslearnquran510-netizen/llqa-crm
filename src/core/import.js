@@ -412,7 +412,9 @@ const llqaImpTeacher = (v, st, o) => {
   f.emergencyContact = tel(v.emergency) || f.phone;
   if (!llqaClean(v.emergency)) notes.push("emergency contact = their own number");
   f.email = llqaClean(v.email);
-  const sh = ["Morning", "Evening", "Night", "Weekend"].filter((s) => new RegExp(s, "i").test(llqaClean(v.shifts)));
+  // v96: "Weekend Night" is a shift of its own, not Weekend and Night
+  const shT = llqaClean(v.shifts).replace(/week\s*end[\s-]*(evening|eve)\b/gi, "#WE#").replace(/week\s*end[\s-]*night/gi, "#WN#");
+  const sh = LLQA_SHIFTS.filter((s) => (s === "Weekend Evening" ? /#WE#/ : s === "Weekend Night" ? /#WN#/ : new RegExp(s.replace("Weekend", "week\\s*end"), "i")).test(shT));
   f.shift = (sh.length ? sh : ["Night"]).join(", ");
   if (!sh.length) notes.push("shift Night");
   f.code = llqaClean(v.code);

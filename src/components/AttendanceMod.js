@@ -136,7 +136,7 @@ const AttendanceMod = ({
   }, [teachers, history, selectedMonth]);
   const filteredTeachers = useMemo(() => {
     let d = dayTeam;
-    if (fShift !== "all") d = d.filter((t) => (t.shift || "").includes(fShift));
+    if (fShift !== "all") d = d.filter((t) => llqaHasShift(t, fShift));
     if (search)
       d = d.filter(
         (t) =>
@@ -3070,10 +3070,8 @@ const AttendanceMod = ({
             React.createElement(
               BarChart,
               {
-                data: SHIFTS_ATT.map((s) => {
-                  const ts = teachers.filter((t) =>
-                    (t.shift || "").includes(s),
-                  );
+                data: SHIFTS_ATT.filter((s) => (!s.includes("Weekend ") && s !== "Subject") || teachers.some((t) => llqaHasShift(t, s))).map((s) => {
+                  const ts = teachers.filter((t) => llqaHasShift(t, s));
                   const tot = ts.reduce(
                     (acc, t) => {
                       acc.p += monthlySummary[t.id].present;
