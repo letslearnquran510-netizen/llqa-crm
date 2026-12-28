@@ -175,6 +175,9 @@ const TeachMod = ({
       setForm({ ...form, ...(chk.name ? { name: chk.name } : {}), _err: chk.err }); // v78: said in the form, not a browser pop-up
       return;
     }
+    // v98: the same person as a second record
+    const same = llqaTeacherSame(chk.rec, teachers, was);
+    if (same && !confirm(llqaTeacherSameAsk(chk.rec, same))) return;
     // v80: a teacher on probation is made active once onboarding is completed (Settings → Training)
     if (was && was.status === "new" && now.status === "active" && llqaOnbBlock(was)) {
       setForm({ ...form, _err: llqaOnbBlock(was) });
