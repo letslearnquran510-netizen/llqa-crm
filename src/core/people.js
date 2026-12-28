@@ -77,6 +77,19 @@ const llqaTeacherLoss = (was, now) => {
   });
   return out;
 };
+// v98: one person with two teacher records could get two students at one moment (the Timetable is kept per record). The
+// same CNIC, or the same phone number (one that more than three teachers have is the office's) → {t, what} or null
+const llqaTeacherSame = (r, teachers, was) => {
+  const others = (teachers || []).filter((t) => t && !llqaTeacherGone(t) && !(was && String(t.id) === String(was.id)));
+  const no = (t) => { const d = String(t.cnic || "").replace(/\D/g, ""); return d.length >= 9 ? d : ""; }, tel = (t) => llqaPhone(t.phone, "Pakistan");
+  const hit = (f, what) => { const v = f(r), l = v && (!was || f(was) !== v) ? others.filter((t) => f(t) === v) : []; return l.length && l.length < 4 ? { t: l[0], what } : null; };
+  return hit(no, "CNIC") || hit(tel, "phone number");
+};
+const llqaTeacherSameAsk = (r, x) =>
+  "Is " + r.name + " already here? " + x.t.name + " (code " + (x.t.code || "—") + ") has the same " + x.what + ".\n\n" +
+  "One person needs one record: with two records the CRM can't see that they are busy, and two students could get the same time." +
+  (x.t.department !== r.department ? " A teacher of Quran and of subjects has Department “Both” on the one record." : "") +
+  "\n\nOK = they are two people, save it.\nCancel = go back.";
 // what is wrong with the form: {err} (and a changed name to tell two teachers apart), or {rec} ready to save
 const llqaTeacherCheck = (f, teachers, was) => {
   const r = llqaTeacherRec(f);
@@ -453,6 +466,8 @@ const llqaStudentAdd = (form, o) => {
     fit: (t) => llqaTeacherMisfit(t, r.course, r.specificSubject),
   });
   if (pl.problems.length) return { error: llqaPlanProblem(pl.problems) };
+  const next2 = llqaMeetsOk(pl.items, r, pl.tz); // v98: a make-up or a substitute's class on one of the dates
+  if (!next2) return { cancelled: true };
   const stu = llqaStudentMake(r, pl, { list, master, teachers, twin, kin, more: [lsRead("students", []), lsRead("salesMasterData", [])] });
   const sibNew = base && ((stu.family && !base.family) || !base.parentId) ? { family: base.family || stu.family, parentId: base.parentId || stu.parentId } : null;
   let next = null;
@@ -477,6 +492,7 @@ const llqaStudentAdd = (form, o) => {
   // v65: one click to send the welcome message (class times + Parent ID); v66: a family from before the CRM gets the
   // Parent Portal intro instead
   const old = llqaExisting(stu);
+  next2();
   llqaToast({
     kind: "welcome", key: "welcome-" + stu.id, studentId: stu.id, student: stu, template: old ? "portalIntro" : "welcome",
     text: old
@@ -774,6 +790,9 @@ const llqaTwins = () => {
     const ts = (ctx.teachers || []).filter((t) => t && !llqaTeacherGone(t));
     groups(ts, (t) => llqaNameKey(t.code)).forEach((g) => add("teacher", "the same code", g));
     groups(ts, (t) => llqaNameKey(t.name)).forEach((g) => add("teacher", "the same name", g));
+    // v98: one person as two teachers could be booked twice at one moment
+    groups(ts, (t) => { const d = String(t.cnic || "").replace(/\D/g, ""); return d.length >= 9 ? d : ""; }).forEach((g) => add("teacher", "the same CNIC — one person needs one record, or two students can get the same time", g));
+    groups(ts, (t) => llqaPhone(t.phone, "Pakistan")).filter((g) => g.length < 4).forEach((g) => add("teacher", "the same phone number — if it is one person, keep one record, or two students can get the same time", g));
     groups(kids, (s) => llqaPidUp(s.parentId)).forEach((g) => {
       const parts = llqaFamParts(g);
       if (parts.length > 1) add("family", "one Parent ID (" + g[0].parentId + ") for " + llqaFew(parts.map((y) => y.list[0].parent), 4).replace(/, ([^,]+)$/, " and $1"), g);
@@ -919,11 +938,36 @@ const llqaNoTwice = () => {
   return told.length;
 };
 
+/* ---------- v98: single slots of the Timetable ---------- */
+// Only these slots are written, on the newest Timetable. The page wrote the whole week back as it was when its window was
+// opened: what another computer had booked with this teacher meanwhile was wiped out. list: [[day, slot, value], …]
+const llqaPutSlots = (teacherId, list) =>
+  LLQAApp.ctx.setTeachers((prev) =>
+    (prev || []).map((t) => {
+      if (!t || String(t.id) !== String(teacherId)) return t;
+      const sch = { ...(t._ttSchedule || LLQABooking.seedSchedule(t)) };
+      list.forEach(([d, s, v]) => (sch[d] = { ...(sch[d] || {}), [s]: v }));
+      return { ...t, _ttSchedule: sch };
+    }),
+  );
+const llqaSlotNow = (teacherId, day, slot) => {
+  const t = (LLQAApp.ctx.teachers || []).find((x) => x && String(x.id) === String(teacherId));
+  const v = t ? LLQABooking.rawCell(t, day, slot) : undefined;
+  return v === undefined || v === null || v === "" ? "F" : v;
+};
+// "" while the slot still holds what the window shows (seen), else what to say
+const llqaSlotStill = (teacherId, day, slot, seen) => {
+  const now = llqaSlotNow(teacherId, day, slot), was = seen === undefined || seen === null || seen === "" ? "F" : seen;
+  const full = (v) => !!(v && typeof v === "object" && v.s);
+  if (full(now) && full(was) ? LLQAPatch.sameClass(now, was) : !full(now) && !full(was) && now === was) return "";
+  return "This slot was changed meanwhile (on another computer): it is now " + (full(now) ? now.s + "'s class" : now === "N" ? "marked No Class" : "free") + ". Nothing was changed.";
+};
+
 /* ---------- booking a slot from the Timetable or Subjects ---------- */
 // one class for a student of Students at this slot → "" or what is wrong. o: {note: "ADHD, …", gr: the grade, replace: the
 // slot holds a name only (not a student of Students) and becomes this student's class}
 const llqaBookFor = (sid, teacherId, rowDay, slot, o) => {
-  const { note, gr, replace } = o || {};
+  const { note, gr, replace, seen } = o || {};
   const ctx = LLQAApp.ctx || {};
   const s = (ctx.students || []).find((x) => x && String(x.id) === String(sid));
   if (!s) return "That student is no longer in the list.";
@@ -931,15 +975,20 @@ const llqaBookFor = (sid, teacherId, rowDay, slot, o) => {
   if (s.status === "quit") return s.name + " has quit. Bring them back first (Students → Resume).";
   const at = (ctx.teachers || []).find((t) => t && String(t.id) === String(teacherId));
   if (!at) return "This teacher isn't saved in the CRM.";
+  const moved = replace ? llqaSlotStill(at.id, rowDay, slot, seen) : ""; // v98: not a class booked there meanwhile
+  if (moved) return moved;
   const list = replace ? LLQABooking.release(ctx.teachers || [], [{ teacherId: at.id, day: rowDay, slot }]) : ctx.teachers || [];
   const p = llqaPlanClassAt(list, s, llqaRowsSafe(s), list.find((t) => t && String(t.id) === String(teacherId)), rowDay, slot);
   if (p.error) return p.error;
+  const next = llqaMeetsOk([p.it], s, LLQABooking.timezoneFor(s.country, s.state) || s.tz); // v98
+  if (!next) return "Not booked. Choose another slot, or move the single class first.";
   const fields = llqaClassFields(p.rows);
   let mine = p.teachers.filter((t) => String(t.id) === String(at.id));
   const marks = String(note || "").split(",").map((x) => llqaClean(x)).filter(Boolean);
   if (marks.length || gr) mine = mine.map((t) => ({ ...t, _ttSchedule: { ...t._ttSchedule, [rowDay]: { ...t._ttSchedule[rowDay], [slot]: { ...t._ttSchedule[rowDay][slot], ...(marks.length ? { f: marks } : {}), ...(gr ? { gr } : {}) } } } }));
   llqaSaveClasses(s, fields, mine,
     "✓ " + s.name + " now has " + rowDay + " " + LLQABooking.timeLabel(p.it.time) + (s.course === "Subject" ? " (" + (llqaSubjects(s) || "Subject") + ")" : "") + " with " + at.name + " — " + llqaWeekText(fields.schedule.length) + ". Tell the family?");
+  next();
   return "";
 };
 // the students who can take a class in this window (a Quran page: every course but Subject)
@@ -1031,7 +1080,7 @@ const llqaSlotsLost = (tid, list) => {
       });
       if (rec !== s) llqaSaveClasses(s, llqaClassFields(llqaRowsOf(rec)), null, "");
     }
-    const text = cells.map((l) => l.day + " " + B.fmt12(l.slot) + " PKT" + (l.theirs === "N" ? " (marked No Class)" : " (" + ((l.theirs && l.theirs.s) || "another student") + ")")).join(", ");
+    const text = cells.map((l) => l.day + " " + B.fmt12(l.slot) + " PKT" + (l.theirs === "N" ? " (marked No Class)" : " (" + (((l.by || l.theirs) && (l.by || l.theirs).s) || "another student") + ")")).join(", ");
     llqaToast({
       kind: "info", key: "lost-" + tid + "-" + (s ? s.id : name), sticky: true,
       text: "⛔ Not booked for " + name + ": another computer took the slot with " + ((t && t.name) || "this teacher") + " a moment before — " + text + "." + (s ? " Choose another time." : ""),

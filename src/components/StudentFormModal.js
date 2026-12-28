@@ -165,7 +165,7 @@ const LLQAScheduleBuilder = ({ pf, setPf, appTeachers, own }) => {
       for (let k = 1; k <= 7; k++) {
         const d = B.DAYS[(B.DAYS.indexOf(last.day) + k) % 7];
         const dup = rows.some((r) => r.day === d && r.time === time);
-        const ok = !master || !time || isFreeFor(master, { day: d, time });
+        const ok = !time || ((!master || isFreeFor(master, { day: d, time })) && !kidBusy(conv({ day: d, time }))); // v98: nor the child's other class
         if (!dup && ok) {
           day = d;
           break;
@@ -212,9 +212,15 @@ const LLQAScheduleBuilder = ({ pf, setPf, appTeachers, own }) => {
         ).length
       : 0;
   };
+  // v98: the same child's other course at that time (Quran and a subject are two records)
+  const others = B.childOther({ ...(own || {}), ...pf, id: own ? own.id : pf.id });
+  const kidBusy = (pk) => {
+    const hit = pk && others.length ? B.childBusy(others, pk) : null;
+    return hit ? (hit.x.course === "Subject" ? llqaSubjects(hit.x) || "Subject" : hit.x.course || "Quran") : "";
+  };
   const timeOptions = (r, i) => [
     { value: "", label: "-- Select Time --" },
-    ...B.TIMES.map((tm) => {
+    ...B.timesFor(tz).map((tm) => {
       const pk = B.toPkt(r.day, tm, tz);
       const label = B.timeLabel(tm) + "  →  " + B.pktLabel(pk);
       const dup = rows.findIndex((x, j) => j !== i && x.day === r.day && x.time === tm);
@@ -230,14 +236,19 @@ const LLQAScheduleBuilder = ({ pf, setPf, appTeachers, own }) => {
               label +
               "  ·  " +
               (info.state === "booked"
-                ? "busy (" + info.who + ")"
+                ? info.box ? "place taken (" + info.who + ", " + info.box + ")" : "busy (" + info.who + ")"
                 : info.state === "offshift"
                   ? "off shift"
                   : "unavailable"),
             disabled: true,
           };
-        return { value: tm, label: label + "  ·  free" };
+        const kid = kidBusy(pk);
+        if (kid) return { value: tm, label: label + "  ·  the child's " + kid + " class", disabled: true };
+        const m = llqaMeets(findT(tName), r.day, tm, tz, own || pf)[0]; // v98: free now, but not on every date, or only until a clock change
+        return { value: tm, label: label + "  ·  " + (m ? (m.k === "later" && !m.brief ? "⚠ " + m.short : "⚠ free, " + m.short) : "free") };
       }
+      const kid = kidBusy(pk);
+      if (kid) return { value: tm, label: label + "  ·  the child's " + kid + " class", disabled: true }; // v98: said only when saving
       const n = freeCount(r.day, tm);
       return {
         value: tm,
@@ -257,9 +268,13 @@ const LLQAScheduleBuilder = ({ pf, setPf, appTeachers, own }) => {
     if (!tName) return { col: c.warn, text: where + " · pick a teacher" };
     const info = B.slotInfo(findT(tName), pk.rowDay, pk.slot, own, pk.pktDay);
     if (misfit(tName)) return { col: c.danger, text: where + " · ⛔ " + tName + " " + misfit(tName) + " — pick another teacher" }; // v93
-    return info.state === "free"
-      ? { col: c.success, text: where + " · ✓ free with " + tName }
-      : { col: c.danger, text: where + " · ⛔ " + B.reasonText(info) };
+    if (info.state !== "free") return { col: c.danger, text: where + " · ⛔ " + B.reasonText(info) };
+    // v98
+    if (kidBusy(pk)) return { col: c.danger, text: where + " · ⛔ the child has the " + kidBusy(pk) + " class then" };
+    const m = llqaMeets(findT(tName), r.day, r.time, tz, own || pf);
+    if (m.length) return { col: c.success, text: where + " · ✓ free with " + tName + " now", warn: m.map((x) => x.text) };
+    const kin = llqaKinAt(own ? { ...own, ...pf } : pf, pk).map((s) => s.name);
+    return { col: c.success, text: where + " · ✓ free with " + tName + (kin.length ? " · " + llqaAnd(kin) + " (same family) " + (kin.length === 1 ? "has" : "have") + " a class then too" : "") };
   };
 
   const items = rows.map(conv).filter(Boolean);
@@ -295,6 +310,7 @@ const LLQAScheduleBuilder = ({ pf, setPf, appTeachers, own }) => {
   };
   const pl = B.plan({ rows, country: pf.country, state: pf.state, teachers, isQuran, master, own, child: pf, fit: (t) => llqaTeacherMisfit(t, isQuran ? "Quran" : "Subject", subs) });
   const valid = rows.filter((r) => r.day && r.time);
+  const meets = valid.some((r) => llqaMeets(findT(isQuran ? master : r.teacher), r.day, r.time, tz, own || pf).length); // v98
   const cc = valid.length ? B.clockChange(tz) : null;
   let dstText = "";
   if (cc) {
@@ -313,7 +329,9 @@ const LLQAScheduleBuilder = ({ pf, setPf, appTeachers, own }) => {
         r0.day + " " + B.timeLabel(r0.time) + " = " + B.pktLabel(now) + ". From " + when + ", " +
         B.timeLabel(r0.time) + " for the student = " + B.pktLabel(later) +
         (valid.length > 1 ? " (all " + valid.length + " classes shift the same way)" : "") +
-        ". Classes are not moved automatically. If the family keeps the same time, move them in Class Shifting after the change.";
+        ". " + (llqaClockAuto()
+          ? "The CRM moves " + (valid.length > 1 ? "these classes" : "this class") + " by itself then, so the family keeps its time" + (rows.some((r) => r.day && r.time && llqaMeets(findT(isQuran ? master : r.teacher), r.day, r.time, tz, own || pf).some((x) => x.k === "later")) ? ", except where a warning is shown above: choose another time or teacher, or you will have to decide then." : ".")
+          : "Classes are not moved by themselves (automatic fixing is off): use Sales → Clock Changes after the change.");
     }
   }
   const chip = (label, onClick, active) =>
@@ -391,7 +409,8 @@ const LLQAScheduleBuilder = ({ pf, setPf, appTeachers, own }) => {
         React.createElement(
           "div",
           // v91: columns that can shrink, so a long time or teacher name never pushes the row past the window
-          { style: { display: "grid", gridTemplateColumns: isQuran ? "minmax(86px,110px) minmax(0,1fr) auto" : "minmax(86px,110px) minmax(0,1fr) minmax(0,1fr) auto", gap: 8, alignItems: "end" } },
+          // v98: on a phone the time gets a line of its own (only "05:0…" could be read)
+          { className: "llqa-slotrow", style: { display: "grid", gridTemplateColumns: isQuran ? "minmax(86px,110px) minmax(0,1fr) auto" : "minmax(86px,110px) minmax(0,1fr) minmax(0,1fr) auto", gap: 8, alignItems: "end" } },
           React.createElement("div", { style: { minWidth: 0 } }, React.createElement(Inp, { label: "Day", value: r.day, onChange: (v) => setRow(i, { day: v }), options: B.DAYS, selectStyle: { minWidth: 0, width: "100%" } })),
           React.createElement("div", { style: { minWidth: 0 } }, React.createElement(Inp, { label: "Time (student's local time)", value: r.time, onChange: (v) => setRow(i, { time: v }), options: timeOptions(r, i), selectStyle: { minWidth: 0, width: "100%" } })),
           !isQuran &&
@@ -419,6 +438,7 @@ const LLQAScheduleBuilder = ({ pf, setPf, appTeachers, own }) => {
           ),
         ),
         React.createElement("div", { style: { color: st.col, fontSize: 11, marginTop: -4, marginBottom: 2 } }, st.text),
+        (st.warn || []).map((x, k) => React.createElement("div", { key: "w" + k, style: { color: c.warn, fontSize: 11, marginBottom: 2 } }, llqaLabel("⚠ " + x.charAt(0).toUpperCase() + x.slice(1) + "."))), // v98
         // v65: nobody free at this time → closest free times + waitlist
         pk && r.day && r.time && freeCount(r.day, r.time) === 0
           ? (() => {
@@ -431,6 +451,8 @@ const LLQAScheduleBuilder = ({ pf, setPf, appTeachers, own }) => {
                 own,
                 take: 5,
                 avoid: rows.filter((x, j) => j !== i),
+                child: { ...(own || {}), ...pf, id: own ? own.id : pf.id }, // v98
+                warn: (t, x) => llqaMeets(t, x.day, x.time, tz, own || pf).length > 0,
               });
               return React.createElement(
                 "div",
@@ -447,7 +469,7 @@ const LLQAScheduleBuilder = ({ pf, setPf, appTeachers, own }) => {
                   { style: { display: "flex", gap: 6, flexWrap: "wrap" } },
                   sug.map((sg, k) =>
                     chip(
-                      (sg.day !== r.day ? sg.day + " " : "") + B.timeLabel(sg.time) + " · " + sg.teacher,
+                      (sg.warn ? "⚠ " : "") + (sg.day !== r.day ? sg.day + " " : "") + B.timeLabel(sg.time) + " · " + sg.teacher,
                       () => setRow(i, { day: sg.day, time: sg.time, teacher: isQuran ? sg.teacher : sg.teacher }),
                       false,
                     ),
@@ -489,9 +511,9 @@ const LLQAScheduleBuilder = ({ pf, setPf, appTeachers, own }) => {
             React.createElement("div", { key: "h", style: { fontWeight: 700, marginBottom: 4 } }, llqaLabel("⛔ Fix before saving:")),
             ...pl.problems.map((p, k) => React.createElement("div", { key: k }, "• " + p)),
           ])
-        : box(c.successBg, c.success,
+        : box(meets ? c.warnBg : c.successBg, meets ? c.warn : c.success,
             "✓ Ready: " + valid.length + " class" + (valid.length === 1 ? "" : "es") + " a week · " +
-              valid.length * 0.5 + " hrs/week" + (isQuran && master ? " with " + master : "") + " — all slots free."),
+              valid.length * 0.5 + " hrs/week" + (isQuran && master ? " with " + master : "") + (meets ? " — all slots are free now, but see the warning above." : " — all slots free.")),
     dstText ? box(c.accentBg, c.accent, dstText) : null,
   );
 };

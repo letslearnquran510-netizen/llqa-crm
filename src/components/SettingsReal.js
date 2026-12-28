@@ -204,8 +204,7 @@ const LLQABackup = (() => {
         if (cells.length < rows.length) left.push(s.name);
         continue;
       }
-      const chg = new Map(res.teachers.filter((t, i) => t !== teachers[i]).map((t) => [String(t.id), t]));
-      if (cells.length < rows.length && chg.size) await T.set((prev) => (prev || []).map((t) => chg.get(String(t.id)) || t));
+      if (cells.length < rows.length) await T.set(llqaOnto(teachers, res.teachers)); // v98
     }
     return left;
   };

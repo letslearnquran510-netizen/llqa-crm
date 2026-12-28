@@ -709,6 +709,7 @@ const LLQAPatch = (() => {
   const copy = (v) => (v === undefined ? null : Array.isArray(v) || isMap(v) ? JSON.parse(llqaStable(v)) : v);
   const walk = (a, b, path, out) => {
     new Set([...Object.keys(a), ...Object.keys(b)]).forEach((k) => {
+      if (k === "_ttN" && !path.length) return; // v98: counted by the save itself (sendCells)
       const va = a[k], vb = b[k];
       if (typeof vb === "function") return;
       const at = [...path, k];
@@ -775,7 +776,12 @@ const LLQAPatch = (() => {
   const less = (pend, sent) => {
     const k = (en) => llqaStable([en.p, en.x ? 1 : 0, en.x ? null : en.v]);
     const gone = new Set(sent.e.map(k));
-    const e = pend.e.filter((en) => !gone.has(k(en)));
+    const put = new Map(sent.e.filter((en) => isCell(en.p)).map((en) => [llqaStable(en.p), en]));
+    // v98: a slot changed again meanwhile holds now what was just sent (it was taken for another computer's class)
+    const e = pend.e.filter((en) => !gone.has(k(en))).map((en) => {
+      const s = put.size && isCell(en.p) ? put.get(llqaStable(en.p)) : null;
+      return s ? { ...en, w: s.x ? null : copy(s.v) } : en;
+    });
     return e.length ? { __llqaPatch: 1, e } : null;
   };
   // the cloud takes no list inside a list: the inner one goes as {0: …, 1: …}, read the same way (x[0], x[1]). The bonus
@@ -806,6 +812,20 @@ const LLQAPatch = (() => {
   };
   return { TT, is, isMap, isCell, diff, apply, merge, less, args, flat, booked, sameClass, taken, cells: (patch) => patch.e.some((en) => isCell(en.p)) };
 })();
+
+// v98: what a plan changed (was: the list it was made from, now: what it made of it), laid on the newest list, field by field
+// and box by box. Whole teachers were put back: a class another computer had booked with them a moment before was gone
+const llqaOnto = (was, now) => {
+  const W = new Map((was || []).filter(Boolean).map((r) => [String(r.id), r])), P = new Map();
+  (now || []).forEach((r) => {
+    const w = r && W.get(String(r.id));
+    const d = w && w !== r ? LLQAPatch.diff(w, r) : null;
+    if (d) P.set(String(r.id), d);
+  });
+  const put = (prev) => (P.size ? (prev || []).map((r) => (r && P.has(String(r.id)) ? LLQAPatch.apply(r, P.get(String(r.id))) : r)) : prev || []);
+  put.saw = P; // the slots as the plan saw them (LLQACloud: sawIn)
+  return put;
+};
 
 // Changes this computer made that the cloud has not confirmed yet. v93: every open tab keeps its own part (two tabs wrote
 // over each other's: with no internet, the work of the one that was closed was lost). What a closed tab left is taken over
@@ -1126,6 +1146,32 @@ const LLQACloud = (() => {
     });
     return overlay(cur, pend);
   };
+  // v98: a slot's change says what its maker saw there. Another computer's class can come in between the moment the screen was
+  // drawn and the press of the button (a few hundredths of a second, more on a slow computer): it was taken for what the
+  // person had in front of them, and the new class was written over it. Now the cloud refuses the later one and it is said.
+  // ops: the changes against the list as it is now; v: the new list, or the function that made it; from: the list it was
+  // made from; cur: the list as it is now; own: the slots this computer changed itself → the number of the list with them
+  const slotKey = (id, p) => id + "|" + p[1] + "|" + p[2];
+  const sawIn = (ops, v, from, cur, own) => {
+    if (!ops.some((o) => LLQAPatch.is(o.doc) && LLQAPatch.cells(o.doc))) return ops;
+    const saw = new Map(), at = seqs.get(from) || 0;
+    const note = (id, patch) => LLQAPatch.is(patch) && patch.e.forEach((en) => LLQAPatch.isCell(en.p) && saw.set(slotKey(id, en.p), en.w));
+    if (typeof v !== "function") {
+      if (from !== cur) diffOps(sigs.get(from) || sigOf(from), v).forEach((o) => note(o.id, o.doc));
+    } else {
+      if (from && from !== cur) {
+        const was = new Map(from.filter(Boolean).map((r) => [key(r), r]));
+        ops.forEach((o) => LLQAPatch.is(o.doc) && o.doc.e.forEach((en) => {
+          if (!LLQAPatch.isCell(en.p) || (own.get(slotKey(o.id, en.p)) || 0) > at) return;
+          const r = was.get(o.id), x = r && ((r[LLQAPatch.TT] || {})[en.p[1]] || {})[en.p[2]];
+          saw.set(slotKey(o.id, en.p), x === undefined ? null : x);
+        }));
+      }
+      if (v.saw) v.saw.forEach((patch, id) => note(id, patch));
+    }
+    if (!saw.size) return ops;
+    return ops.map((o) => (!LLQAPatch.is(o.doc) ? o : { ...o, doc: { ...o.doc, e: o.doc.e.map((en) => (LLQAPatch.isCell(en.p) && saw.has(slotKey(o.id, en.p)) ? { ...en, w: saw.get(slotKey(o.id, en.p)) } : en)) } }));
+  };
   // Settings documents: only the fields that changed are sent, so two
   // computers saving different fields (e.g. two teachers' attendance) never
   // overwrite each other.
@@ -1322,29 +1368,82 @@ const LLQACloud = (() => {
     let lost = [];
     await fb.db.runTransaction(async (tx) => {
       lost = [];
+      o.n = 0;
       const snap = await tx.get(ref);
       if (!snap.exists) return; // deleted on another computer
-      const tt = (snap.data() || {})[LLQAPatch.TT] || {};
+      const now = snap.data() || {};
+      const tt = now[LLQAPatch.TT] || {};
+      // v98: a class new in its slot: also not at the same real time as one in the row of another day (Monday 5 PM in Texas is
+      // Tuesday 10 AM in Sydney). Two computers in the same moment booked both, and nobody was told
+      const after = LLQAPatch.apply(now, o.doc);
+      const twin = (en, have) => {
+        if (en.x || !LLQAPatch.booked(en.v) || LLQAPatch.sameClass(have, en.v)) return null;
+        const B = LLQABooking, tz = B.cellTz(en.v);
+        const hit = tz && B.clashOf(after, en.p[1], en.p[2], B.pktDayOf(en.p[1], en.p[2], tz).pktDay, { id: en.v.sid, name: en.v.s, parent: en.v.l });
+        return hit ? hit.cell : null;
+      };
       const keep = o.doc.e.filter((en) => {
         if (!LLQAPatch.isCell(en.p)) return true;
         const have = (tt[en.p[1]] || {})[en.p[2]];
-        if (!LLQAPatch.taken(have, en)) return true;
-        lost.push({ day: en.p[1], slot: en.p[2], mine: en.x ? "" : en.v, theirs: have });
+        const full = LLQAPatch.taken(have, en), by = full ? null : twin(en, have);
+        if (!full && !by) return true;
+        lost.push({ day: en.p[1], slot: en.p[2], mine: en.x ? "" : en.v, theirs: have, by });
         return false;
       });
-      if (keep.length) tx.update(ref, ...LLQAPatch.args(keep));
+      if (!keep.length) return;
+      o.put = keep;
+      o.n = (Number(now._ttN) || 0) + 1; // v98: how many saves this Timetable has seen: which of two answers is the older
+      tx.update(ref, ...LLQAPatch.args([...keep, { p: ["_ttN"], v: o.n }]));
     });
     return lost;
   };
+  // v98: the changes to one teacher go in turns, in the order they were made: each waits for the one before and then takes
+  // along everything that still waits for that teacher. They went several at once and passed each other: a class that had
+  // just been taken out came back, a new one was taken for another computer's, and one booked with a teacher added a
+  // moment before was dropped (the teacher was not there yet)
+  const turns = new Map(); // teacher → the end of the last change on its way
+  const takeTurn = (k) => {
+    const before = turns.get(k) || null;
+    let free = null;
+    const mine = new Promise((r) => (free = r));
+    turns.set(k, mine);
+    return {
+      before,
+      end: () => {
+        if (turns.get(k) === mine) turns.delete(k);
+        free();
+      },
+    };
+  };
+  let lanes = 0;
+  const laneQ = [];
+  const lane = async (f) => { // six at a time
+    if (lanes < 6) lanes++;
+    else await new Promise((r) => laneQ.push(r));
+    try {
+      return await f();
+    } finally {
+      const next = laneQ.shift();
+      if (next) next();
+      else lanes--;
+    }
+  };
   // Send writes in batches of 400 (Firebase allows at most 500 per batch).
-  const send = async (coll, ops, track, onLost) => {
+  const send = async (coll, ops, track, onLost, onSaved) => {
     if (!ops.length) return true;
     if (!initFirebase()) return false;
-    await fbSignIn();
-    await epochReady();
-    if (llqaFrozen) return false;
-    LLQASync.set((s) => ({ sending: s.sending + 1 }));
+    const turn = new Map(coll === "teachers" ? ops.map((o) => [o, takeTurn(o.id)]) : []); // v98: before anything is waited for
+    const leave = (o) => {
+      if (turn.has(o)) turn.get(o).end();
+      turn.delete(o);
+    };
+    let counted = false;
     try {
+      await fbSignIn();
+      await epochReady();
+      if (llqaFrozen) return false;
+      LLQASync.set((s) => ({ sending: s.sending + 1 }));
+      counted = true;
       const commit = (part) => {
         const b = fb.db.batch();
         part.forEach((o) => {
@@ -1355,7 +1454,8 @@ const LLQACloud = (() => {
         });
         return b.commit();
       };
-      const slots = coll === "teachers" ? ops.filter((o) => LLQAPatch.is(o.doc) && LLQAPatch.cells(o.doc)) : [];
+      const hasSlots = (doc) => LLQAPatch.is(doc) && LLQAPatch.cells(doc);
+      const slots = coll === "teachers" ? ops.filter((o) => turn.get(o).before || hasSlots(o.doc)) : [];
       const rest = slots.length ? ops.filter((o) => !slots.includes(o)) : ops;
       for (let i = 0; i < rest.length; i += 400) {
         const part = rest.slice(i, i + 400);
@@ -1374,15 +1474,36 @@ const LLQACloud = (() => {
           }
         }
         if (track) LLQAPending.done(track, part);
+        part.forEach(leave);
       }
-      for (let i = 0; i < slots.length; i += 6)
-        await Promise.all(
-          slots.slice(i, i + 6).map(async (o) => {
-            const lost = await sendCells(coll, o);
-            if (track) LLQAPending.done(track, [o]);
-            if (lost.length && onLost) onLost(o.id, lost);
-          }),
-        );
+      let failed = null;
+      await Promise.all(
+        slots.map(async (o) => {
+          try {
+            const t = turn.get(o);
+            if (t.before) await t.before;
+            await lane(async () => {
+              const doc = track ? (LLQAPending.get(track) || {})[o.id] : o.doc;
+              if (doc === undefined) return; // it went along with the one before
+              const now = { id: o.id, doc };
+              let lost = [];
+              if (hasSlots(doc)) lost = await sendCells(coll, now);
+              else
+                await commit([now]).catch((e) => {
+                  if (!isGone(e)) throw e;
+                });
+              if (onSaved) onSaved(now);
+              if (track) LLQAPending.done(track, [now]);
+              if (lost.length && onLost) onLost(o.id, lost);
+            });
+          } catch (e) {
+            failed = failed || e;
+          } finally {
+            leave(o);
+          }
+        }),
+      );
+      if (failed) throw failed;
       LLQASync.set({ writeError: "" });
       return true;
     } catch (e) {
@@ -1390,7 +1511,8 @@ const LLQACloud = (() => {
       LLQASync.set({ writeError: (e && (e.code || e.message)) || "save failed" });
       return false;
     } finally {
-      LLQASync.set((s) => ({ sending: Math.max(0, s.sending - 1) }));
+      ops.forEach(leave);
+      if (counted) LLQASync.set((s) => ({ sending: Math.max(0, s.sending - 1) }));
     }
   };
   const rescueSend = (name, found, kindOf) => {
@@ -1473,22 +1595,49 @@ const LLQACloud = (() => {
     // v93: slots of the Timetable another computer took first: this computer shows them as they are, and the classes
     // that were not booked are followed up (the student's record, a notice)
     const onLost = (id, lost) => {
-      show(s.data.map((r) => (key(r) === id ? LLQAPatch.apply(r, { e: lost.map((l) => ({ p: [LLQAPatch.TT, l.day, l.slot], v: l.theirs })) }) : r)));
+      show(s.data.map((r) => (key(r) === id ? LLQAPatch.apply(r, { e: lost.map((l) => ({ p: [LLQAPatch.TT, l.day, l.slot], ...(l.theirs === undefined ? { x: 1 } : { v: l.theirs }) })) }) : r)));
       const mine = lost.filter((l) => LLQAPatch.booked(l.mine));
-      if (mine.length && typeof llqaSlotsLost === "function")
-        setTimeout(() => {
-          try {
-            llqaSlotsLost(id, mine);
-          } catch (e) {
-            console.error("A class that was not booked could not be followed up:", e);
-          }
-        }, 0);
+      if (!mine.length || typeof llqaSlotsLost !== "function") return;
+      // v98: a student added in the same moment is not in the screen's list yet: their record kept the class
+      const tell = (n) => {
+        const kids = LLQAApp.ctx.students || [];
+        if (n < 12 && mine.some((l) => l.mine.sid != null && l.mine.sid !== "" && !kids.some((x) => x && String(x.id) === String(l.mine.sid)))) return setTimeout(() => tell(n + 1), 250);
+        try {
+          llqaSlotsLost(id, mine);
+        } catch (e) {
+          console.error("A class that was not booked could not be followed up:", e);
+        }
+      };
+      setTimeout(() => tell(0), 0);
+    };
+    // v98: what was just saved in a Timetable stays on the screen until the cloud's own list has it: an answer that was
+    // already on its way brought the old Timetable back for a moment, and what was done in that moment was worked out from it
+    const held = new Map(); // teacher → [{n: the Timetable's count after that save, e: its changes}]
+    const hold = (o) => {
+      if (o.n) held.set(o.id, [...(held.get(o.id) || []), { n: o.n, e: o.put, until: Date.now() + 120000 }]);
+    };
+    const caughtUp = (docs) => {
+      if (!held.size) return docs;
+      const now = Date.now(), here = new Set();
+      const out = docs.map((d) => {
+        const k = key(d), l = held.get(k);
+        here.add(k);
+        if (!l) return d;
+        const on = l.filter((x) => x.n > (Number(d._ttN) || 0) && now < x.until);
+        if (on.length) held.set(k, on);
+        else held.delete(k);
+        return on.reduce((r, x) => LLQAPatch.apply(r, x), d);
+      });
+      held.forEach((l, k) => {
+        if (!here.has(k)) held.delete(k); // deleted
+      });
+      return out;
     };
     const sendTracked = async (ops) => {
       s.busy++;
       let ok = false;
       try {
-        ok = await send(name, ops, name, onLost);
+        ok = await send(name, ops, name, onLost, hold);
         return ok;
       } finally {
         s.busy--;
@@ -1537,7 +1686,7 @@ const LLQACloud = (() => {
     const onSnap = (snap) => {
       const fromCache = !!(snap.metadata && snap.metadata.fromCache);
       if (fromCache && !s.server) return; // never let an offline cache replace this computer's data
-      const docs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      const docs = caughtUp(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
       const first = !s.server;
       if (!fromCache) s.server = true;
       s.tries = 0;
@@ -1606,26 +1755,33 @@ const LLQACloud = (() => {
       heartbeat();
       listen();
     };
+    const own = new Map(); // v98: the slots this computer changed (sawIn)
     // base (v93): the list the screen had when it made v; follow: what comes with a change (App: teachers, students)
     s.set = async (v, base, follow) => {
       if (llqaFrozen) return;
       const prevSig = s.sig;
       const before = s.data;
+      let from = Array.isArray(base) ? base : before; // v98
       let next = typeof v === "function" ? v(s.data) : v;
       if (!Array.isArray(next)) {
         console.error("Save ignored for " + name + ": not a list", next);
         return;
       }
       if (typeof v !== "function") {
-        const from = madeFrom(next, base, s.data);
+        from = madeFrom(next, base, s.data);
         if (from !== s.data) next = rebase(from, next, s.data);
       }
       if (follow) next = follow(s.data, next);
       next = llqaStampList(name, next); // v81: + derived fields
       const all = diffOps(prevSig, next);
-      const ops = llqaCollWritable(name) ? llqaNoSyn(all, before) : []; // v81: what came from the view is never sent, nor a list this person can't change
+      let ops = llqaCollWritable(name) ? llqaNoSyn(all, before) : []; // v81: what came from the view is never sent, nor a list this person can't change
       if (ops.length < all.length && llqaRefused(name, all.filter((o) => !ops.includes(o)))) return; // v93
+      if (name === "teachers") ops = sawIn(ops, v, from, before, own); // v98
       show(next);
+      if (name === "teachers") {
+        ops.forEach((o) => LLQAPatch.is(o.doc) && o.doc.e.forEach((en) => LLQAPatch.isCell(en.p) && (own.delete(slotKey(o.id, en.p)), own.set(slotKey(o.id, en.p), seqN))));
+        while (own.size > 3000) own.delete(own.keys().next().value);
+      }
       if (!initFirebase()) return;
       if (!ops.length) return;
       LLQAPending.add(name, ops);
@@ -7676,6 +7832,11 @@ const llqaBulkMove = (fromName, toName, opt) => {
       "Move the classes of " + moved.length + " student" + (moved.length === 1 ? "" : "s") + " from " + fromName + " to " + toName + ", at the families' same times?\n\n" +
         "• Each student's classes are booked with " + toName + " by the Timetable rules (time zones, nothing double-booked).\n" +
         (failed.length ? "• " + toName + " can't take " + llqaList(failed.map((x) => x.s.name)) + ": they stay with " + fromName + " until moved with Change classes.\n" : "") +
+        // v98: a make-up or a substitute's class of the new teacher at one of these times
+        llqaMeetsLines(moved.flatMap((s) => {
+          const tz = LLQABooking.timezoneFor(s.country, s.state) || s.tz;
+          return ((fields.get(String(s.id)) || {}).schedule || []).filter((r) => r.teacher === to.name).map((r) => ({ t: to, day: r.day, time: r.time, tz, stu: s }));
+        })) +
         "• Every move is recorded in Class Shifting with the reason; " + toName + " gets each student's handover.",
     )
   )
@@ -7684,9 +7845,7 @@ const llqaBulkMove = (fromName, toName, opt) => {
   if (moved.length) {
     const bulkId = "bulk-" + llqaNewNum();
     moved.forEach((s) => LLQAShiftNext.set(s.id, { reason: o.reason, sps: o.sps, feedback: o.feedback, date: o.date, bulkId }));
-    const old = new Map(before.map((t) => [String(t.id), t]));
-    const ch = new Map(teachers.filter((t) => t && old.get(String(t.id)) !== t).map((t) => [String(t.id), t]));
-    ctx.setTeachers((prev) => (prev || []).map((t) => (t && ch.has(String(t.id)) ? ch.get(String(t.id)) : t)));
+    ctx.setTeachers(llqaOnto(before, teachers)); // v98
     ctx.setStudents((prev) => (prev || []).map((x) => (x && fields.has(String(x.id)) ? { ...x, ...fields.get(String(x.id)) } : x)));
     if (typeof ctx.upsertSalesMaster === "function") ctx.upsertSalesMaster(moved.map((s) => ({ ...s, ...fields.get(String(s.id)) })));
     if (typeof llqaWaitCheck === "function") llqaWaitCheck(before, teachers);
@@ -10125,6 +10284,17 @@ const LLQAFloat = ({ anchor, open, onClose, maxHeight = 260, panelRef, style, ch
       window.removeEventListener("resize", place);
     };
   }, [open]);
+  // v98: opened at the current choice, like a browser's list (a long list, such as the class times, always opened at its top);
+  // nothing chosen yet and the first ones can't be chosen: at the first that can
+  const placed = !!(open && pos);
+  React.useLayoutEffect(() => {
+    const p = placed && ref.current;
+    if (!p) return;
+    const rows = [...p.querySelectorAll('[role="option"]')];
+    let el = rows.find((x) => x.getAttribute("aria-selected") === "true");
+    if (!el || el === rows[0]) el = rows.length > 1 && rows[1].getAttribute("aria-disabled") === "true" ? rows.slice(1).find((x) => x.getAttribute("aria-disabled") !== "true") : null;
+    if (el && p.scrollHeight > p.clientHeight) p.scrollTop = el.offsetTop - (p.clientHeight - el.offsetHeight) / 2;
+  }, [placed]);
   if (!open) return null;
   const at = pos
     ? { left: pos.left, top: pos.up ? "auto" : pos.top, bottom: pos.up ? pos.bottom : "auto", minWidth: pos.minWidth, maxWidth: pos.maxWidth, maxHeight: pos.maxHeight, visibility: "visible" }
@@ -10661,12 +10831,71 @@ const LLQABooking = (() => {
     malaysia: "Asia/Kuala_Lumpur",
     singapore: "Asia/Singapore",
     "new zealand": "Pacific/Auckland",
+    // v98: typed as the family's place
+    nepal: "Asia/Kathmandu",
+    "sri lanka": "Asia/Colombo",
+    afghanistan: "Asia/Kabul",
+    iran: "Asia/Tehran",
+    iraq: "Asia/Baghdad",
+    jordan: "Asia/Amman",
+    lebanon: "Asia/Beirut",
+    palestine: "Asia/Gaza",
+    syria: "Asia/Damascus",
+    yemen: "Asia/Aden",
+    japan: "Asia/Tokyo",
+    "south korea": "Asia/Seoul",
+    china: "Asia/Shanghai",
+    thailand: "Asia/Bangkok",
+    philippines: "Asia/Manila",
+    maldives: "Indian/Maldives",
+    kenya: "Africa/Nairobi",
+    uganda: "Africa/Kampala",
+    tanzania: "Africa/Dar_es_Salaam",
+    ethiopia: "Africa/Addis_Ababa",
+    somalia: "Africa/Mogadishu",
+    sudan: "Africa/Khartoum",
+    nigeria: "Africa/Lagos",
+    ghana: "Africa/Accra",
+    morocco: "Africa/Casablanca",
+    algeria: "Africa/Algiers",
+    tunisia: "Africa/Tunis",
+    libya: "Africa/Tripoli",
+    mauritius: "Indian/Mauritius",
+    poland: "Europe/Warsaw",
+    hungary: "Europe/Budapest",
+    romania: "Europe/Bucharest",
+    bulgaria: "Europe/Sofia",
+    ukraine: "Europe/Kiev", // the name older browsers know too
+    "czech republic": "Europe/Prague",
+    iceland: "Atlantic/Reykjavik",
+    luxembourg: "Europe/Luxembourg",
+    malta: "Europe/Malta",
+    cyprus: "Asia/Nicosia",
+    trinidad: "America/Port_of_Spain",
+    guyana: "America/Guyana",
+    jamaica: "America/Jamaica",
+  };
+  // v98: cities whose name today is not the one browsers list ("Kathmandu" was not found: Chrome knows it as Katmandu),
+  // and big ones that share another city's clock
+  const CITY_TZ = {
+    kathmandu: "Asia/Kathmandu", kolkata: "Asia/Kolkata", calcutta: "Asia/Kolkata", mumbai: "Asia/Kolkata", delhi: "Asia/Kolkata", "new delhi": "Asia/Kolkata", bangalore: "Asia/Kolkata",
+    kyiv: "Europe/Kiev", kiev: "Europe/Kiev", yangon: "Asia/Yangon", rangoon: "Asia/Yangon", "ho chi minh city": "Asia/Ho_Chi_Minh", saigon: "Asia/Ho_Chi_Minh", hanoi: "Asia/Ho_Chi_Minh",
+    nuuk: "America/Godthab", asmara: "Africa/Asmara", "buenos aires": "America/Argentina/Buenos_Aires", faroe: "Atlantic/Faroe",
+    islamabad: "Asia/Karachi", lahore: "Asia/Karachi", rawalpindi: "Asia/Karachi", peshawar: "Asia/Karachi", quetta: "Asia/Karachi", multan: "Asia/Karachi", faisalabad: "Asia/Karachi",
+    jeddah: "Asia/Riyadh", makkah: "Asia/Riyadh", mecca: "Asia/Riyadh", madinah: "Asia/Riyadh", medina: "Asia/Riyadh", dammam: "Asia/Riyadh", khobar: "Asia/Riyadh",
+    "abu dhabi": "Asia/Dubai", sharjah: "Asia/Dubai", ajman: "Asia/Dubai", doha: "Asia/Qatar", manama: "Asia/Bahrain", "kuwait city": "Asia/Kuwait",
+    beijing: "Asia/Shanghai", shenzhen: "Asia/Shanghai", guangzhou: "Asia/Shanghai", osaka: "Asia/Tokyo", ankara: "Europe/Istanbul", "tel aviv": "Asia/Jerusalem",
+    alexandria: "Africa/Cairo", giza: "Africa/Cairo", mombasa: "Africa/Nairobi", kano: "Africa/Lagos", abuja: "Africa/Lagos", rabat: "Africa/Casablanca", "cape town": "Africa/Johannesburg", durban: "Africa/Johannesburg", pretoria: "Africa/Johannesburg",
+    geneva: "Europe/Zurich", basel: "Europe/Zurich", bern: "Europe/Zurich", milan: "Europe/Rome", barcelona: "Europe/Madrid", valencia: "Europe/Madrid", frankfurt: "Europe/Berlin", munich: "Europe/Berlin", hamburg: "Europe/Berlin", cologne: "Europe/Berlin",
+    rotterdam: "Europe/Amsterdam", "the hague": "Europe/Amsterdam", antwerp: "Europe/Brussels", lyon: "Europe/Paris", marseille: "Europe/Paris", gothenburg: "Europe/Stockholm", malmo: "Europe/Stockholm", bergen: "Europe/Oslo", manchester: "Europe/London", birmingham: "Europe/London", glasgow: "Europe/London", edinburgh: "Europe/London", cardiff: "Europe/London", cork: "Europe/Dublin", porto: "Europe/Lisbon",
+    wellington: "Pacific/Auckland", christchurch: "Pacific/Auckland", canberra: "Australia/Sydney", "gold coast": "Australia/Brisbane",
   };
   // v95: any other place, by the nearest big city ("Nairobi", "Hong Kong", or "Africa/Nairobi"): the browser's own list
   let cityTz = null;
   const zoneOfCity = (place) => {
-    const k = norm(place).replace(/_/g, " ");
+    const k = norm(place).replace(/_/g, " ").replace(/\s+/g, " ");
     if (!k) return null;
+    if (CITY_TZ[k] || COUNTRY_TZ[k]) return CITY_TZ[k] || COUNTRY_TZ[k]; // v98
     if (!cityTz) {
       cityTz = new Map();
       let l = [];
@@ -10805,6 +11034,19 @@ const LLQABooking = (() => {
     const p = parseUSTime(t);
     return p ? fmt12(pad(p.hour) + ":" + pad(p.minute)) : String(t || "");
   };
+  // v98: a class starts on the full or half hour in Pakistan. A time like 5:15 PM, or 5:00 PM on a clock that is a quarter of
+  // an hour off (Nepal), lay over two slots of the Timetable, and the second one was still free for another student
+  const usTime = (min) => {
+    const w = ((min % 1440) + 1440) % 1440, h = Math.floor(w / 60);
+    return pad(h % 12 || 12) + pad(w % 60) + " " + (h >= 12 ? "PM" : "AM");
+  };
+  const offHalf = (time, tz) => {
+    const p = parseUSTime(time);
+    if (!p || !tz) return null;
+    const fam = p.hour * 60 + p.minute, pk = (((fam + 300 - offsetAt(tz, new Date())) % 1440) + 1440) % 1440, over = pk % 30;
+    return over ? { at: fmt12(pad(Math.floor(pk / 60)) + ":" + pad(pk % 60)), near: [usTime(fam - over), usTime(fam - over + 30)] } : null;
+  };
+  const timesFor = (tz) => (offHalf("1200 PM", tz) ? TIMES.map((t) => offHalf(t, tz).near[1]) : TIMES);
   // Next clock change (DST) for a timezone within the next 60 days, to the
   // minute (a day-by-day scan alone can report the following day).
   const clockChange = (tz, from) => {
@@ -10906,7 +11148,7 @@ const LLQABooking = (() => {
     }
     return country ? timezoneFor(country, state) : "";
   };
-  const clashOf = (t, day, slot, pktDay, own) => {
+  const clashOf = (t, day, slot, pktDay, own, ref) => {
     const i = DAYS.indexOf(pktDay);
     if (i < 0) return null;
     for (const d of [DAYS[(i + 6) % 7], pktDay, DAYS[(i + 1) % 7]]) {
@@ -10915,14 +11157,20 @@ const LLQABooking = (() => {
       if (!v || typeof v !== "object" || !v.s) continue;
       if (own && isTheirs(v, own, { teacher: t.name, day: d, slot })) continue;
       const tz = cellTz(v);
-      if (tz && pktDayOf(d, slot, tz).pktDay === pktDay) return { state: "booked", who: v.s, cell: v, clash: d };
+      if (tz && pktDayOf(d, slot, tz, ref).pktDay === pktDay) return { state: "booked", who: v.s, cell: v, clash: d };
     }
     return null;
   };
   // own (optional): the student being rescheduled — their own classes count
   // as free so they can keep or move them. pktDay (optional): the class's day
   // in Pakistan, so a class at the same real time in another row counts too.
-  const slotInfo = (t, day, slot, own, pktDay) => {
+  // v98: the class that sits in this place is on another day in Pakistan (a family on the other side of the world): the day, else ""
+  const otherDay = (v, day, slot, pktDay, ref) => {
+    const tz = pktDay ? cellTz(v) : null, d = tz ? pktDayOf(day, slot, tz, ref).pktDay : "";
+    return d && d !== pktDay ? d : "";
+  };
+  // ref (v98): the moment it is asked for (a coming clock change), else now
+  const slotInfo = (t, day, slot, own, pktDay, ref) => {
     if (!t) return { state: "noteacher" };
     if (!isActive(t)) return { state: "inactive" };
     if (!inShift(t, day, slot)) return { state: "offshift" };
@@ -10932,18 +11180,18 @@ const LLQABooking = (() => {
     else if (typeof v === "object" && v.s)
       res = own && isTheirs(v, own, { teacher: t.name, day, slot })
         ? { state: "free", own: true, cell: v }
-        : { state: "booked", who: v.s, cell: v };
+        : { state: "booked", who: v.s, cell: v, box: otherDay(v, day, slot, pktDay, ref) };
     else if (v === "N") return { state: "noclass" };
     else return { state: "blocked" };
-    if (res.state === "free" && pktDay) {
-      const c = clashOf(t, day, slot, pktDay, own);
+    if ((res.state === "free" || res.box) && pktDay) {
+      const c = clashOf(t, day, slot, pktDay, own, ref);
       if (c) return c;
     }
     return res;
   };
   const reasonText = (info) =>
     ({
-      booked: "already booked (" + (info && info.who) + ")",
+      booked: info && info.box ? "the place of " + info.who + "'s " + info.box + " class in the Timetable (one place holds one class: choose another time or teacher)" : "already booked (" + (info && info.who) + ")",
       offshift: "outside this teacher's shift",
       noclass: "marked No Class in the Timetable",
       blocked: "not available in the Timetable",
@@ -11168,6 +11416,11 @@ const LLQABooking = (() => {
         problems.push(label + ": time not understood.");
         return;
       }
+      const off = offHalf(r.time, tz);
+      if (off) {
+        problems.push(label + " is " + off.at + " in Pakistan. A class starts on the full or half hour there: choose " + off.near.map(timeLabel).join(" or ") + ".");
+        return;
+      }
       const tName = isQuran ? master : r.teacher;
       if (!tName || tName === "Unassigned") {
         problems.push(label + ": pick a teacher, or clear the time to save without a class.");
@@ -11351,6 +11604,34 @@ const LLQABooking = (() => {
           : { day: "", time: p, teacher: stu.teacher };
       });
   };
+  // v98: two students of one teacher, or two classes of one child, at the same real time every week
+  // → [{who: "teacher" | "child", pktDay, slot, cells}]
+  const doubles = (teachers, students) => {
+    const on = new Set((teachers || []).filter((t) => t && isActive(t)).map((t) => t.id));
+    const S = new Map((students || []).map((s) => [String(s && s.id), s]));
+    const T = new Map(), K = new Map(), out = [];
+    const put = (m, k, c) => (m.has(k) ? m.get(k).push(c) : m.set(k, [c]));
+    eachBooked(teachers, (c) => {
+      const tz = on.has(c.teacherId) ? cellTz(c.cell) : null;
+      if (!tz) return;
+      const at = pktDayOf(c.day, c.slot, tz).pktDay + "|" + c.slot;
+      const s = c.cell.sid != null && c.cell.sid !== "" ? S.get(String(c.cell.sid)) : null;
+      if (s && s.status === "quit") return; // listed by itself: holds a slot
+      const name = norm(s ? s.name : c.cell.s), parent = norm(s ? s.parent : c.cell.l), id = s ? "#" + s.id : "";
+      const x = { ...c, who: id || name + "|" + parent }; // two children of one name are two
+      put(T, at + "|" + c.teacherId, x);
+      if (parent || id) put(K, at + "|" + (parent ? name + "|" + parent : id), x);
+    });
+    const [day, slot] = [(k) => k.split("|")[0], (k) => k.split("|")[1]];
+    T.forEach((l, k) => {
+      const two = l.find((c) => c.who !== l[0].who);
+      if (two) out.push({ who: "teacher", pktDay: day(k), slot: slot(k), cells: [l[0], two, ...l.filter((c) => c !== l[0] && c !== two)] });
+    });
+    K.forEach((l, k) => {
+      if (l.length > 1 && new Set(l.map((c) => c.teacherId)).size > 1) out.push({ who: "child", pktDay: day(k), slot: slot(k), cells: l });
+    });
+    return out;
+  };
   const health = (teachers, students, removed, now) => {
     const issues = [];
     let checked = 0;
@@ -11498,27 +11779,17 @@ const LLQABooking = (() => {
           fix: { type: "free", cells, stu: m },
         });
     });
-    // v91: two classes of one teacher at the same real time in Pakistan, sitting in
-    // different rows (families in different time zones). One has to move: a person decides.
-    const atPk = new Map();
-    eachBooked(teachers, (c) => {
-      const t = (teachers || []).find((x) => x && x.id === c.teacherId);
-      if (!isActive(t)) return;
-      const tz = cellTz(c.cell);
-      if (!tz) return;
-      const k = c.teacherId + "|" + pktDayOf(c.day, c.slot, tz).pktDay + "|" + c.slot;
-      if (!atPk.has(k)) atPk.set(k, []);
-      atPk.get(k).push(c);
-    });
-    atPk.forEach((list, k) => {
-      const names = [...new Set(list.map((c) => norm(c.cell.s)))];
-      if (names.length < 2) return;
-      const pkDay = k.split("|")[1];
-      const stu = (students || []).find((s) => s && sameStudent(list[1].cell, s)) || { name: list[1].cell.s, id: list[1].cell.sid };
+    // v91: two classes of one teacher at the same real time in Pakistan, sitting in different rows (families in different
+    // time zones); v98: and one child with two teachers at the same time. One has to move: a person decides.
+    doubles(teachers, students).forEach((x) => {
+      const [one, two] = x.cells;
+      const stu = (students || []).find((s) => s && sameStudent(two.cell, s)) || { name: two.cell.s, id: two.cell.sid };
       issues.push({
-        kind: "clash", stu, teacher: list[0].teacher,
-        label: pkDay + " " + fmt12(list[0].slot) + " PKT",
-        problem: "Same real time as " + list.filter((c) => norm(c.cell.s) !== norm(stu.name)).map((c) => c.cell.s).join(", ") + " (" + list.map((c) => c.cell.s + ": " + c.day + " row").join(" · ") + ") — move one of them",
+        kind: "clash", stu, teacher: x.who === "teacher" ? one.teacher : [...new Set(x.cells.map((c) => c.teacher))].join(", "),
+        label: x.pktDay + " " + fmt12(x.slot) + " PKT",
+        problem: x.who === "teacher"
+          ? "Same real time as " + x.cells.filter((c) => c !== two).map((c) => c.cell.s).join(", ") + " (" + x.cells.map((c) => c.cell.s + ": " + c.day + " row").join(" · ") + ") — move one of them"
+          : "Two classes at the same time: with " + x.cells.map((c) => c.teacher).join(" and ") + " — move one of them",
       });
     });
     return { checked, okCount, issues };
@@ -11593,6 +11864,107 @@ const LLQABooking = (() => {
     );
   };
 
+  /* ---------- v98: after the coming clock changes ---------- */
+  // Pakistan has no clock change; most families do. A family keeps its own time, so its classes move by an hour here when
+  // its clocks change, and a time that is free today can fall on another student's class (or outside the teacher's shift)
+  // in some months. Every zone is looked at now and on the Wednesdays of the next 12 months (clocks change on a weekend).
+  const WEEKS = 52;
+  const aheadMemo = new Map();
+  let aheadFrom = "";
+  const wedAt = (i) => {
+    const d = new Date();
+    if (!i) return d;
+    const next = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 7) + (((3 - d.getUTCDay() + 6) % 7) + 1) * 86400000; // from tomorrow on
+    return new Date(next + (i - 1) * 7 * 86400000);
+  };
+  const diffsAhead = (tz) => {
+    const day = new Date().toISOString().slice(0, 10);
+    if (day !== aheadFrom) {
+      aheadFrom = day;
+      aheadMemo.clear();
+    }
+    let v = aheadMemo.get(tz);
+    if (!v) {
+      v = [];
+      for (let i = 0; i <= WEEKS; i++) v.push(300 - offsetAt(tz, wedAt(i))); // Pakistan minus the family, in minutes
+      aheadMemo.set(tz, v);
+    }
+    return v;
+  };
+  // the family's own day and minute of every class of a teacher (from the student's record; a name-only class stays where it is)
+  const famMemo = new WeakMap();
+  const famClasses = (t) => {
+    let v = famMemo.get(t);
+    if (v) return v;
+    v = [];
+    eachBooked([t], (c) => {
+      const tz = cellTz(c.cell);
+      if (!tz) return;
+      const s = ownerOf(c.cell, c);
+      const r = s && scheduleOf(s).find((x) => x.day === c.day && x.teacher === t.name && pktOptions(x.day, x.time, tz).some((o) => o.slot === c.slot));
+      const p = r && parseUSTime(r.time);
+      const [h, m] = String(c.slot).split(":").map(Number), d0 = diffsAhead(tz)[0];
+      v.push({ c, tz, day: DAYS.indexOf(c.day), stays: !p, fam: p ? p.hour * 60 + p.minute : (((h * 60 + m - d0) % 1440) + 1440) % 1440 });
+    });
+    famMemo.set(t, v);
+    return v;
+  };
+  const changeBetween = (zone, a, b) => {
+    let lo = a.getTime(), hi = b.getTime();
+    const was = offsetAt(zone, a);
+    while (hi - lo > 60000) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (offsetAt(zone, new Date(mid)) === was) lo = mid;
+      else hi = mid;
+    }
+    return new Date(hi);
+  };
+  // day, time on the family's clock → null, or the first problem after a clock change: {date, zone, until, weeks, who, cell}
+  // (another class of this teacher at the same real time) or {…, off: true} (outside the shift). until: the day it is free
+  // again (null: not within the year). A clash of today is not one of these
+  const laterMemo = new WeakMap(); // the form asks for every time and teacher at every key pressed
+  const laterClash = (t, day, time, tz, own) => {
+    if (!t) return null;
+    diffsAhead("Asia/Karachi"); // a new day: aheadFrom moves on
+    let m = laterMemo.get(t);
+    if (!m || m.on !== aheadFrom) laterMemo.set(t, (m = { on: aheadFrom, by: new Map() }));
+    const k = [day, time, tz, own ? own.id + "|" + own.name + "|" + own.parent : ""].join("|");
+    if (!m.by.has(k)) m.by.set(k, laterClashRaw(t, day, time, tz, own));
+    return m.by.get(k);
+  };
+  const laterClashRaw = (t, day, time, tz, own) => {
+    const p = parseUSTime(time), di = DAYS.indexOf(day);
+    if (!p || !tz || di < 0) return null;
+    const mine = diffsAhead(tz), fam = p.hour * 60 + p.minute, W = 10080;
+    const at = (d, min, diff) => (((d * 1440 + min + diff) % W) + W) % W;
+    const half = (x) => Math.floor(x / 30);
+    const list = famClasses(t).filter((x) => !(own && isTheirs(x.c.cell, own, { teacher: t.name, day: x.c.day, slot: x.c.slot })));
+    const slotOf = (x) => pad(Math.floor((x % 1440) / 60)) + ":" + pad(Math.floor((x % 60) / 30) * 30);
+    // week i: null, or what is in the way
+    const wrong = (i) => {
+      const same = mine[i] === mine[0], m = at(di, fam, mine[i]);
+      if (!same && !inShift(t, day, slotOf(m))) return { off: true, tz, slot: slotOf(m) };
+      // a name-only class is in nobody's record: nothing moves it, it keeps its place in the Timetable
+      const x = list.find((y) => {
+        const d = diffsAhead(y.tz);
+        return !(same && (y.stays || d[i] === d[0])) && half(at(y.day, y.fam, d[y.stays ? 0 : i])) === half(m); // both as today: today's own check
+      });
+      return x ? { who: x.c.cell.s, cell: x.c.cell, tz: x.tz, slot: slotOf(m) } : null;
+    };
+    const turn = (i, x) => { // the clock change between two weeks: this family's, else the other one's
+      const zone = mine[i] !== mine[i - 1] ? tz : x.tz;
+      return { zone, date: changeBetween(zone, wedAt(i - 1), wedAt(i)) };
+    };
+    for (let i = 1; i <= WEEKS; i++) {
+      const x = wrong(i);
+      if (!x) continue;
+      let j = i + 1;
+      while (j <= WEEKS && wrong(j)) j++;
+      return { ...turn(i, x), until: j <= WEEKS ? turn(j, x).date : null, weeks: j - i, off: !!x.off, who: x.who, cell: x.cell, slot: x.slot };
+    }
+    return null;
+  };
+
   /* ---------- v65: reschedule, nearest free time, Pakistan day ---------- */
   // Move a student's classes in one step: free the old cells, book the new
   // ones. All-or-nothing; a class that stays on the same cell keeps its flags.
@@ -11628,8 +12000,10 @@ const LLQABooking = (() => {
   // Closest free class times to a wanted day + time (the family's clock):
   // same day first (±30 min steps), then the same time on other days.
   // filter(t) limits teachers; fixed = one teacher only; avoid = [{day,time}].
-  const nearestFree = ({ day, time, tz, teachers, filter, own, fixed, take, avoid, maxMinutes }) => {
-    const out = [];
+  // v98: child = not at the time of their other course; warn(t, {day, time}) = true when that time is taken on some date
+  // or after a clock change: such a teacher only when nobody else is free, and those times come last.
+  const nearestFree = ({ day, time, tz, teachers, filter, own, fixed, take, avoid, maxMinutes, child, warn }) => {
+    const out = [], last = [], kids = child ? childOther(child) : [];
     const p = parseUSTime(time);
     if (!tz || !p || DAYS.indexOf(day) < 0) return out;
     const max = maxMinutes || 180;
@@ -11653,14 +12027,16 @@ const LLQABooking = (() => {
       if (out.length >= n) break;
       if ((avoid || []).some((a) => a && a.day === cd.day && a.time === cd.time)) continue;
       const pk = toPkt(cd.day, cd.time, tz);
-      if (!pk) continue;
+      if (!pk || (kids.length && childBusy(kids, pk))) continue;
       const free = pool
         .filter((t) => slotInfo(t, pk.rowDay, pk.slot, own, pk.pktDay).state === "free")
         .map((t) => ({ t, load: countLoad(t) }))
         .sort((a, b) => a.load.booked - b.load.booked || String(a.t.name).localeCompare(String(b.t.name)));
-      if (free.length) out.push({ ...cd, pk, teacher: free[0].t.name, teachers: free.map((x) => x.t.name) });
+      if (!free.length) continue;
+      const ok = warn ? free.slice(0, 4).find((x) => !warn(x.t, cd)) : free[0];
+      (ok ? out : last).push({ ...cd, pk, teacher: (ok || free[0]).t.name, teachers: free.map((x) => x.t.name), ...(ok ? {} : { warn: true }) });
     }
-    return out;
+    return [...out, ...last].slice(0, n);
   };
   // The Pakistan weekday a booked class happens on, and the family's clock
   // time for it on a given date. Timetable rows follow the family's day, so
@@ -11686,7 +12062,7 @@ const LLQABooking = (() => {
     sameStudent, ownerOf, hasClass, childOther, studentCells, cellsText, plan, book, release, updateCells,
     nextStudentId, newParentId, scheduleOf, health, healthFor, applyFixes, bookingSummary,
     offsetAt, indexCells, cellsFromIndex,
-    rebook, nearestFree, pktDayOf, isActive, eachBooked, rawCell, inShift, byName,
+    rebook, nearestFree, pktDayOf, isActive, eachBooked, rawCell, inShift, byName, seedSchedule, cellTz, clashOf, laterClash, doubles, childBusy, timesFor, // v98: the last seven
   };
 })();
 
@@ -11755,7 +12131,7 @@ const llqaTimeText = (t) =>
 const llqaClasses = (s) => {
   if (!s) return [];
   const B = LLQABooking;
-  const tz = s.tz || B.timezoneFor(s.country, s.state);
+  const tz = B.timezoneFor(s.country, s.state) || s.tz;
   const saved = Array.isArray(s.schedule) ? s.schedule : [];
   return B.scheduleOf(s).map((r) => {
     const hit = saved.find((x) => x && x.day === r.day && x.time === r.time);
@@ -11774,7 +12150,7 @@ const llqaClasses = (s) => {
 // screen's title; withCode adds the Code where the title doesn't show it).
 const llqaStudentRows = (s, withCode) => {
   if (!s) return [];
-  const tz = s.tz || LLQABooking.timezoneFor(s.country, s.state);
+  const tz = LLQABooking.timezoneFor(s.country, s.state) || s.tz;
   const fee = s.fee ? s.fee + (s.fee_amount ? " · " + s.fee_amount + " " + (s.currency || "") : "") : "";
   const n = llqaTrialDone(s); // v73: from the class records
   const trial = llqaInTrial(s)
@@ -12951,12 +13327,14 @@ const llqaViewsAll = (ctx) => {
       if (String(x.coverId) !== String(t.id) || String(x.teacherId) === String(t.id)) return;
       const k = String(x.teacherId);
       if (!want.has(k)) want.set(k, new Set());
+      if (x.makeupId) return; // v98: a make-up is not a box of their Timetable
       want.get(k).add(x.rowDay + "|" + x.slot);
+      if (x.sid != null && x.sid !== "") want.get(k).add("s" + x.sid + "|" + x.rowDay); // v98: planned for a day after a clock change: the box moves only then
     });
     const cards = [];
     want.forEach((cells, tid) => {
       const o = tById.get(tid);
-      if (o) cards.push(llqaCardOf(o, (c) => cells.has(c.day + "|" + c.slot)));
+      if (o) cards.push(llqaCardOf(o, (c) => cells.has(c.day + "|" + c.slot) || (c.cell && c.cell.sid != null && cells.has("s" + c.cell.sid + "|" + c.day))));
     });
     const tids = new Set(cards.map((c) => String(c.id)));
     covers.forEach((x) => {

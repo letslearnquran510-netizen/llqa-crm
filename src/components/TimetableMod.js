@@ -46,37 +46,6 @@ const TimetableMod = ({
   });
   const [, forceRender] = useState(0);
   const [quickBook, setQuickBook] = useState(null);
-  const persistTeacherSchedule = (t) => {
-    if (!setAppTeachers || !appTeachers) return;
-    if (!t || !String(t.name || "").trim() || t.name === "\u2014") return; // v70: never save the empty "—" placeholder as a teacher
-    if (t._isNew && t._appId) {
-      setAppTeachers(
-        appTeachers.map((at) =>
-          at.id === t._appId
-            ? {
-                ...at,
-                _ttSchedule: t.schedule,
-              }
-            : at,
-        ),
-      );
-      return;
-    }
-    if (t._overlayAppId) {
-      setAppTeachers(
-        appTeachers.map((at) =>
-          at.id === t._overlayAppId
-            ? {
-                ...at,
-                _ttSchedule: t.schedule,
-              }
-            : at,
-        ),
-      );
-      return;
-    }
-    // v93: the Timetable never makes a teacher (a row that is not a teacher of Teachers used to be saved as a new one)
-  };
   const [qbTeacher, setQbTeacher] = useState(0);
   const [qbDay, setQbDay] = useState("Mon");
   const [cellFilter, setCellFilter] = useState("all");
@@ -185,7 +154,7 @@ const TimetableMod = ({
     const at = llqaAppTeacher(bT);
     if (bookForm.sid) {
       if (!at) return say(bT.name + " isn't saved as a teacher in the CRM yet (HR → Teachers).");
-      const err = llqaBookFor(bookForm.sid, at.id, bD, bS, { note: bookForm.notes, replace: !!bookModal.editing });
+      const err = llqaBookFor(bookForm.sid, at.id, bD, bS, { note: bookForm.notes, replace: !!bookModal.editing, seen: ((bT.schedule || {})[bD] || {})[bS] });
       if (err) return say(err);
       setBookModal(null);
       forceRender((n) => n + 1);
@@ -194,9 +163,16 @@ const TimetableMod = ({
     const need = [[bookForm.s, "Student Name"], [bookForm.c, "Course"]].filter(([v]) => !llqaClean(v)).map((x) => x[1]);
     if (need.length) return say("Fill in: " + need.join(", ") + ".");
     const name = llqaClean(bookForm.s);
-    if (!bookModal.editing && at) {
-      const info = LLQABooking.slotInfo(at, bD, bS);
+    if (!at) return say(bT.name + " isn't saved as a teacher in the CRM yet (HR → Teachers).");
+    const seen = ((bT.schedule || {})[bD] || {})[bS];
+    if (!bookModal.editing) {
+      // v98: also a class at the same real time in the row of another day (a family on the other side of the world)
+      const tz = LLQABooking.timezoneFor(bookForm.country || "USA", llqaClean(bookForm.state));
+      const info = LLQABooking.slotInfo(at, bD, bS, null, tz ? LLQABooking.pktDayOf(bD, bS, tz).pktDay : "");
       if (info.state !== "free") return say("That slot is " + LLQABooking.reasonText(info) + ".");
+    } else {
+      const moved = llqaSlotStill(at.id, bD, bS, seen); // v98
+      if (moved) return say(moved);
     }
     const conflicts = teachers
       .filter((o) => o.code !== bT.code)
@@ -213,11 +189,10 @@ const TimetableMod = ({
       )
     )
       return;
-    if (!bT.schedule[bD]) bT.schedule[bD] = {};
     // v66.2: editing a booking keeps its link to the student (v93: whatever it holds that this form doesn't show)
-    const _prev = bookModal.editing ? bT.schedule[bD][bS] : null;
+    const _prev = bookModal.editing ? llqaSlotNow(at.id, bD, bS) : null;
     const notes = String(bookForm.notes || "").split(",").map((x) => llqaClean(x)).filter(Boolean);
-    bT.schedule[bD][bS] = bookForm.own
+    llqaPutSlots(at.id, [[bD, bS, bookForm.own // v98: this slot only
       ? { ..._prev, f: notes }
       : {
           ...(_prev && typeof _prev === "object" ? _prev : {}),
@@ -232,8 +207,7 @@ const TimetableMod = ({
           phone: llqaClean(bookForm.phone),
           family: bookForm.family || "",
           f: notes,
-        };
-    persistTeacherSchedule(bT);
+        }]]);
     setBookModal(null);
     forceRender((n) => n + 1);
   };
@@ -266,13 +240,16 @@ const TimetableMod = ({
         markCellAsFree(targetTeacher, targetDay, targetSlot);
         return;
       }
-      if (!targetTeacher.schedule[targetDay])
-        targetTeacher.schedule[targetDay] = {};
+      const at = llqaAppTeacher(targetTeacher);
+      if (!at) return alert(targetTeacher.name + " isn't saved as a teacher in the CRM yet (HR → Teachers).");
       const _copy = { ...clipboard };
       delete _copy.sid; // not one of the current students: a plain copy
       delete _copy.day;
-      targetTeacher.schedule[targetDay][targetSlot] = _copy;
-      persistTeacherSchedule(targetTeacher);
+      const moved = llqaSlotStill(at.id, targetDay, targetSlot, existingCell); // v98: this slot only, as it was shown
+      const tz = LLQABooking.cellTz(_copy);
+      const info = !moved && LLQABooking.slotInfo(at, targetDay, targetSlot, null, tz ? LLQABooking.pktDayOf(targetDay, targetSlot, tz).pktDay : "");
+      if (moved || (info.clash && info.state === "booked")) return alert(moved || "That slot is " + LLQABooking.reasonText(info) + ".");
+      llqaPutSlots(at.id, [[targetDay, targetSlot, _copy]]);
       forceRender((n) => n + 1);
     };
     if (
@@ -307,28 +284,7 @@ const TimetableMod = ({
       forceRender((n) => n + 1);
       return;
     }
-    // a teacher only in the built-in list: copy into free slots only
-    if (!confirm("Copy Monday to the free slots of Tue–Fri for " + targetTeacher.name + "?\n\nSlots already booked stay as they are.")) return;
-    let n = 0;
-    ["Tue", "Wed", "Thu", "Fri"].forEach((d) => {
-      if (!targetTeacher.schedule[d]) targetTeacher.schedule[d] = {};
-      Object.keys(monSched).forEach((s) => {
-        const cur = targetTeacher.schedule[d][s];
-        const v = monSched[s];
-        if ((cur === undefined || cur === null || cur === "" || cur === "F") && v && v !== "F") {
-          const c2 = typeof v === "object" ? { ...v } : v;
-          if (typeof c2 === "object") {
-            delete c2.sid;
-            delete c2.day;
-          }
-          targetTeacher.schedule[d][s] = c2;
-          n++;
-        }
-      });
-    });
-    persistTeacherSchedule(targetTeacher);
-    forceRender((n) => n + 1);
-    alert("Copied to " + n + " free slot" + (n === 1 ? "" : "s") + " on Tue–Fri for " + targetTeacher.name + ".");
+    alert(targetTeacher.name + " isn't saved as a teacher in the CRM yet (HR → Teachers).");
   };
   const printSchedule = (targetTeacher) => {
     const w = window.open("", "_blank", "width=900,height=700");
@@ -393,11 +349,12 @@ const TimetableMod = ({
     w.document.close();
   };
   const markCellAsFree = (targetTeacher, targetDay, targetSlot) => {
-    if (!targetTeacher.schedule[targetDay])
-      targetTeacher.schedule[targetDay] = {};
-    const oldCell = targetTeacher.schedule[targetDay][targetSlot];
-    targetTeacher.schedule[targetDay][targetSlot] = "F";
-    persistTeacherSchedule(targetTeacher);
+    const at = llqaAppTeacher(targetTeacher);
+    if (!at) return alert(targetTeacher.name + " isn't saved as a teacher in the CRM yet (HR → Teachers).");
+    const moved = llqaSlotStill(at.id, targetDay, targetSlot, ((targetTeacher.schedule || {})[targetDay] || {})[targetSlot]);
+    if (moved) return alert(moved); // v98: not the class another computer has put there since this window was opened
+    const oldCell = llqaSlotNow(at.id, targetDay, targetSlot);
+    llqaPutSlots(at.id, [[targetDay, targetSlot, "F"]]); // v98: only this slot
     // v66.2: only that class leaves the student's record (their other classes and
     // teacher stay); was: teacher "Unassigned" for every class, freed one kept
     llqaClassFreed(oldCell, targetTeacher.name, targetDay, targetSlot);

@@ -966,13 +966,18 @@ const SalesMod = ({
       [x.stu && x.stu.name, x.stu && x.stu.parent, x.teacher, x.problem, x.label].some(
         (v) => String(v || "").toLowerCase().includes(ql),
       );
-    const action = H.issues.filter(
+    // v98: also a make-up or a substitute's class at the time of another class, on its date
+    const dated = llqaClashes().filter((x) => x.date).map((x) => ({
+      kind: "clash", stu: llqaFindStudent(x.sides[0].sid) || { name: x.sides[0].name }, teacher: [...new Set(x.sides.map((y) => y.teacher))].join(", "),
+      label: llqaDateLabel(x.date) + " " + B.fmt12(x.slot) + " PKT", problem: x.text + " One of the two must move.", acts: llqaClashActs(x),
+    }));
+    const action = [...dated, ...H.issues].filter(
       (x) => x.kind !== "info" && x.kind !== "extra" && x.kind !== "clock" && match(x),
     );
     const info = H.issues.filter((x) => (x.kind === "info" || x.kind === "extra") && match(x));
     const clock = H.issues.filter((x) => x.kind === "clock" && match(x));
     const fixable = action.filter((x) => x.fix);
-    const n = (k) => H.issues.filter((x) => x.kind === k).length;
+    const n = (k) => H.issues.filter((x) => x.kind === k).length + (k === "clash" ? dated.length : 0);
     const runFixes = (list) => {
       if (!list.length || !setTeachers || !teachers) return;
       if (
@@ -1014,7 +1019,7 @@ const SalesMod = ({
             marginBottom: 12,
           },
         },
-        "Checks every student's saved class days and times against the Timetable: classes never booked, classes on the wrong day, clashes with another student, and slots still held by students who quit or were removed. Safe fixes only book free slots or free slots that belong to that same student — nothing else is touched.",
+        "Checks every student's saved class days and times against the Timetable: classes never booked, classes on the wrong day, two classes at the same time (every week, or a make-up or a substitute's class on one date), and slots still held by students who quit or were removed. Safe fixes only book free slots or free slots that belong to that same student — nothing else is touched.",
       ),
       React.createElement(
         "div",
@@ -1118,7 +1123,9 @@ const SalesMod = ({
                               { variant: "outline", onClick: () => runFixes([x]) },
                               x.fix.type === "free" ? "Free slots" : x.fix.type === "move" ? "Move" : "Book",
                             )
-                          : React.createElement("span", { style: { color: c.textMuted, fontSize: 11 } }, "Fix in Timetable"),
+                          : x.acts || (x.stu && x.stu.id != null && x.stu.id !== "" && llqaFindStudent(x.stu.id)) // v98: straight to the window that moves the class
+                            ? React.createElement("div", { style: { display: "flex", gap: 6, flexWrap: "wrap" } }, (x.acts || [{ label: "Change classes", run: () => llqaOpen("reschedule", { studentId: x.stu.id }) }]).map((a, j) => llqaMini(a.label, a.run, { key: j, tone: "accent" })))
+                            : React.createElement("span", { style: { color: c.textMuted, fontSize: 11 } }, "Fix in Timetable"),
                       ),
                     );
                   }),

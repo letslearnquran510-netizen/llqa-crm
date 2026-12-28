@@ -479,7 +479,7 @@ const llqaPortalLink = (messaging) => {
 // "today at 05:00 PM" / "tomorrow at …" / "on Wed at …" on the family's clock.
 const llqaNextRow = (s, now) => {
   const B = LLQABooking;
-  const tz = (s && (s.tz || B.timezoneFor(s.country, s.state))) || "";
+  const tz = (s && (B.timezoneFor(s.country, s.state) || s.tz)) || "";
   const rows = s ? B.scheduleOf(s).filter((r) => r.day && r.time) : [];
   if (!tz || !rows.length) return null;
   let wd = "";
@@ -517,7 +517,7 @@ const llqaNextClass = (s, now) => {
 const llqaFill = (text, s, extra, messaging) => {
   const B = LLQABooking;
   const st = s || {};
-  const tz = st.tz || B.timezoneFor(st.country, st.state) || "";
+  const tz = B.timezoneFor(st.country, st.state) || st.tz || "";
   const rows = B.scheduleOf(st).filter((r) => r.day && r.time);
   const info = llqaTrialInfo(st);
   const fee = st.fee_amount
@@ -661,6 +661,166 @@ const llqaBookedList = (teachers) => {
   }
   return v;
 };
+/* ---------- v98: the Timetable on a date with other clocks ---------- */
+// A family keeps its own time, so its classes move by an hour in Pakistan when its clocks change. The lists of the days
+// after a coming change showed them at the old time until the change came: substitutes and make-ups for those days were
+// planned an hour off and could land on another class. On the day of a change, the classes before it were shown at the new time.
+const LLQA_DAY = 86400000;
+const llqaDayStart = (date) => Date.parse(date + "T00:00:00Z") - 18000000; // midnight in Pakistan
+const llqaZonesMemo = new WeakMap();
+const llqaZonesOf = (teachers) => {
+  const list = teachers || [];
+  let v = llqaZonesMemo.get(list);
+  if (!v) llqaZonesMemo.set(list, (v = new Set(llqaBookedList(list).map((x) => x.tz).filter(Boolean))));
+  return v;
+};
+// the clock change of each of these zones between two moments: zone → the moment
+const llqaZoneMoves = (zones, from, to) => {
+  const B = LLQABooking, out = new Map();
+  if (!(to > from)) return out;
+  zones.forEach((tz) => {
+    const was = B.offsetAt(tz, new Date(from));
+    if (was === B.offsetAt(tz, new Date(to))) return;
+    let lo = from, hi = to;
+    while (hi - lo > 1000) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (B.offsetAt(tz, new Date(mid)) === was) lo = mid;
+      else hi = mid;
+    }
+    out.set(tz, Math.round(hi / 60000) * 60000);
+  });
+  return out;
+};
+// the classes that are not at their family's time at that moment (what llqaClockFix moves)
+const llqaClockDue = (students, teachers, when) => {
+  const B = LLQABooking, ix = B.indexCells(teachers || []), memo = new Map(), out = [];
+  const toPk = (day, time, tz) => {
+    const k = day + "|" + time + "|" + tz;
+    if (!memo.has(k)) memo.set(k, B.toPkt(day, time, tz, when));
+    return memo.get(k);
+  };
+  (students || []).forEach((s) => {
+    if (!s || s.status === "quit" || !Array.isArray(s.schedule)) return;
+    const tz = B.timezoneFor(s.country, s.state) || s.tz;
+    if (!tz) return;
+    let cells = null;
+    const rows = [];
+    s.schedule.forEach((r, ri) => {
+      if (!r || !r.day || !r.time || !r.pktSlot) return;
+      const pk = toPk(r.day, r.time, tz);
+      if (!pk || pk.slot === r.pktSlot) return;
+      if (!cells) cells = B.cellsFromIndex(ix, s);
+      const cell = cells.find((x) => x.day === r.day && x.slot === r.pktSlot && (!r.teacher || x.teacher === r.teacher));
+      if (cell) rows.push({ ri, row: r, cell, kind: "moved", needSlot: pk.slot, needPk: pk });
+    });
+    if (rows.length) out.push({ s, tz, zone: llqaZoneLabel(tz), rows });
+  });
+  return out;
+};
+// a moved student's own class rows
+const llqaClockRows = (moved) => {
+  const byId = new Map(moved.map((m) => [String(m.s.id), m]));
+  return (x) => {
+    const m = x && byId.get(String(x.id));
+    if (!m || !Array.isArray(x.schedule)) return x;
+    return {
+      ...x,
+      schedule: x.schedule.map((r, i) => {
+        const mv = m.rows.find((y) => y.ri === i);
+        return mv ? { ...r, pktSlot: mv.to, pktDay: mv.toDay } : r;
+      }),
+    };
+  };
+};
+// The lists as the automatic work will leave them after the clock changes that come until then; null when none comes.
+// { teachers, students, moves: zone → the moment, moved, skipped: the classes that need a person's decision }
+const llqaClockAhead = (to) => {
+  const ctx = LLQAApp.ctx || {}, T = ctx.teachers || [], S = ctx.students || [], now = Date.now();
+  if (!(to > now)) return null;
+  const moves = llqaZoneMoves(llqaZonesOf(T), now, to);
+  if (!moves.size) return null;
+  const days = [...new Set([...moves.values()].map((m) => Math.floor((m + 18000000) / LLQA_DAY)))].sort((a, b) => a - b); // Pakistan dates
+  const v = llqaCachedFor(T, "ahead:" + days.join(","), [S, S.length, T.length], () => {
+    let t = T, s = S, skipped = [];
+    const moved = [];
+    days.forEach((d) => {
+      const when = new Date((d + 1) * LLQA_DAY - 18000000 - 60000); // the evening of that day
+      const r = llqaClockFix(llqaClockDue(s, t, when), t, when);
+      t = r.teachers;
+      if (r.moved.length) s = s.map(llqaClockRows(r.moved));
+      moved.push(...r.moved);
+      skipped = r.skipped;
+    });
+    return { teachers: t, students: s, moved, skipped };
+  });
+  return { ...v, moves };
+};
+const llqaClockAuto = () => ((LLQAApp.ctx || {}).automation || {}).clockAuto !== false;
+// the teachers with their Timetable as it will be on a date
+const llqaTeachersOn = (date) => {
+  const a = llqaClockAuto() ? llqaClockAhead(llqaDayStart(date) + LLQA_DAY - 60000) : null;
+  return a ? a.teachers : (LLQAApp.ctx || {}).teachers || [];
+};
+// every booked class of the Timetable, each on the slot it has on that date
+const llqaBookedOn = (date, teachers, students) => {
+  const B = LLQABooking, list = llqaBookedList(teachers), zones = llqaZonesOf(teachers);
+  if (!zones.size) return list;
+  const start = llqaDayStart(date), end = start + LLQA_DAY - 60000, now = Date.now();
+  const at = (slot) => start + llqaSlotMin(slot) * 60000;
+  let out = list;
+  const ahead = llqaClockAuto() ? llqaClockAhead(end) : null;
+  if (ahead) {
+    const ids = new Set((teachers || []).map((t) => String(t && t.id)));
+    const change = (x) => (x.tz && ahead.moves.get(x.tz)) || 0;
+    const before = (x) => change(x) >= start && at(x.slot) < change(x); // the change is on that very day, after this class
+    out = list.filter((x) => !change(x) || before(x));
+    llqaBookedList(ahead.teachers).forEach((x) => {
+      if (change(x) && !before(x) && ids.has(String(x.teacherId))) out.push(x);
+    });
+  }
+  const done = start < now ? llqaZoneMoves(zones, start, Math.min(end, now)) : new Map();
+  if (done.size) {
+    const byId = new Map((students || []).map((s) => [String(s.id), s]));
+    out = out.flatMap((x) => {
+      const m = x.tz && done.get(x.tz);
+      const s = m && x.cell.sid != null && x.cell.sid !== "" ? byId.get(String(x.cell.sid)) : null;
+      const r = s && Array.isArray(s.schedule) ? s.schedule.find((y) => y && y.day === x.day && y.pktSlot === x.slot && (!y.teacher || y.teacher === x.teacher)) : null;
+      const pk = r && B.toPkt(r.day, r.time, x.tz, new Date(end));
+      if (!pk || pk.slot !== x.slot) return [x]; // nobody has moved it: it was here all day
+      const old = B.toPkt(r.day, r.time, x.tz, new Date(start));
+      return [...(at(x.slot) >= m ? [x] : []), ...(old && at(old.slot) < m ? [{ ...x, slot: old.slot }] : [])];
+    });
+  }
+  return out;
+};
+// The classes a student had on a past day before the classes were moved for a clock change (clsHist): on the day of the
+// change itself, and until somebody opened the CRM, the ones after it were already at the family's new hour
+const llqaHistOn = (h, date) => {
+  const B = LLQABooking, start = llqaDayStart(date);
+  return h.cells.map((x) => {
+    const m = x.tz ? llqaZoneMoves([x.tz], start - 14 * LLQA_DAY, start + llqaSlotMin(x.slot) * 60000).get(x.tz) : 0;
+    if (!m) return x;
+    const day = todayPK(new Date(m));
+    if ((h.stu.clsHist || []).some((e) => e && e.until >= llqaAddDays(day, -1) && e.until < date)) return x; // moved already before that day
+    const slot = llqaHm((((llqaSlotMin(x.slot) + B.offsetAt(x.tz, new Date(m - 60000)) - B.offsetAt(x.tz, new Date(m))) % 1440) + 1440) % 1440);
+    return (h.stu.schedule || []).some((r) => r && r.day === x.day && r.pktSlot === slot && (!r.teacher || r.teacher === x.teacher)) ? { ...x, slot } : x;
+  });
+};
+// Pakistan minus the family (minutes) at a slot of that date
+const llqaDiffOn = (date) => {
+  const B = LLQABooking, start = llqaDayStart(date), by = new Map();
+  return (tz, slot) => {
+    let v = by.get(tz);
+    if (!v) {
+      const a = B.offsetAt(tz, new Date(start)), b = B.offsetAt(tz, new Date(start + LLQA_DAY - 60000));
+      by.set(tz, (v = a === b ? { one: 300 - a } : {}));
+    }
+    if (v.one !== undefined) return v.one;
+    if (v[slot] === undefined) v[slot] = 300 - B.offsetAt(tz, new Date(start + llqaSlotMin(slot) * 60000));
+    return v[slot];
+  };
+};
+
 // v66: worked out once per data change (screens ask for the same day many times)
 const llqaClassesOn = (date, teachers, students, dailyProgress) => {
   const ctx = LLQAApp.ctx;
@@ -668,19 +828,18 @@ const llqaClassesOn = (date, teachers, students, dailyProgress) => {
   return llqaCachedFor(
     teachers,
     "cls:" + date,
-    [students, dailyProgress, ctx.leaves, ctx.covers, ctx.calendar, ctx.makeups, n(teachers), n(students), n(dailyProgress), n(ctx.leaves), n(ctx.covers), n(ctx.makeups)],
+    [students, dailyProgress, ctx.leaves, ctx.covers, ctx.calendar, ctx.makeups, n(teachers), n(students), n(dailyProgress), n(ctx.leaves), n(ctx.covers), n(ctx.makeups),
+      llqaClockAuto(), date >= llqaToday() ? Math.floor(Date.now() / 1800000) : 0], // v98: a clock change comes without any change in the data
     () => llqaClassesOnRaw(date, teachers, students, dailyProgress),
   );
 };
 const llqaClassesOnRaw = (date, teachers, students, dailyProgress) => {
   const B = LLQABooking;
   const wd = llqaWeekday(date);
-  const ref = new Date(date + "T07:00:00Z"); // noon in Pakistan
   const byId = new Map((students || []).map((s) => [String(s.id), s]));
   const tById = new Map((teachers || []).map((t) => [String(t.id), t]));
   const dpx = llqaDpIndex(dailyProgress);
-  const pkOff = B.offsetAt("Asia/Karachi", ref);
-  const diffs = new Map();
+  const diffAt = llqaDiffOn(date); // v98: the family's clock at the class itself (it was the one at noon)
   const holiday = llqaHolidayOn(date, "holiday");
   const out = [];
   const hist = llqaClsHistFor(date, students, teachers); // v74: a student whose classes changed since had these that day
@@ -688,10 +847,7 @@ const llqaClassesOnRaw = (date, teachers, students, dailyProgress) => {
     const cell = c.cell;
     const tz = c.tz;
     let pd = { pktDay: c.day, shift: 0, famTime: "" };
-    if (tz) {
-      if (!diffs.has(tz)) diffs.set(tz, pkOff - B.offsetAt(tz, ref));
-      pd = llqaPktDay(c.day, c.slot, diffs.get(tz));
-    }
+    if (tz) pd = llqaPktDay(c.day, c.slot, diffAt(tz, c.slot));
     if (pd.pktDay !== wd) return;
     const stu =
       cell.sid != null && cell.sid !== ""
@@ -707,7 +863,7 @@ const llqaClassesOnRaw = (date, teachers, students, dailyProgress) => {
     const t = tById.get(String(c.teacherId)) || { id: c.teacherId, name: c.teacher };
     const tLeave = llqaLeaveOn(t, date);
     const left = (llqaTeacherGone(t) || t.status === "quit") && llqaIsDay(t.leftOn) && date > t.leftOn; // v78: after their last day
-    const rec = llqaCoverOn(date, c.teacherId, c.day, c.slot);
+    const rec = llqaCoverOn(date, c.teacherId, c.day, c.slot, stu ? stu.id : cell.sid);
     const stale = !!rec && rec.leaveId != null && rec.leaveId !== "" && !(tLeave && String(tLeave.id) === String(rec.leaveId));
     const cover = stale ? null : rec;
     const hasSub = !!(cover && cover.coverId != null && cover.coverId !== "");
@@ -737,8 +893,8 @@ const llqaClassesOnRaw = (date, teachers, students, dailyProgress) => {
       left, // v78
     });
   };
-  llqaBookedList(teachers).forEach((c) => add(c, false));
-  hist.forEach((h) => h.cells.forEach((c) => add(c, true)));
+  llqaBookedOn(date, teachers, students).forEach((c) => add(c, false));
+  hist.forEach((h) => llqaHistOn(h, date).forEach((c) => add(c, true)));
   // v67: make-up classes booked for this date
   if (typeof llqaMakeupItems === "function") llqaMakeupItems(date, tById, byId, dpx, holiday).forEach((x) => out.push(x));
   out.sort((a, b) => a.min - b.min || String(a.teacher).localeCompare(String(b.teacher)));
@@ -917,7 +1073,7 @@ const llqaClockReportRaw = (students, teachers, now) => {
   };
   (students || []).forEach((s) => {
     if (!s || s.status === "quit") return;
-    const tz = s.tz || B.timezoneFor(s.country, s.state);
+    const tz = B.timezoneFor(s.country, s.state) || s.tz; // v98: the place first, as everywhere
     if (!tz || !Array.isArray(s.schedule) || !s.schedule.length) return;
     const cells = B.cellsFromIndex(ix, s);
     if (!cells.length) return;
@@ -955,7 +1111,8 @@ const llqaClockReportRaw = (students, teachers, now) => {
 // together, so chains work (A moves into B's old slot while B moves on). A
 // student moves only if all their drifted classes can; the rest are left for
 // a decision (the new slot is taken, outside the shift, or wanted twice).
-const llqaClockFix = (entries, teachers) => {
+// when (v98): the moment it is worked out for (a coming change), else now
+const llqaClockFix = (entries, teachers, when) => {
   const B = LLQABooking;
   let cand = (entries || [])
     .map((e) => ({ e, rows: (e.rows || []).filter((x) => x.kind === "moved") }))
@@ -969,15 +1126,18 @@ const llqaClockFix = (entries, teachers) => {
     cand.forEach((x, i) => {
       x.rows.forEach((r) => {
         const t = freed.find((tt) => tt.id === r.cell.teacherId);
-        const info = B.slotInfo(t, r.needPk.rowDay, r.needPk.slot, undefined, r.needPk.pktDay);
-        const k = r.cell.teacherId + "|" + r.needPk.rowDay + "|" + r.needPk.slot;
+        const info = B.slotInfo(t, r.needPk.rowDay, r.needPk.slot, undefined, r.needPk.pktDay, when);
+        // v98: wanted twice: the same real time (two families' rows can be two days), or the same place in the Timetable (their
+        // Saturday morning in Sydney and their Saturday evening in Texas): the second one was written over the first
+        const keys = [r.cell.teacherId + "|at|" + r.needPk.pktDay + "|" + r.needPk.slot, r.cell.teacherId + "|in|" + r.needPk.rowDay + "|" + r.needPk.slot];
+        const two = keys.find((k) => want.has(k) && want.get(k) !== i);
         if (info.state !== "free") {
           if (!bad.has(i)) bad.set(i, B.fmt12(r.needSlot) + " PKT is " + B.reasonText(info));
-        } else if (want.has(k) && want.get(k) !== i) {
-          const why = "two classes need " + B.fmt12(r.needSlot) + " PKT with " + r.cell.teacher;
+        } else if (two) {
+          const why = two.includes("|at|") ? "two classes need " + B.fmt12(r.needSlot) + " PKT with " + r.cell.teacher : "two classes need one place in " + r.cell.teacher + "'s Timetable (" + r.needPk.rowDay + " " + B.fmt12(r.needSlot) + " PKT)";
           bad.set(i, why);
-          bad.set(want.get(k), why);
-        } else want.set(k, i);
+          bad.set(want.get(two), why);
+        } else keys.forEach((k) => want.set(k, i));
       });
     });
     if (!bad.size) break;
@@ -1026,18 +1186,7 @@ const llqaClockApply = (entries, opt) => {
   const res = llqaClockFix(entries, before);
   if (res.moved.length) {
     ctx.setTeachers(res.teachers);
-    const byId = new Map(res.moved.map((m) => [String(m.s.id), m]));
-    const fixSched = (x) => {
-      const m = byId.get(String(x.id));
-      if (!m || !Array.isArray(x.schedule)) return x;
-      return {
-        ...x,
-        schedule: x.schedule.map((r, i) => {
-          const mv = m.rows.find((y) => y.ri === i);
-          return mv ? { ...r, pktSlot: mv.to, pktDay: mv.toDay } : r;
-        }),
-      };
-    };
+    const fixSched = llqaClockRows(res.moved);
     ctx.setStudents((prev) => (prev || []).map(fixSched));
     if (typeof ctx.upsertSalesMaster === "function") ctx.upsertSalesMaster(res.moved.map((m) => fixSched(m.s)));
     llqaWaitCheck(before, res.teachers);
@@ -1109,26 +1258,42 @@ const llqaClockAutoRun = () => {
     llqaToast({ kind: "clockFixed", key: "clockFixed", run, text: "🕐 Clocks changed. " + llqaRunText(run) });
   return run;
 };
-// A week before a change: remind the admin once per session.
+// A week before a change: remind the admin once per session. v98: three weeks before when some classes can't move by
+// themselves (their new time belongs to another class or is outside the shift): there is time to ask those families
 const llqaClockSoon = (now) => {
   const ctx = LLQAApp.ctx;
   if (!ctx.user || !llqaCanManage()) return null;
   const n = now || new Date();
-  const soon = llqaClockReport(ctx.students, ctx.teachers, n).filter(
-    (r) => r.next && r.rows.some((x) => x.kind === "upcoming") && r.next.date.getTime() - n.getTime() < 7 * 86400000,
+  const near = (d) => llqaClockReport(ctx.students, ctx.teachers, n).filter(
+    (r) => r.next && r.rows.some((x) => x.kind === "upcoming") && r.next.date.getTime() - n.getTime() < d * 86400000,
   );
+  const auto = (ctx.automation || {}).clockAuto !== false;
+  let soon = near(7), stuck = [];
+  const later = near(21);
+  if (auto && later.length) {
+    stuck = llqaClockStuck(later.map((r) => r.next.date).sort((a, b) => a - b)[0]);
+    if (!soon.length && stuck.length) soon = later;
+  }
   if (!soon.length) return null;
   const first = soon.map((r) => r.next.date).sort((a, b) => a - b)[0];
   const zones = [...new Set(soon.map((r) => r.zone))].join(", ");
-  const auto = (ctx.automation || {}).clockAuto !== false;
   return {
     kind: "clockSoon",
     key: "clockSoon",
     text:
       "🕐 Clocks change on " + first.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }) + " (" + zones + "): " +
       soon.length + " student" + (soon.length === 1 ? "" : "s") + " affected. " +
-      (auto ? "Automatic fixing is on — their classes move after the change so families keep their time." : "Automatic fixing is off — fix them in Sales → Clock Changes after the change."),
+      (auto
+        ? stuck.length
+          ? (stuck.length < soon.length ? "The others move by themselves; " : "") + stuck.length + " can't keep " + (stuck.length === 1 ? "its" : "their") + " time and need a decision: " + stuck.slice(0, 4).map((k) => k.s.name + " (" + k.why + ")").join("; ") + (stuck.length > 4 ? " and " + (stuck.length - 4) + " more" : "") + ". Ask these families now."
+          : "Automatic fixing is on — their classes move after the change so families keep their time."
+        : "Automatic fixing is off — fix them in Sales → Clock Changes after the change."),
   };
+};
+// v98: the students whose classes will not move by themselves at a coming change (all moves of that day worked out together)
+const llqaClockStuck = (day) => {
+  const a = llqaClockAhead(day.getTime() + 2 * 3600000);
+  return a ? a.skipped : [];
 };
 
 /* ============================================================
@@ -1446,6 +1611,10 @@ const LLQARescheduleModal = ({ studentId, want, onDone, onClose }) => {
       return;
     }
     if (!pl.items.length && !confirm("No class time is chosen. Remove all of " + s.name + "'s classes from the Timetable?")) return;
+    // v98: only for the times that are new
+    const was = new Set(B.scheduleOf(s).map((r) => r.day + "|" + r.time + "|" + r.teacher));
+    const next = llqaMeetsOk(pl.items.filter((it) => !was.has(it.day + "|" + it.time + "|" + it.teacher)), s, pl.tz);
+    if (!next) return;
     const oldCells = B.studentCells(teachers, s);
     const res = B.rebook(teachers, oldCells, pl.items, { ...s, sub: isQ ? "" : llqaSubjects(s) || "Subject" });
     if (!res.ok) {
@@ -1465,6 +1634,7 @@ const LLQARescheduleModal = ({ studentId, want, onDone, onClose }) => {
     llqaWaitCheck(teachers, res.teachers);
     if (onDone) onDone({ ...s, ...fields });
     onClose();
+    next();
     llqaToast({
       kind: "moved",
       key: "moved-" + s.id,
@@ -2105,6 +2275,9 @@ const llqaClockTick = (state) => {
     try {
       llqaRunnerNews();
     } catch (e) {}
+  try {
+    if (!again && llqaClashWatch(state) === null) again = true; // v98: two classes at one time
+  } catch (e) {}
   // v93: a class of a teacher on leave that nobody takes (once for each class, again on the next day)
   try {
     if (!LLQA_RUNNER && !again && llqaCanOpen("timetable") && llqaCanManage() && llqaReadyFor(["teachers", "students", "leaves", "covers", "doc:settings/automation", "doc:settings/calendar"])) {
@@ -2274,6 +2447,22 @@ const LLQAHost = () => {
     });
     if (fresh.length) llqaReqsClose();
   });
+  // v98: two classes at one time: looked for a moment after every change of the classes (this computer's or another's)
+  const clashState = React.useRef(null);
+  useEffect(() => {
+    if (LLQA_RUNNER || !LLQAApp.ctx.user) return undefined;
+    let n = 0, tm = null;
+    const look = () => {
+      tm = null;
+      let r = [];
+      try {
+        r = llqaClashWatch(clashState.current || (clashState.current = {}));
+      } catch (e) {}
+      if (r === null && ++n < 20) tm = setTimeout(look, 3000);
+    };
+    tm = setTimeout(look, 2500);
+    return () => clearTimeout(tm);
+  }, [userKey, LLQAApp.ctx.teachers, LLQAApp.ctx.covers, LLQAApp.ctx.makeups, LLQAApp.ctx.leaves]);
   useEffect(() => {
     // first check once the cloud data has settled, then every 5 minutes;
     // after a job saved something, the others get a quick re-check (v66)
@@ -2294,6 +2483,7 @@ const LLQAHost = () => {
       quickN = 0;
       tick();
     }, LLQA_RUNNER ? 2 * 60 * 1000 : 5 * 60 * 1000); // v67.3: the runner checks every 2 minutes
+    clashState.current = state;
     return () => {
       clearTimeout(first);
       clearInterval(again);
@@ -2740,7 +2930,7 @@ const LLQAContactsTab = (props) => {
     .filter((s) => s && s.status !== "quit")
     .map((s) => {
       const info = llqaTrialInfo(s, { today, arPayments: ctx.arPayments });
-      const tz = s.tz || B.timezoneFor(s.country, s.state);
+      const tz = B.timezoneFor(s.country, s.state) || s.tz;
       return {
         s,
         info,
@@ -2922,7 +3112,7 @@ const LLQAWaitlistTab = (props) => {
               : React.createElement(Inp, { ...llqaCityBox(add.country, add.state), value: add.state, onChange: (v) => setAdd({ ...add, state: v }) }),
             React.createElement(Inp, { label: "Course", value: add.course, onChange: (v) => setAdd({ ...add, course: v }), options: ["Quran", "Noorani Qaida", "Quran-Memo", "Saudi Quran", "Subject"] }),
             React.createElement(Inp, { label: "Wanted day", value: add.wantDay, onChange: (v) => setAdd({ ...add, wantDay: v }), options: B.DAYS }),
-            React.createElement(Inp, { label: "Wanted time (family's clock)", value: add.wantTime, onChange: (v) => setAdd({ ...add, wantTime: v }), options: B.TIMES.map((t) => ({ value: t, label: B.timeLabel(t) })) }),
+            React.createElement(Inp, { label: "Wanted time (family's clock)", value: add.wantTime, onChange: (v) => setAdd({ ...add, wantTime: v }), options: B.timesFor(B.timezoneFor(add.country, add.state)).map((t) => ({ value: t, label: B.timeLabel(t) })) }),
           ),
           React.createElement(Inp, { key: "n", label: "Notes", value: add.notes, onChange: (v) => setAdd({ ...add, notes: v }) }),
           React.createElement(
@@ -2938,7 +3128,7 @@ const LLQAWaitlistTab = (props) => {
       : rows.map(({ w, m }) => {
           const free = m.free.length > 0;
           const alt = !free && m.tz
-            ? B.nearestFree({ day: w.wantDay, time: w.wantTime, tz: m.tz, teachers: ctx.teachers, filter: llqaDeptOk(w.course, w.specificSubject), take: 3 })
+            ? B.nearestFree({ day: w.wantDay, time: w.wantTime, tz: m.tz, teachers: ctx.teachers, filter: llqaDeptOk(w.course, w.specificSubject), take: 3, child: { ...w, id: w.studentId }, warn: (t, x) => llqaMeets(t, x.day, x.time, m.tz, { ...w, id: w.studentId }).length > 0 }) // v98
             : [];
           const digits = llqaPhone(w.phone, w.country);
           const asStudent = { ...w, id: w.studentId, tz: m.tz };
@@ -2970,7 +3160,7 @@ const LLQAWaitlistTab = (props) => {
                     ? llqaPill("✅ Free now with " + m.free.slice(0, 3).join(", ") + (m.free.length > 3 ? " +" + (m.free.length - 3) : ""), c.success, c.successBg)
                     : llqaPill("Still full", c.textSec),
                   !free && alt.length
-                    ? React.createElement("div", { style: { color: c.textMuted, fontSize: 10, marginTop: 4 } }, "Closest free: " + alt.map((a) => (a.day !== w.wantDay ? a.day + " " : "") + B.timeLabel(a.time) + " · " + a.teacher).join(" | "))
+                    ? React.createElement("div", { style: { color: c.textMuted, fontSize: 10, marginTop: 4 } }, "Closest free: " + alt.map((a) => (a.warn ? "⚠ " : "") + (a.day !== w.wantDay ? a.day + " " : "") + B.timeLabel(a.time) + " · " + a.teacher).join(" | "))
                     : null,
                 ),
               ),
@@ -3061,6 +3251,14 @@ const LLQAClockTab = (props) => {
   const setAuto = (on) => {
     if (typeof ctx.setAutomation === "function") ctx.setAutomation((prev) => ({ ...(prev || {}), clockAuto: on }));
   };
+  // v98: free after the change, with all the other moves of that day (it looked at the Timetable of today: a slot whose
+  // class moves away at the same change was "taken")
+  const stuckOn = new Map();
+  const willMove = (e) => {
+    const k = e.next.date.getTime();
+    if (!stuckOn.has(k)) stuckOn.set(k, new Map(llqaClockStuck(e.next.date).map((x) => [String(x.s.id), x.why])));
+    return stuckOn.get(k).get(String(e.s.id)) || "";
+  };
   // one click: every family keeps its usual time (all students together)
   const fix = (list) => {
     const run = llqaClockApply(list, { auto: false });
@@ -3073,7 +3271,7 @@ const LLQAClockTab = (props) => {
   const zones = {};
   (ctx.students || []).forEach((s) => {
     if (!s || s.status === "quit") return;
-    const tz = s.tz || B.timezoneFor(s.country, s.state);
+    const tz = B.timezoneFor(s.country, s.state) || s.tz; // v98
     if (tz) zones[tz] = (zones[tz] || 0) + 1;
   });
   const zoneCards = Object.keys(zones)
@@ -3097,13 +3295,14 @@ const LLQAClockTab = (props) => {
   const rowText = (x) =>
     x.kind === "moved"
       ? x.row.day + " " + B.timeLabel(x.row.time) + " (family) was booked at " + B.fmt12(x.row.pktSlot) + " PKT, which is now " + x.famNow + " for them. Keeping " + B.timeLabel(x.row.time) + " needs " + B.fmt12(x.needSlot) + " PKT — " + (x.free ? "✓ free with " + x.cell.teacher : "✗ " + x.why)
-      : x.row.day + " " + B.timeLabel(x.row.time) + " (family) at " + B.fmt12(x.row.pktSlot) + " PKT becomes " + x.famAfter + " for them. Keeping " + B.timeLabel(x.row.time) + " will need " + B.fmt12(x.needSlot) + " PKT — " + (x.free ? "✓ free now" : "✗ " + x.why);
+      : x.row.day + " " + B.timeLabel(x.row.time) + " (family) at " + B.fmt12(x.row.pktSlot) + " PKT becomes " + x.famAfter + " for them. Keeping " + B.timeLabel(x.row.time) + " will need " + B.fmt12(x.needSlot) + " PKT — " + (x.free ? "✓ free then" : "✗ " + x.why);
   const movedClasses = moved.reduce((a, e) => a + e.rows.filter((x) => x.kind === "moved").length, 0);
   const section = (title, sub, list, kind) =>
     llqaCard([
       llqaH(title, sub),
       ...list.map((e) => {
-        const mine = e.rows.filter((x) => x.kind === kind);
+        const why = kind === "upcoming" ? willMove(e) : "";
+        const mine = e.rows.filter((x) => x.kind === kind).map((x) => (kind === "upcoming" ? { ...x, free: !why, why } : x));
         const first = mine[0];
         const extra =
           kind === "moved" ? { newTime: first.famNow } : { changeDate: llqaChangeLabel(e.next, e.tz), newTime: first.famAfter };
@@ -3124,7 +3323,9 @@ const LLQAClockTab = (props) => {
                   }, { key: "kp" }),
                   llqaMini("📅 Other time / teacher", () => llqaOpen("reschedule", { studentId: e.s.id }), { key: "rs" }),
                 ]
-              : null,
+              : why && manage
+                ? llqaMini("📅 Other time / teacher", () => llqaOpen("reschedule", { studentId: e.s.id }), { key: "rs", tone: "warn" }) // v98
+                : null,
             manage
               ? llqaMini("💬 Tell the family", () => llqaOpen("message", { studentId: e.s.id, template: kind === "moved" ? "clockChanged" : "clockChange", extra }), { key: "m", disabled: !llqaPhone(e.s.phone, e.s.country) })
               : null,
@@ -3157,7 +3358,7 @@ const LLQAClockTab = (props) => {
             "div",
             { style: { color: c.textSec, fontSize: 11, marginTop: 3, lineHeight: 1.5 } },
             auto
-              ? "After every clock change (USA, Canada, UK, Europe, Australia…), each family's classes move by themselves so the family keeps its usual time — only when the same teacher is free at the new Pakistan time. It runs the first time an admin opens the CRM after the change, then shows what moved, with a button to message the teachers. A week before a change you get a reminder."
+              ? "After every clock change (USA, Canada, UK, Europe, Australia…), each family's classes move by themselves so the family keeps its usual time — only when the same teacher is free at the new Pakistan time. It runs the first time an admin opens the CRM after the change, then shows what moved, with a button to message the teachers. A week before a change you get a reminder; three weeks before, when some classes can't keep their time."
               : "Classes are not moved by themselves. After a clock change, use “Fix all now” below — or turn this on.",
           ),
         ),
@@ -3200,7 +3401,7 @@ const LLQAClockTab = (props) => {
         )
       : null,
     upcoming.length
-      ? section("🕐 Coming up — " + upcoming.length + " student(s)", auto ? "Automatic fixing is on: these move by themselves after the change. You can tell the families now." : "After the change these move to the list above, where one click fixes them all.", upcoming, "upcoming")
+      ? section("🕐 Coming up — " + upcoming.length + " student(s)", auto ? (upcoming.some(willMove) ? "Automatic fixing is on: these move by themselves after the change, except the ones marked ✗: their new time is another student's or outside the shift. Choose another time or teacher with those families before the change." : "Automatic fixing is on: these move by themselves after the change. You can tell the families now.") : "After the change these move to the list above, where one click fixes them all.", upcoming, "upcoming")
       : null,
     !moved.length && !upcoming.length
       ? llqaCard(React.createElement("div", { style: { color: c.textSec, fontSize: 12 } }, "✓ Every booked class matches the family's time, and no change in the next 8 months affects them."))
@@ -3246,7 +3447,7 @@ const LLQATodayClasses = (props) => {
       upcomingStu.push(it.stu);
   });
   const needCover = byT.filter((it) => it.st.k === "cover");
-  const dayCovers = (ctx.covers || []).filter((x) => x && x.date === date && (x.cancelled || x.coverId != null));
+  const dayCovers = raw.filter((it) => it.cover && (it.off || it.covered)).map((it) => it.cover); // v98: of classes still there (a moved class's old substitute was told to come)
   const hol = llqaHolidayOn(date);
   const coverAll = () => {
     const res = llqaPlanCovers([date], false);
@@ -3808,10 +4009,17 @@ const llqaLeaveOn = (teacher, date) => {
     ) || null
   );
 };
-const llqaCoverKey = (date, teacherId, rowDay, slot) => "c_" + date + "_" + teacherId + "_" + rowDay + "_" + String(slot).replace(":", "");
+const llqaCoverKey = (date, teacherId, rowDay, slot, mk) => "c_" + date + "_" + teacherId + "_" + rowDay + "_" + String(slot).replace(":", "") + (mk ? "_" + mk : ""); // v98: a make-up has its own
 const llqaCoverIndex = llqaMemo((covers) => new Map(covers.filter((x) => x && x.id).map((x) => [x.id, x])));
-const llqaCoverOn = (date, teacherId, rowDay, slot) =>
-  llqaCoverIndex(LLQAApp.ctx.covers).get(llqaCoverKey(date, teacherId, rowDay, slot)) || null;
+// v98: sid: the student of this class, mk: the make-up it is. A record is for one class: "class off" for one student turned the
+// make-up off that another one had got in that free time, and stayed for the student who got the slot afterwards
+const llqaCoverOn = (date, teacherId, rowDay, slot, sid, mk) => {
+  const ix = llqaCoverIndex(LLQAApp.ctx.covers), has = (v) => v != null && v !== "";
+  const own = mk ? ix.get(llqaCoverKey(date, teacherId, rowDay, slot, mk)) : null;
+  if (own) return own;
+  const rec = ix.get(llqaCoverKey(date, teacherId, rowDay, slot)) || null;
+  return rec && has(rec.sid) && has(sid) && String(rec.sid) !== String(sid) ? null : rec;
+};
 // Teachers who can take one class on one date: free then in their Timetable
 // (inside their shift), not teaching or covering another class at that time,
 // not on leave, and suitable for the course. The substitute named on the leave
@@ -3819,11 +4027,11 @@ const llqaCoverOn = (date, teacherId, rowDay, slot) =>
 const llqaCoverOptions = (it, date, dayItems) => {
   const ctx = LLQAApp.ctx;
   const B = LLQABooking;
-  const all = ctx.teachers || [];
+  const all = llqaTeachersOn(date); // v98: the Timetable of that date
   const orig = all.find((t) => String(t.id) === String(it.teacherId)) || { id: it.teacherId, name: it.teacher };
   const subs = llqaClassSubs(String(it.cell.sub || "").split(",").map((x) => x.trim()).filter(Boolean), orig); // v93: a Math teacher doesn't cover the English class of a student who learns both
   const ok = llqaDeptOk(it.cell.c === "Subject" ? "Subject" : "Quran", subs);
-  const items = dayItems || llqaClassesOn(date, all, ctx.students, ctx.dailyProgress);
+  const items = dayItems || llqaClassesOn(date, ctx.teachers || [], ctx.students, ctx.dailyProgress);
   const busy = new Set();
   items.forEach((x) => {
     if (x.slot !== it.slot || x.key === it.key) return;
@@ -3834,7 +4042,7 @@ const llqaCoverOptions = (it, date, dayItems) => {
   const want = leave && leave.substitute ? String(leave.substitute).trim().toLowerCase() : "";
   return all
     .filter((t) => t && String(t.id) !== String(it.teacherId) && B.isActive(t) && ok(t) && !busy.has(String(t.id)) && !llqaLeaveOn(t, date))
-    .filter((t) => B.slotInfo(t, it.rowDay, it.slot, undefined, it.pktDay || B.DAYS[(new Date(date + "T12:00:00Z").getUTCDay() + 6) % 7]).state === "free")
+    .filter((t) => B.slotInfo(t, it.rowDay, it.slot, undefined, it.pktDay || llqaWeekday(date), new Date(llqaDayStart(date) + llqaSlotMin(it.slot) * 60000)).state === "free")
     .map((t) => ({
       t,
       load: llqaLoadOf(t),
@@ -3846,7 +4054,8 @@ const llqaCoverOptions = (it, date, dayItems) => {
 const llqaCoverRecord = (it, date, patch) => {
   const u = LLQAApp.ctx.user || {};
   return {
-    id: llqaCoverKey(date, it.teacherId, it.rowDay, it.slot),
+    id: llqaCoverKey(date, it.teacherId, it.rowDay, it.slot, it.makeup && it.makeup.id),
+    ...(it.makeup ? { makeupId: it.makeup.id } : {}),
     date,
     rowDay: it.rowDay,
     slot: it.slot,
@@ -3876,13 +4085,26 @@ const llqaSaveCovers = (recs) => {
   ctx.setCovers((prev) => [...(prev || []).filter((x) => !ids.has(x.id)), ...recs]);
   return true;
 };
-const llqaAssignCover = (it, date, t, auto) =>
-  llqaSaveCovers([llqaCoverRecord(it, date, { coverId: t.id, cover: t.name, auto: !!auto })]) ? t.name : null;
+const llqaAssignCover = (it, date, t, auto) => {
+  // v98: the list was made when the page was drawn: a class booked with this teacher since then
+  if (!llqaCoverOptions(it, date).some((o) => String(o.t.id) === String(t.id))) {
+    llqaToast({ kind: "info", ttl: 9000, text: "⛔ " + t.name + " is no longer free on " + llqaDateLabel(date) + " at " + LLQABooking.fmt12(it.slot) + " PKT. Choose another substitute." });
+    return null;
+  }
+  return llqaSaveCovers([llqaCoverRecord(it, date, { coverId: t.id, cover: t.name, auto: !!auto })]) ? t.name : null;
+};
 const llqaClassOff = (it, date) => llqaSaveCovers([llqaCoverRecord(it, date, { cancelled: true })]);
 // The usual teacher takes this class after all (e.g. a half-day leave).
-const llqaKeepTeacher = (it, date) => llqaSaveCovers([llqaCoverRecord(it, date, { keep: true })]);
+const llqaKeepTeacher = (it, date) => !llqaBackTaken(it, date) && llqaSaveCovers([llqaCoverRecord(it, date, { keep: true })]);
 // "Needs cover" again — kept as a record so automatic cover leaves it to you.
-const llqaUncover = (it, date) => llqaSaveCovers([llqaCoverRecord(it, date, { manual: true })]);
+const llqaUncover = (it, date) => !(it.off && !it.tLeave && llqaBackTaken(it, date)) && llqaSaveCovers([llqaCoverRecord(it, date, { manual: true })]);
+// v98: a class that was off comes back, or the teacher takes it after all: their time can belong to a make-up by now
+const llqaBackTaken = (it, date) => {
+  const ctx = LLQAApp.ctx || {}, tid = String(it.teacherId);
+  const hit = llqaClassesOn(date, ctx.teachers || [], ctx.students, ctx.dailyProgress).find((x) => x.key !== it.key && x.slot === it.slot && llqaTaker(x) === tid);
+  if (hit) llqaToast({ kind: "info", ttl: 12000, text: "⛔ " + (it.teacher || "This teacher") + " has " + llqaSingleName(hit) + " at that time now (" + llqaDateLabel(date) + " " + LLQABooking.fmt12(it.slot) + " PKT). Choose a substitute, or move that class first." });
+  return !!hit;
+};
 // Every class on these dates whose teacher is on leave and that has no
 // decision yet gets the best free teacher (one class per teacher per time).
 const llqaPlanCovers = (dates, onlyApproved) => {
@@ -3893,18 +4115,21 @@ const llqaPlanCovers = (dates, onlyApproved) => {
     if (llqaHolidayOn(date, "holiday")) return;
     const items = llqaClassesOn(date, ctx.teachers, ctx.students, ctx.dailyProgress);
     items.forEach((it) => {
-      if (!it.tLeave || it.covered || it.off || it.kept || it.onLeave || it.quit || it.entry) return;
+      // v98: a substitute the CRM chose who has another class at that time by now: another one is chosen
+      const twice = it.covered && it.cover.auto && !recs.some((r) => r.date === date && r.was === String(it.cover.coverId) && r.slot === it.slot) &&
+        items.some((x) => x !== it && x.slot === it.slot && llqaTaker(x) === String(it.cover.coverId));
+      if (!it.tLeave || (it.covered && !twice) || it.off || it.kept || it.onLeave || it.quit || it.entry) return;
       // automatic cover never changes a decision already made (unless its
       // substitute is now on leave too); "Cover all" covers every open class
-      if (onlyApproved && it.cover && !it.subAway) return;
+      if (onlyApproved && it.cover && !it.subAway && !twice) return;
       if (onlyApproved && (String(it.tLeave.status) !== "approved" || it.tLeave.halfDay)) return;
       const taken = new Set(recs.filter((r) => r.date === date && r.slot === it.slot).map((r) => String(r.coverId)));
       const opt = llqaCoverOptions(it, date, items).find((o) => !taken.has(String(o.t.id)));
-      if (opt) recs.push(llqaCoverRecord(it, date, { coverId: opt.t.id, cover: opt.t.name, auto: !!onlyApproved }));
-      else missing.push({ date, it });
+      if (opt) recs.push({ ...llqaCoverRecord(it, date, { coverId: opt.t.id, cover: opt.t.name, auto: !!onlyApproved }), ...(twice ? { was: String(it.cover.coverId) } : {}) });
+      else if (!twice) missing.push({ date, it });
     });
   });
-  return { recs, missing };
+  return { recs: recs.map(({ was, ...r }) => r), missing };
 };
 const llqaCoverDates = (n) => {
   const t = todayPK();
@@ -3939,7 +4164,7 @@ const llqaCoverLack = () => {
   days.forEach((date, i) =>
     llqaClassesOn(date, ctx.teachers, ctx.students, ctx.dailyProgress).forEach((it) => {
       if (!llqaNoCover(it) || String(it.tLeave.status) !== "approved" || (!i && it.min < now)) return;
-      const id = llqaCoverKey(date, it.teacherId, it.rowDay, it.slot);
+      const id = llqaCoverKey(date, it.teacherId, it.rowDay, it.slot, it.makeup && it.makeup.id);
       if (!soon.has(id)) out.push({ id, date, it });
     }),
   );
@@ -3998,7 +4223,7 @@ const llqaTeacherClasses = (t, from, to) => {
   llqaDatesIn(from, to || from, 62).forEach((d) => {
     if (llqaHolidayOn(d, "holiday")) return;
     own += llqaClassesOn(d, [t], ctx.students, ctx.dailyProgress).filter((it) => !it.onLeave && !it.quit).length;
-    covering += (ctx.covers || []).filter((x) => x && x.date === d && !x.cancelled && x.coverId != null && String(x.coverId) === String(t.id)).length;
+    covering += llqaClassesOn(d, ctx.teachers || [], ctx.students, ctx.dailyProgress).filter((it) => it.covered && String(it.cover.coverId) === String(t.id) && !it.onLeave && !it.quit).length; // v98: classes still there
   });
   return { own, covering, text: own + " class" + (own === 1 ? "" : "es") + (covering ? " + " + covering + " they cover for others" : "") };
 };
@@ -4683,10 +4908,7 @@ const llqaWithoutClass = (s, teacherName, rowDay, slot) => {
 };
 const llqaSaveClasses = (s, fields, teachers, text) => {
   const ctx = LLQAApp.ctx;
-  if (teachers) {
-    const byId = new Map(teachers.map((t) => [String(t.id), t]));
-    ctx.setTeachers((prev) => (prev || []).map((t) => (t && byId.has(String(t.id)) ? byId.get(String(t.id)) : t)));
-  }
+  if (teachers) ctx.setTeachers(llqaOnto(ctx.teachers, teachers)); // v98
   ctx.setStudents((prev) => (prev || []).map((x) => (String(x.id) === String(s.id) ? { ...x, ...fields } : x)));
   if (typeof ctx.upsertSalesMaster === "function") ctx.upsertSalesMaster([{ ...s, ...fields }]);
   if (text) llqaToast({ kind: "moved", key: "moved-" + s.id, student: { ...s, ...fields }, studentId: s.id, text });
@@ -4748,6 +4970,8 @@ const llqaPasteClass = (s, clip, tt, rowDay, slot, existing) => {
   if (!at) return (tt && tt.name ? tt.name : "This teacher") + " isn't saved as a teacher in the CRM yet (HR → Teachers), so a student's class can't be booked here.";
   const p = llqaPlanClassAt(LLQAApp.ctx.teachers || [], s, llqaRowsOf(s), at, rowDay, slot);
   if (p.error) return p.error;
+  const next = llqaMeetsOk([p.it], s, LLQABooking.timezoneFor(s.country, s.state) || s.tz); // v98
+  if (!next) return "";
   let teachers = p.teachers;
   // keep the class's notes / flags
   if (Array.isArray(clip.f) && clip.f.length)
@@ -4760,6 +4984,7 @@ const llqaPasteClass = (s, clip, tt, rowDay, slot, existing) => {
   const f = llqaClassFields(p.rows);
   llqaSaveClasses(s, f, teachers.filter((t) => String(t.id) === String(at.id)),
     "✓ " + s.name + " now also has " + rowDay + " " + LLQABooking.timeLabel(p.it.time) + " with " + at.name + " — " + llqaWeekText(f.schedule.length) + ". Tell the family?");
+  next();
   return "";
 };
 // Copy Monday → Tue–Fri: only free slots are filled. A student's Monday class
@@ -4816,7 +5041,12 @@ const llqaCopyMonday = (tt) => {
           ? "• " + kids.size + " student" + (kids.size === 1 ? "" : "s") + " get" + (kids.size === 1 ? "s" : "") + " " + nAdd + " more class" + (nAdd === 1 ? "" : "es") + " (" +
             [...kids.values()].map((k) => k.s.name + " +" + k.cells.length).join(", ") + "); their class lists are updated.\n"
           : "") +
-        (plain.length ? "• " + plain.length + " other entr" + (plain.length === 1 ? "y is" : "ies are") + " copied as they are.\n" : ""),
+        (plain.length ? "• " + plain.length + " other entr" + (plain.length === 1 ? "y is" : "ies are") + " copied as they are.\n" : "") +
+        // v98
+        llqaMeetsLines([...kids.values()].flatMap(({ s, cells }) => {
+          const tz = B.timezoneFor(s.country, s.state) || s.tz;
+          return tz ? cells.map((x) => ({ t: at, day: x.d, time: String(B.pktDayOf(x.d, x.slot, tz).famTime || "").replace(":", ""), tz, stu: s })) : [];
+        })),
     )
   )
     return false;
@@ -4846,6 +5076,9 @@ const llqaCopyMonday = (tt) => {
         if (!sch[x.d]) sch[x.d] = {};
         if (!isFree(sch[x.d][x.slot])) return;
         const v = isBooked(x.v) ? { ...x.v } : x.v;
+        // v98: a name-only class at the same real time as one in the row of another day
+        const tz = isBooked(v) ? B.cellTz(v) : null;
+        if (tz && B.clashOf({ ...t, _ttSchedule: sch }, x.d, x.slot, B.pktDayOf(x.d, x.slot, tz).pktDay)) return skipped.push(v.s + " " + x.d + ": " + B.fmt12(x.slot) + " PKT is another student's time");
         if (isBooked(v)) {
           delete v.sid; // not a current student: a plain copy, not linked to anyone
           delete v.day;
@@ -4856,7 +5089,7 @@ const llqaCopyMonday = (tt) => {
     });
   const mine = teachers.filter((t) => String(t.id) === String(at.id));
   if (done.length) done.forEach((x, i) => llqaSaveClasses(x.s, x.fields, i === 0 ? mine : null, ""));
-  else ctx.setTeachers((prev) => (prev || []).map((t) => (t && String(t.id) === String(at.id) ? mine[0] : t)));
+  else ctx.setTeachers(llqaOnto(ctx.teachers, mine)); // v98
   const nDone = done.reduce((a, x) => a + x.added, 0);
   llqaToast({
     kind: done.length === 1 ? "moved" : "info",
@@ -6498,7 +6731,7 @@ const llqaBusyIndex = (date) => {
   const ctx = LLQAApp.ctx;
   return llqaCached(
     "busy:" + date,
-    [ctx.teachers, ctx.students, ctx.dailyProgress, ctx.covers, ctx.makeups, ctx.leaves, ctx.calendar, llqaLen(ctx.makeups), llqaLen(ctx.covers)],
+    [ctx.teachers, ctx.students, ctx.dailyProgress, ctx.covers, ctx.makeups, ctx.leaves, ctx.calendar, llqaLen(ctx.makeups), llqaLen(ctx.covers), llqaClockAuto(), Math.floor(Date.now() / 1800000)],
     () => {
       const busy = new Set();
       llqaClassesOn(date, ctx.teachers, ctx.students, ctx.dailyProgress).forEach((x) => {
@@ -6513,8 +6746,7 @@ const llqaBusyIndex = (date) => {
 // The family's date, Timetable row (their weekday) and clock for a Pakistan date + slot.
 const llqaFamAt = (date, slot, tz) => {
   const B = LLQABooking;
-  const ref = new Date(date + "T07:00:00Z");
-  const diff = B.offsetAt("Asia/Karachi", ref) - B.offsetAt(tz, ref);
+  const diff = 300 - B.offsetAt(tz, new Date(llqaDayStart(date) + llqaSlotMin(slot) * 60000)); // v98: at that time (it was the clock at noon)
   const famMin0 = llqaSlotMin(slot) - diff;
   const back = famMin0 < 0 ? -1 : famMin0 >= 1440 ? 1 : 0;
   const famMin = ((famMin0 % 1440) + 1440) % 1440;
@@ -6530,7 +6762,7 @@ const llqaMakeupOptions = (stu, opt) => {
   const B = LLQABooking;
   const o = opt || {};
   const today = o.today || todayPK();
-  const tz = (stu && (stu.tz || B.timezoneFor(stu.country, stu.state))) || "";
+  const tz = (stu && (B.timezoneFor(stu.country, stu.state) || stu.tz)) || "";
   if (!stu) return { error: "Student not found.", list: [] };
   if (!tz) return { error: "No time zone for " + stu.name + " — set their State / Province first.", list: [] };
   const rows = llqaRowsOf(stu);
@@ -6549,12 +6781,13 @@ const llqaMakeupOptions = (stu, opt) => {
     const date = llqaAddDays(today, k);
     if (llqaHolidayOn(date, "holiday")) continue;
     const day = llqaClassesOn(date, ctx.teachers, ctx.students, ctx.dailyProgress);
-    // one class a day for a student (one class log a day)
-    if (day.some((x) => x.stu && String(x.stu.id) === String(stu.id) && !x.off && !x.holiday)) continue;
+    // one class a day for a student (one class log a day); v98: the make-up that is being moved doesn't count
+    if (day.some((x) => x.stu && String(x.stu.id) === String(stu.id) && !x.off && !x.holiday && !(o.moving && x.makeup && x.makeup.id === o.moving))) continue;
     // v93: nor at the time of the same child's other class (Quran and a subject: two records)
     const other = new Set(B.childOther(stu).map((x) => String(x.id)));
     const taken = new Set(other.size ? day.filter((x) => x.stu && other.has(String(x.stu.id)) && !x.off && !x.holiday).map((x) => x.slot) : []);
     const busy = llqaBusyIndex(date);
+    const then = new Map(llqaTeachersOn(date).map((t) => [String(t.id), t])); // v98: the Timetable of that date
     pool.forEach((t) => {
       if (llqaLeaveOn(t, date)) return;
       const seen = new Set();
@@ -6566,8 +6799,9 @@ const llqaMakeupOptions = (stu, opt) => {
           if (busy.has(String(t.id) + "|" + slot) || taken.has(slot)) return;
           const f = llqaFamAt(date, slot, tz);
           if (f.famMin < 480 || f.famMin > 1290) return;
-          const cell = B.rawCell(t, f.rowDay, slot);
-          if (cell === undefined || (typeof cell === "string" && cell !== "F")) return; // not a working slot
+          if (!B.inShift(t, f.rowDay, slot)) return; // not a working slot
+          const cell = B.rawCell(then.get(String(t.id)) || t, f.rowDay, slot); // v98: nothing written there is free (a shift ticked later was never offered)
+          if (typeof cell === "string" && cell && cell !== "F") return;
           const dist = usual.length ? Math.min(...usual.map((u) => Math.abs(u - f.famMin))) : 0;
           all.push({ date, slot, t, f, dist, own: mine.includes(t.name), tz });
         }),
@@ -6665,7 +6899,7 @@ const llqaMakeupItems = (date, tById, byId, dpx, holiday) =>
       const stu = byId.get(String(m.sid)) || null;
       const t = tById.get(String(m.teacherId)) || { id: m.teacherId, name: m.teacher };
       const tLeave = llqaLeaveOn(t, date);
-      const rec = llqaCoverOn(date, m.teacherId, m.rowDay, m.slot);
+      const rec = llqaCoverOn(date, m.teacherId, m.rowDay, m.slot, m.sid, m.id);
       const stale = !!rec && rec.leaveId != null && rec.leaveId !== "" && !(tLeave && String(tLeave.id) === String(rec.leaveId));
       const cover = stale ? null : rec;
       const hasSub = !!(cover && cover.coverId != null && cover.coverId !== "");
@@ -6710,6 +6944,182 @@ const llqaMakeupItems = (date, tById, byId, dpx, holiday) =>
         makeup: m,
       };
     });
+
+/* ---------- v98: two classes at one time ---------- */
+// A teacher with two students, or a child with two teachers, at the same real time. Every booking window refuses it in the
+// weekly Timetable. It still came about from the single classes (a make-up, a substitute's class) on a time that got a weekly
+// class afterwards, and from two computers in the same moment, and nobody was told. Now the windows say it before the class
+// is booked, and every office computer looks at the coming classes and says what is left.
+
+// who takes a class on its date: a teacher's id, "" (nobody yet), null (no class that day)
+const llqaTaker = (it) => (it.holiday || it.off || it.onLeave || it.quit ? null : it.covered ? String(it.cover.coverId) : (it.tLeave && !it.kept) || it.left ? "" : String(it.teacherId));
+// one child, also with two records (Quran and a subject)
+const llqaKidKey = (it) => {
+  const s = it.stu, cell = it.cell || {}, n = llqaNameKey((s && s.name) || cell.s), p = llqaNameKey((s && s.parent) || cell.l);
+  return n && p ? n + "|" + p : s && s.id != null ? "#" + s.id : "";
+};
+const llqaSingleName = (it) => ((it.stu && it.stu.name) || it.cell.s || "a student") + "'s " + (it.makeup ? "make-up class" : it.covered ? "class (as the substitute for " + it.teacher + ")" : "class");
+// the single classes from today on: make-ups and substitutes' classes, each with the teacher who really takes it
+const llqaSingles = () => {
+  const ctx = LLQAApp.ctx || {}, today = llqaToday();
+  return llqaCached("singles", [ctx.teachers, ctx.students, ctx.covers, ctx.makeups, ctx.leaves, ctx.calendar, today, llqaClockAuto()], () => {
+    const dates = new Set();
+    (ctx.makeups || []).forEach((m) => m && m.status === "booked" && m.date >= today && dates.add(m.date));
+    (ctx.covers || []).forEach((x) => x && x.date >= today && !x.cancelled && x.coverId != null && x.coverId !== "" && dates.add(x.date));
+    return [...dates].sort().slice(0, 90).flatMap((date) =>
+      llqaClassesOn(date, ctx.teachers || [], ctx.students || [], ctx.dailyProgress)
+        .filter((it) => (it.makeup || it.covered) && llqaTaker(it))
+        .map((it) => ({ date, slot: it.slot, tid: llqaTaker(it), kid: llqaKidKey(it), it })),
+    );
+  });
+};
+const llqaDayShort = (d) => llqaDateLabel(d).replace(/^\w+,? /, ""); // "14 Mar"
+const llqaIsOver = (date, it) => date < llqaToday() || (date === llqaToday() && it.min + 30 <= llqaNowPkMin());
+// What a weekly class at this time (the family's day and clock) would meet: [{k, short, text}]
+// "single": the teacher has a single class then on one date · "child": the child has one · "later": the time is free only
+// until a clock change
+const llqaMeets = (t, day, time, tz, stu) => {
+  const B = LLQABooking, out = [];
+  if (!t || !tz || !day || !time) return out;
+  const id = stu ? (stu.editingId != null ? stu.editingId : stu.id) : null;
+  const kid = stu ? llqaKidKey({ stu: { id, name: stu.name, parent: stu.parent } }) : "";
+  llqaSingles().forEach((x) => {
+    const sameT = x.tid === String(t.id), sameK = !!kid && x.kid === kid;
+    if ((!sameT && !sameK) || llqaIsOver(x.date, x.it)) return;
+    const pk = B.toPkt(day, time, tz, new Date(llqaDayStart(x.date) + llqaSlotMin(x.slot) * 60000)); // where the class is on that date
+    if (!pk || pk.slot !== x.slot || pk.pktDay !== llqaWeekday(x.date)) return;
+    out.push({
+      k: sameK ? "child" : "single", date: x.date, it: x.it,
+      short: "not on " + llqaDayShort(x.date) + " (" + (x.it.makeup ? "make-up" : "substitute") + ")",
+      text: llqaDateLabel(x.date) + " " + B.fmt12(x.slot) + " PKT: " + (sameK ? "the child already has a make-up or a class with a substitute (" + x.it.by + ")" : t.name + " already has " + llqaSingleName(x.it)),
+    });
+  });
+  const l = B.laterClash(t, day, time, tz, stu && id != null ? { id, name: stu.name, parent: stu.parent } : null);
+  if (l) {
+    const from = todayPK(l.date), to = l.until ? llqaAddDays(todayPK(l.until), -1) : "", brief = l.weeks < 6; // the USA changes two or three weeks before the UK
+    const his = l.off ? "outside " + t.name + "'s shift" : "the time of " + l.who + "'s class with " + t.name;
+    out.push({
+      k: "later", date: l.date, off: !!l.off, brief,
+      short: (brief ? "not " + llqaDayShort(from) + " – " + llqaDayShort(to) : "free until " + llqaDayShort(from)) + (l.off ? (brief ? " (outside the shift)" : ", then outside the shift") : brief ? " (" + l.who + ")" : ", then " + l.who),
+      text: "from " + llqaDateLabel(from) + (to ? " to " + llqaDateLabel(to) : "") + " (clocks change in " + llqaZoneLabel(l.zone) + ") this class would be at " + B.fmt12(l.slot) + " PKT, " + his +
+        (brief ? ". For these " + (l.weeks === 1 ? "days" : l.weeks + " weeks") + " it stays at its old Pakistan time, an hour off for the family, unless you change it" : ""),
+    });
+  }
+  return out;
+};
+// before a weekly class goes on a date that already has a single class: asks. items: [{day, time, teacher}]
+// → null (not booked), or what to do after saving: the window that moves the make-up comes next
+const llqaMeetsOk = (items, stu, tz) => {
+  const B = LLQABooking, list = (LLQAApp.ctx || {}).teachers || [];
+  const l = (items || []).flatMap((it) => llqaMeets(B.byName(list, it.teacher), it.day, it.time, tz, stu)).filter((x) => x.k !== "later");
+  if (!l.length) return () => {};
+  const mk = l.filter((x) => x.it.makeup).map((x) => x.it.makeup);
+  if (
+    !confirm(
+      "This time is free in the weekly Timetable, but not on every date:\n\n" + l.slice(0, 6).map((x) => "• " + x.text).join("\n") + (l.length > 6 ? "\n• and " + (l.length - 6) + " more" : "") +
+        "\n\nOne of the two must move for that day. Book the weekly class?" + (mk.length === 1 ? " The window to move the make-up opens next." : " You get a notice with a button for each."),
+    )
+  )
+    return null;
+  return () => {
+    if (mk.length === 1) setTimeout(() => !LLQAUI.modal && llqaOpen("makeup", { studentId: mk[0].sid, moving: mk[0] }), 900);
+  };
+};
+// the same for many classes at once (all students of a teacher, Copy Monday): lines for the question before it is done.
+// list: [{t, day, time, tz, stu}]
+const llqaMeetsLines = (list) => {
+  const l = (list || []).flatMap((x) => llqaMeets(x.t, x.day, x.time, x.tz, x.stu).map((m) => ({ ...m, name: (x.stu && x.stu.name) || "" })));
+  const one = l.filter((x) => x.k !== "later"), later = l.filter((x) => x.k === "later");
+  return (
+    (one.length ? "• ⚠ Not on every date (you will get a notice with a button for each):\n" + one.slice(0, 5).map((x) => "    " + x.text + " (" + x.name + ")").join("\n") + (one.length > 5 ? "\n    and " + (one.length - 5) + " more" : "") + "\n" : "") +
+    (later.length ? "• ⚠ " + llqaMany(later.length, "class", "classes") + " will need a new time after a clock change: " + later.slice(0, 4).map((x) => x.name + " (" + x.short + ")").join("; ") + (later.length > 4 ? " and " + (later.length - 4) + " more" : "") + ".\n" : "")
+  );
+};
+// brothers and sisters with a class at the same time (many families want that, others share one device)
+const llqaKinAt = (p, pk) => {
+  const B = LLQABooking, n = llqaNameKey(p && p.name);
+  return !pk ? [] : llqaFamilyOf(p, (LLQAApp.ctx || {}).students).filter((s) => llqaNameKey(s.name) !== n).filter((s) => {
+    const tz = B.timezoneFor(s.country, s.state) || s.tz;
+    return tz && llqaRowsOf(s).some((r) => { const k = B.toPkt(r.day, r.time, tz); return k && k.pktDay === pk.pktDay && k.slot === pk.slot; });
+  });
+};
+
+// Every double booking that is there: every week, or on a coming date with a single class.
+// → [{key, who, date ("" = every week), slot, sides: [{sid, name, how, teacher, it}], text}]
+const llqaClashes = () => {
+  const ctx = LLQAApp.ctx || {}, B = LLQABooking, out = new Map();
+  const add = (who, date, day, slot, sides) => {
+    const when = (date ? llqaDateLabel(date) : "Every " + day) + " " + B.fmt12(slot) + " PKT";
+    const side = (x) => x.name + " (" + (x.how === "weekly" ? "weekly class" : x.how) + (who === "child" ? " with " + x.teacher : "") + ")";
+    const key = who + "|" + (date || day) + "|" + slot + "|" + sides.map((x) => (x.sid || x.name) + x.how + x.teacher).sort().join("|");
+    if (!out.has(key))
+      out.set(key, { key, who, date, slot, sides, text: when + ": " + (who === "teacher" ? sides[0].teacher + " has two classes: " + sides.map(side).join(" and ") : sides[0].name + " has two classes: " + sides.map((x) => (x.how === "weekly" ? "weekly" : x.how) + " with " + x.teacher).join(" and ")) + "." });
+  };
+  B.doubles(ctx.teachers || [], ctx.students || []).forEach((x) =>
+    add(x.who, "", x.pktDay, x.slot, x.cells.slice(0, 2).map((y) => ({ sid: y.cell.sid, name: y.cell.s, how: "weekly", teacher: y.teacher }))));
+  const side = (it) => ({ sid: it.stu ? it.stu.id : it.cell.sid, name: (it.stu && it.stu.name) || it.cell.s, how: it.makeup ? "make-up" : it.covered ? "substitute class" : "weekly", teacher: it.by, it });
+  llqaSingles().forEach((x) => {
+    if (llqaIsOver(x.date, x.it)) return;
+    llqaClassesOn(x.date, ctx.teachers || [], ctx.students || [], ctx.dailyProgress).forEach((y) => {
+      if (y === x.it || y.key === x.it.key || y.slot !== x.slot) return;
+      const w = llqaTaker(y);
+      if (w === null) return;
+      const kid = !!x.kid && llqaKidKey(y) === x.kid;
+      if (kid) add("child", x.date, "", x.slot, [side(x.it), side(y)]);
+      else if (w && w === x.tid) add("teacher", x.date, "", x.slot, [side(x.it), side(y)]);
+    });
+  });
+  return [...out.values()].sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.slot).localeCompare(b.slot));
+};
+// what can be done about one, one button a class
+const llqaClashActs = (x) => {
+  const two = (y) => String(y.name || "").split(" ").slice(0, 2).join(" ");
+  return x.sides.map((y) => {
+    const first = x.sides.some((z) => z !== y && z.name !== y.name && two(z) === two(y)) ? y.name : two(y);
+    if (y.it && y.it.makeup) return { label: "Move " + first + "'s make-up", run: () => llqaOpen("makeup", { studentId: y.it.makeup.sid, moving: y.it.makeup }) };
+    if (y.it && y.it.covered) {
+      const o = llqaCoverOptions(y.it, x.date)[0];
+      return o
+        ? { label: "Give " + first + " to " + o.t.name, run: () => {
+            if (llqaAssignCover(y.it, x.date, o.t, false)) llqaToast({ kind: "covers", key: "covers", covers: [llqaCoverRecord(y.it, x.date, { coverId: o.t.id, cover: o.t.name })], text: "🔁 " + o.t.name + " takes " + y.name + "'s class on " + llqaDateLabel(x.date) + ". Tell the substitute and the family?" });
+          } }
+        : { label: "Leave Cover", run: () => llqaGo("timetable", "leavecover") };
+    }
+    return y.sid != null && y.sid !== "" && llqaFindStudent(y.sid) ? { label: "Change " + first + "'s classes", run: () => llqaOpen("reschedule", { studentId: y.sid }) } : null;
+  }).filter(Boolean);
+};
+// The notices follow what is there: a solved one goes away by itself, one that was closed comes back the next day.
+const llqaClashWatch = (state) => {
+  const ctx = LLQAApp.ctx || {};
+  if (LLQA_RUNNER || !ctx.user || !llqaCanManage() || !llqaCanOpen("timetable") || (firebaseConfig && !llqaIsStaffSignIn())) return [];
+  if (!llqaReadyFor(["teachers", "students", "covers", "makeups", "leaves", "doc:settings/calendar"])) return null; // not all there, or something is still being saved
+  const list = llqaClashes(), day = llqaToday();
+  if (state.clashDay !== day) {
+    state.clashDay = day;
+    state.clash = new Set();
+  }
+  const keys = new Set(list.map((x) => "clash-" + x.key));
+  const gone = LLQAUI.toasts.filter((t) => t.kind === "clash" && t.key !== "clash-many" && !keys.has(t.key));
+  if (gone.length || (LLQAUI.toasts.some((t) => t.key === "clash-many") && list.length < 4)) {
+    LLQAUI.toasts = LLQAUI.toasts.filter((t) => !gone.includes(t) && !(t.key === "clash-many" && list.length < 4));
+    llqaUIChanged();
+  }
+  const fresh = list.filter((x) => !state.clash.has(x.key));
+  fresh.forEach((x) => state.clash.add(x.key));
+  if (!fresh.length) return list;
+  if (list.length > 3) {
+    LLQAUI.toasts = LLQAUI.toasts.filter((t) => t.kind !== "clash");
+    llqaToast({ kind: "clash", key: "clash-many", sticky: true, text: "⛔ " + list.length + " double bookings. " + list.slice(0, 3).map((x) => x.text).join(" ") + " One class of each must move.", actions: [{ label: "Show all", run: () => llqaGo("sales", "health"), tone: "danger" }] });
+  } else
+    fresh.forEach((x) =>
+      llqaToast({
+        kind: "clash", key: "clash-" + x.key, sticky: true, text: "⛔ " + x.text + " One of the two must move.",
+        // a window opened from here and closed without a change: said again after ten minutes
+        actions: llqaClashActs(x).map((a) => ({ ...a, run: () => { setTimeout(() => state.clash && state.clash.delete(x.key), 600000); a.run(); } })),
+      }),
+    );
+  return list;
+};
 
 /* ---------- teachers' daily schedule ---------- */
 // Each teacher's classes on a Pakistan date: their own, the ones they cover,
@@ -6880,6 +7290,17 @@ const llqaMatchScore = (t, p, o) => {
     score -= 30;
     reasons.push(have + " students, your maximum is " + max);
   }
+  // v98: free now, but not at every time of the year, or not on every date
+  const meets = o && o.tz ? (o.rows || []).flatMap((r) => llqaMeets(t, r.day, r.time, o.tz, o.own || p)) : [];
+  const later = meets.find((x) => x.k === "later"), once = meets.find((x) => x.k === "single");
+  if (later) {
+    score -= later.brief ? 4 : 15;
+    reasons.push(later.short);
+  }
+  if (once) {
+    score -= 5;
+    reasons.push(once.short);
+  }
   const soon = llqaAddDays(today, 14);
   const lv = (ctx.leaves || []).find(
     (l) =>
@@ -6908,8 +7329,12 @@ const llqaRankSmart = (teachers, items, opts, p) => {
   const family = llqaFamilyOf(p || {}, ctx.students);
   const cur = p && p.editingId != null ? llqaFindStudent(p.editingId) : opts && opts.own ? opts.own : null;
   const current = cur ? llqaTeachersOf(cur) : [];
+  const tz = p ? B.timezoneFor(p.country, p.state) : "";
+  const wanted = (p && Array.isArray(p.schedule) ? p.schedule : []).filter((r) => r && r.day && r.time);
+  // the rows this list is for (a subject student has one list a row)
+  const rows = tz ? wanted.filter((r) => { const k = B.toPkt(r.day, r.time, tz); return k && (items || []).some((x) => x && x.rowDay === k.rowDay && x.slot === k.slot); }) : [];
   return ranked
-    .map((x) => ({ ...x, ...llqaMatchScore(x.t, p || {}, { scores, family, current }) }))
+    .map((x) => ({ ...x, ...llqaMatchScore(x.t, p || {}, { scores, family, current, tz, rows, own: cur }) }))
     .sort((a, b) => b.score - a.score || a.load.booked - b.load.booked || String(a.t.name).localeCompare(String(b.t.name)));
 };
 
@@ -7754,6 +8179,7 @@ const LLQAMakeupTab = () => {
                           llqaMini("💬 Family", () => llqaTellMakeup(m), { key: "fm" }),
                           llqaMini("💬 Teacher", () => llqaTellMakeupTeacher(m), { key: "tm" }),
                           llqaMakeupExtraBtn(m), // v76: a make-up as an extra class
+                          m.date >= today ? llqaMini("📅 Move", () => llqaOpen("makeup", { studentId: m.sid, moving: m }), { key: "mv", title: "Another day or time; the old one is cancelled in the same step" }) : null, // v98
                           m.date >= today
                             ? llqaMini("✕ Cancel", () => {
                                 if (confirm("Cancel " + m.student + "'s make-up on " + llqaMakeupWhen(m) + "? The missed class shows as owed again.")) llqaSetMakeup(m.id, { status: "cancelled", cancelledAt: new Date().toISOString(), missedKey: "" });
@@ -7772,7 +8198,9 @@ const LLQAMakeupTab = () => {
   );
 };
 // Pop-up: pick a time for a make-up (for a missed class, or arranged by hand).
-const LLQAMakeupModal = ({ studentId, missed, onClose }) => {
+// moving (v98): the make-up that gets another time; the old one is cancelled in the same step
+const LLQAMakeupModal = ({ studentId, missed: missed0, moving, onClose }) => {
+  const missed = missed0 || (moving && moving.missedDate ? { why: moving.reason, date: moving.missedDate, key: moving.missedKey } : null);
   const ctx = LLQAApp.ctx;
   const [sid, setSid] = useState(studentId != null ? String(studentId) : "");
   const [anyT, setAnyT] = useState(false);
@@ -7780,7 +8208,7 @@ const LLQAMakeupModal = ({ studentId, missed, onClose }) => {
   const [note, setNote] = useState("");
   const [err, setErr] = useState("");
   const s = sid ? llqaFindStudent(sid) : null;
-  const res = s ? llqaMakeupOptions(s, { anyTeacher: anyT, missed: missed || null }) : { list: [] };
+  const res = s ? llqaMakeupOptions(s, { anyTeacher: anyT, missed: missed0 || null, moving: moving ? moving.id : "" }) : { list: [] };
   const opts = (ctx.students || []).filter((x) => x && x.status !== "quit" && llqaRowsOf(x).length).sort((a, b) => String(a.name).localeCompare(String(b.name)));
   const book = () => {
     const x = res.list[sel];
@@ -7793,12 +8221,13 @@ const LLQAMakeupModal = ({ studentId, missed, onClose }) => {
       setErr(r.error);
       return;
     }
+    if (moving) llqaSetMakeup(moving.id, { status: "cancelled", cancelledAt: new Date().toISOString(), missedKey: "", movedTo: r.rec.id });
     onClose();
     const m = r.rec;
     llqaToast({
       kind: "makeup",
       key: "mk-" + m.id,
-      text: "🧩 Make-up booked: " + m.student + " — " + llqaMakeupWhen(m) + " " + llqaZoneShort(m.tz) + " with " + m.teacher + " (" + llqaMakeupPkt(m) + " PKT).",
+      text: (moving ? "🧩 Make-up moved: " : "🧩 Make-up booked: ") + m.student + " — " + llqaMakeupWhen(m) + " " + llqaZoneShort(m.tz) + " with " + m.teacher + " (" + llqaMakeupPkt(m) + " PKT).",
       actions: [
         { label: "💬 Tell the family", run: () => llqaTellMakeup(m), tone: "success" },
         { label: "💬 Tell " + m.teacher, run: () => llqaTellMakeupTeacher(m) },
@@ -7807,7 +8236,8 @@ const LLQAMakeupModal = ({ studentId, missed, onClose }) => {
   };
   return llqaShell(
     "🧩 Make-up class" + (s ? " — " + s.name : ""),
-    missed ? "For the class missed on " + llqaDateLabel(missed.date) + " (" + (LLQA_MAKEUP_WHY[missed.why] || missed.why) + ")." : "A one-time class on a date you choose.",
+    (moving ? "Now: " + llqaMakeupWhen(moving) + " " + llqaZoneShort(moving.tz) + " with " + moving.teacher + ". Choose the new time; the old one is cancelled. " : "") +
+      (missed ? "For the class missed on " + llqaDateLabel(missed.date) + " (" + (LLQA_MAKEUP_WHY[missed.why] || missed.why) + ")." : "A one-time class on a date you choose."),
     React.createElement(
       "div",
       null,
@@ -7853,7 +8283,7 @@ const LLQAMakeupModal = ({ studentId, missed, onClose }) => {
         : React.createElement("div", { style: { color: c.textSec, fontSize: 12 } }, "Choose the student."),
       err ? React.createElement("div", { style: { color: c.danger, fontSize: 12, marginTop: 8 } }, err) : null,
     ),
-    [llqaMini("Cancel", onClose, { key: "x", big: true }), llqaMini("✓ Book make-up", book, { key: "ok", big: true, solid: true, tone: "success", disabled: !s || sel < 0 })],
+    [llqaMini("Cancel", onClose, { key: "x", big: true }), llqaMini(moving ? "✓ Move make-up" : "✓ Book make-up", book, { key: "ok", big: true, solid: true, tone: "success", disabled: !s || sel < 0 })],
     { onClose, width: 640 },
   );
 };

@@ -55,15 +55,12 @@ const SubjectsMod = ({
   // v93: what a slot is by the Timetable's own rules (free, booked, offshift, noclass, inactive)
   const infoOf = (t, day, slotIdx) => LLQABooking.slotInfo(t, CAP[day], hmOf(slotIdx));
   // v93: one slot is written, on the newest Timetable (the whole week used to be written back from this screen)
-  const putCell = (t, day, slotIdx, v) => {
-    if (setAppTeachers)
-      setAppTeachers((prev) =>
-        (prev || []).map((x) => {
-          if (!x || x.id !== t.id) return x;
-          const tt = x._ttSchedule || {};
-          return { ...x, _ttSchedule: { ...tt, [CAP[day]]: { ...(tt[CAP[day]] || {}), [hmOf(slotIdx)]: v } } };
-        }),
-      );
+  const putCell = (t, day, slotIdx, v) => llqaPutSlots(t.id, [[CAP[day], hmOf(slotIdx), v]]); // v98: the Timetable's own
+  const stillThere = (t, day, slotIdx, seen) => llqaSlotStill(t.id, CAP[day], hmOf(slotIdx), seen); // v98
+  // v98: a name-only class at the same real time as one in the row of another day
+  const infoFor = (t, day, slotIdx, cell) => {
+    const tz = LLQABooking.cellTz(cell);
+    return LLQABooking.slotInfo(t, CAP[day], hmOf(slotIdx), null, tz ? LLQABooking.pktDayOf(CAP[day], hmOf(slotIdx), tz).pktDay : "");
   };
   const [tab, setTab] = useState("directory");
   const [teacherIdx, setTeacherIdx] = useState(0);
@@ -173,9 +170,9 @@ const SubjectsMod = ({
     const err = stu
       ? llqaPasteClass(stu, clipboard, { name: teacher.name, _appId: teacher.id }, CAP[day], hmOf(slotIdx), (teacher[day] || {})[slotIdx])
       : (() => {
-          const info = infoOf(teacher, day, slotIdx);
-          if (info.state !== "free") return "That slot is " + LLQABooking.reasonText(info) + ".";
           const { sid, day: d0, ...copy } = clipboard;
+          const info = infoFor(teacher, day, slotIdx, copy);
+          if (info.state !== "free") return "That slot is " + LLQABooking.reasonText(info) + ".";
           putCell(teacher, day, slotIdx, copy);
           return "";
         })();
@@ -183,6 +180,8 @@ const SubjectsMod = ({
   };
   const markFree = (teacher, day, slotIdx) => {
     const cell = (teacher[day] || {})[slotIdx];
+    const moved = stillThere(teacher, day, slotIdx, cell);
+    if (moved) return alert(moved); // v98
     putCell(teacher, day, slotIdx, "F");
     llqaClassFreed(cell, teacher.name, CAP[day], hmOf(slotIdx)); // v93: that class leaves the student's record too
     setCellModal(null);
@@ -196,6 +195,7 @@ const SubjectsMod = ({
       slotIdx,
       editing: true,
       own: d.stu, // v93: a student of Students: their details are in Students; here only this class's subject and grade
+      seen: cell, // v98
       s: cell.s || "",
       a: cell.a || "",
       p: d.parent,
@@ -246,13 +246,15 @@ const SubjectsMod = ({
     const say = (m) => setF({ ...f, _err: m });
     if (!t || !f.day || !hmOf(f.slotIdx)) return say("Choose the teacher, the day and the time.");
     const cell = (t[f.day] || {})[f.slotIdx];
+    const moved = f.editing ? stillThere(t, f.day, f.slotIdx, f.seen) : ""; // v98: another class was put there meanwhile
+    if (moved) return say(moved);
     const done = () => {
       setModal(null);
       setCellModal(null);
     };
     // v74: a student from Students is booked by the Timetable rules, so the class is theirs
     if (f.sid) {
-      const err = llqaBookFor(f.sid, t.id, CAP[f.day], hmOf(f.slotIdx), { gr: f.gr, replace: f.editing });
+      const err = llqaBookFor(f.sid, t.id, CAP[f.day], hmOf(f.slotIdx), { gr: f.gr, replace: f.editing, seen: f.seen });
       return err ? say(err) : done();
     }
     const need = [[f.s, "Student Name"], [f.sub, "Subject"]].filter(([v]) => !llqaClean(v)).map((x) => x[1]);
@@ -262,7 +264,7 @@ const SubjectsMod = ({
       return done();
     }
     if (!f.editing) {
-      const info = infoOf(t, f.day, f.slotIdx);
+      const info = infoFor(t, f.day, f.slotIdx, { s: f.s, country: f.country || "USA", state: llqaClean(f.st) });
       if (info.state !== "free") return say("That slot is " + LLQABooking.reasonText(info) + ".");
     }
     putCell(t, f.day, f.slotIdx, {

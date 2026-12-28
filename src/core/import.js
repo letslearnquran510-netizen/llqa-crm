@@ -426,6 +426,8 @@ const llqaImpTeacher = (v, st, o) => {
   if (llqaClean(v.languages)) f.languages = llqaClean(v.languages);
   const chk = llqaTeacherCheck(f, st.teachers);
   if (chk.err) return { bad: chk.err };
+  const twice = llqaTeacherSame(chk.rec, st.teachers); // v98
+  if (twice) notes.push("the same " + twice.what + " as " + twice.t.name + ": if it is one person, keep one record");
   const t = llqaTeacherMake(chk.rec, f);
   t.id = llqaNewNum();
   while (st.ids.has(String(t.id))) t.id = Number(t.id) + 1;
