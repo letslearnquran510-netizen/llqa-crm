@@ -4,10 +4,12 @@ const PortalAccessControl = ({ access, setAccess }) => {
     setAccess((prev) => {
       const a = prev || access, list = a[role] || [], off = a[role + "Off"] || [];
       const on = llqaPagesFor(a, role).includes(tabId);
+      // v99: a group switched on opens all its pages again, also those switched off one by one before
+      const g = NAV.find((n) => n.id === tabId), back = new Set([tabId, ...(g && g.isGroup ? NAV.filter((n) => n.parent === tabId).map((n) => n.id) : [])]);
       return {
         ...a,
         [role]: on ? list.filter((x) => x !== tabId) : [...new Set([...list, tabId])],
-        [role + "Off"]: on ? [...new Set([...off, tabId])] : off.filter((x) => x !== tabId),
+        [role + "Off"]: on ? [...new Set([...off, tabId])] : off.filter((x) => !back.has(x)),
       };
     });
   };
@@ -61,7 +63,7 @@ const PortalAccessControl = ({ access, setAccess }) => {
           margin: "0 0 14px",
         },
       },
-      "Choose which tabs are visible to Team Leads and Teachers when they log in. Settings tab is always Super Admin only. Switching on a group (e.g. Operations) opens all the pages in it, and each of them can be switched off on its own; a page switched on without its group shows alone.",
+      "Choose which tabs are visible to Team Leads and Teachers when they log in. Settings tab is always Super Admin only. Switching on a group (e.g. Operations) opens all the pages in it, and each of them can be switched off on its own; a page switched on without its group shows alone. A teacher sees only their own students and their own records on every page. “Office only” pages hold the academy's records, which a teacher's sign-in can't read.",
     ),
     React.createElement(
       "div",
@@ -167,7 +169,12 @@ const PortalAccessControl = ({ access, setAccess }) => {
                     size: 13,
                     color: c.accent,
                   }),
-                  n.label,
+                  React.createElement(
+                    "div",
+                    null,
+                    n.label,
+                    LLQA_T_HINT[n.id] ? React.createElement("div", { style: { color: c.textMuted, fontSize: 10, fontWeight: 400, marginTop: 2 } }, "Teacher: " + LLQA_T_HINT[n.id]) : null, // v99
+                  ),
                 ),
               ),
               React.createElement(
@@ -181,6 +188,7 @@ const PortalAccessControl = ({ access, setAccess }) => {
                 React.createElement(Toggle, {
                   value: open.teamlead.includes(n.id),
                   onChange: () => toggle("teamlead", n.id),
+                  label: n.label + " for team leads",
                 }),
               ),
               React.createElement(
@@ -191,10 +199,13 @@ const PortalAccessControl = ({ access, setAccess }) => {
                     textAlign: "center",
                   },
                 },
-                React.createElement(Toggle, {
-                  value: open.teacher.includes(n.id),
-                  onChange: () => toggle("teacher", n.id),
-                }),
+                llqaTeacherPage(n.id)
+                  ? React.createElement(Toggle, {
+                      value: open.teacher.includes(n.id),
+                      onChange: () => toggle("teacher", n.id),
+                      label: n.label + " for teachers",
+                    })
+                  : React.createElement("span", { title: "The academy's records: a teacher's sign-in can't read them. For office work give the person a staff sign-in with a role (Users & Team).", style: { color: c.textMuted, fontSize: 10, whiteSpace: "nowrap" } }, "Office only"), // v99
               ),
             ),
           ),
@@ -242,7 +253,7 @@ const PortalAccessControl = ({ access, setAccess }) => {
             setAccess((prev) => ({
               ...(prev || access),
               teamlead: NAV.filter((n) => n.id !== "settings").map((n) => n.id),
-              teacher: NAV.filter((n) => n.id !== "settings").map((n) => n.id),
+              teacher: NAV.filter((n) => n.id !== "settings" && llqaTeacherPage(n.id)).map((n) => n.id),
               teamleadOff: [],
               teacherOff: [],
             })),

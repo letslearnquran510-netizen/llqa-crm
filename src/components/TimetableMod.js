@@ -26,6 +26,7 @@ const TimetableMod = ({
     const own = user && user.role === "teacher" ? (appTeachers || []).filter(Boolean).flatMap((t) => LLQABooking.shiftsOf(t))[0] : "";
     return own || "Night";
   });
+  const llqaMyShifts = office ? [] : [...new Set((appTeachers || []).filter(Boolean).flatMap((t) => LLQABooking.shiftsOf(t)))]; // v99
   const [mode, setMode] = useState(() => llqaTakeTab("timetable", "individual"));
   useEffect(() => llqaOnTab("timetable", setMode), []); // v65
   const [teacherIdx, setTeacherIdx] = useState(0);
@@ -597,7 +598,7 @@ const TimetableMod = ({
           flexWrap: "wrap", // v96: six shifts now
         },
       },
-      LLQA_SHIFTS.map((sh) => {
+      LLQA_SHIFTS.filter((sh) => office || !llqaMyShifts.length || llqaMyShifts.includes(sh)).map((sh) => { // v99: a teacher: their own shifts
         const st = TT_DATA[sh];
         return React.createElement(
           "button",

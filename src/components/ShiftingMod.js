@@ -687,7 +687,7 @@ const ShiftingMod = ({
                             fontSize: 9,
                           },
                         },
-                        s.fromTime,
+                        llqaTimeText(s.fromTime) || s.fromTime, // v99: readable ("Tue|0530 PM")
                       ),
                       React.createElement(ArrowRightLeft, {
                         size: 10,
@@ -711,7 +711,7 @@ const ShiftingMod = ({
                             fontSize: 9,
                           },
                         },
-                        s.toTime,
+                        llqaTimeText(s.toTime) || s.toTime, // v99: readable ("Tue|0530 PM")
                       ),
                     ),
                   ),
@@ -1691,7 +1691,7 @@ const ShiftingMod = ({
                       },
                     },
                     "(",
-                    s.fromTime,
+                    llqaTimeText(s.fromTime) || s.fromTime, // v99: readable ("Tue|0530 PM")
                     ")",
                   ),
                   React.createElement(ArrowRightLeft, {
@@ -1717,7 +1717,7 @@ const ShiftingMod = ({
                       },
                     },
                     "(",
-                    s.toTime,
+                    llqaTimeText(s.toTime) || s.toTime, // v99: readable ("Tue|0530 PM")
                     ")",
                   ),
                 ),
@@ -2660,7 +2660,7 @@ const ShiftingMod = ({
                     marginTop: 2,
                   },
                 },
-                modal.data.fromTime,
+                llqaTimeText(modal.data.fromTime) || modal.data.fromTime, // v99: readable ("Tue|0530 PM")
               ),
               React.createElement(
                 "div",
@@ -2722,7 +2722,7 @@ const ShiftingMod = ({
                     marginTop: 2,
                   },
                 },
-                modal.data.toTime,
+                llqaTimeText(modal.data.toTime) || modal.data.toTime, // v99: readable ("Tue|0530 PM")
               ),
               React.createElement(
                 "div",
