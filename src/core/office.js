@@ -23,7 +23,7 @@ const LLQA_NOTIN_MIN = 10; // minutes after the start
 // the teachers of this person (all, or a team lead's own) whose office day is on now → {no: not signed in, late: came late}
 const llqaNotIn = (u, nowMs) => {
   const ctx = LLQAApp.ctx || {}, set = ctx.appSettings || {}, view = llqaAttView();
-  const out = { no: [], late: [] };
+  const out = { no: [], late: [], back: [] };
   (ctx.teachers || []).forEach((t) => {
     if (!t || t.id == null || (u.role === "teamlead" && !llqaIsLeadOf(u, t))) return;
     const { o, od } = llqaOfficeDayAt(t, set, nowMs);
@@ -32,9 +32,12 @@ const llqaNotIn = (u, nowMs) => {
     const recs = view[String(t.id)] || [], rec = recs.find((h) => h && h.date === od.date);
     if (rec) {
       if (rec.status === "Late" && Number(rec.lateMin) > 0 && !rec.offDay) out.late.push({ t, date: od.date, min: Number(rec.lateMin), at: rec.checkIn });
+      // v100: at work on a day of their approved leave: their classes are with substitutes
+      const lv = llqaHm2m(rec.checkIn) != null && !llqaIsLeaveDay(rec) ? llqaLeaveOn(t, od.date) : null;
+      if (lv && lv.status === "approved" && !lv.halfDay && !lv._syn) out.back.push({ t, date: od.date, lv });
       return;
     }
-    if (od.after < LLQA_NOTIN_MIN || (llqaIsDay(t.joinDate) && t.joinDate > od.date)) return;
+    if (od.after < LLQA_NOTIN_MIN || (llqaIsDay(t.joinDate) && t.joinDate > od.date) || llqaShiftChg(t, od.date)) return;
     if (!llqaFirstIn(t, recs) || !llqaWorkDay(t, od.date, set).ok || llqaLeaveOn(t, od.date)) return;
     out.no.push({ t, date: od.date, min: od.after, o });
   });
@@ -50,7 +53,15 @@ const llqaNotInRun = (state, nowMs) => {
   if (!u || !(u.role === "superadmin" || u.role === "teamlead" || llqaCanMarkAll(u))) return;
   if (!llqaReadyFor(["teachers", "leaves", "doc:settings/preferences", "doc:settings/calendar"]) || !llqaAttReady()) return;
   const seen = state.notIn || (state.notIn = new Set());
-  const { no, late } = llqaNotIn(u, nowMs || llqaNowMs());
+  const { no, late, back } = llqaNotIn(u, nowMs || llqaNowMs());
+  back.filter((x) => !seen.has("b" + x.lv.id + ":" + x.date) && llqaCanMarkLeave(u, x.t, null)).forEach((x) => {
+    seen.add("b" + x.lv.id + ":" + x.date);
+    llqaToast({
+      kind: "notin", key: "back-" + x.lv.id,
+      text: "👋 " + x.t.name + " signed in, but is on leave until " + llqaDateLabel(x.lv.to || x.lv.from) + ". Their classes are with substitutes until you end the leave.",
+      actions: [{ label: "End the leave…", run: () => llqaOpen("leaveEdit", x.lv.from >= x.date ? { id: x.lv.id, how: "cancelled" } : { id: x.lv.id, how: x.lv.pay === "unpaid" ? "unpaid" : "paid", to: llqaAddDays(x.date, -1) }) }],
+    });
+  });
   const team = u.role === "teamlead" ? "Your team — " : "";
   const say = (list, k, on, make) => {
     const key = (x) => k + x.t.id + ":" + x.date;

@@ -251,8 +251,8 @@ const llqaTwoShiftNote = (was, now) => {
 };
 /* ---------- a child who learns Quran and a subject has two records, and goes away once ---------- */
 // The leave of one is offered for the other (else those classes went on: "not logged", absences and messages to a family on
-// holiday), and so is the early return. fields = what the first record got
-const llqaLeaveOther = (s, fields) => {
+// holiday), and so is the early return. fields = what the first record got; was: the days this leave had before (changed)
+const llqaLeaveOther = (s, fields, was) => {
   const ctx = LLQAApp.ctx || {};
   if (!s || !fields || typeof ctx.setStudents !== "function") return;
   const back = fields.status === "active" && !fields.lvPlanned;
@@ -260,20 +260,26 @@ const llqaLeaveOther = (s, fields) => {
     .filter((x) => llqaKind(x) !== llqaKind(s) && !x.feeHold && x.lvType !== "Fee hold" && llqaRowsSafe(x).length)
     .forEach((x) => {
       const a = llqaLvSpan(x);
-      if (back ? !(x.status === "leave" && a && a.from === (s.lvFrom || "")) : !!a) return; // (away or planned already: the same days, or days of its own)
+      // v100: all the leave it has; the same leave there, its days changed here; nothing to ask when it is away then already
+      const all = [...(a && a.from ? [{ ...a, at: -1 }] : []), ...llqaLvMoreOf(x).map((m, i) => ({ ...m, at: i }))];
+      const same = !back && was ? all.find((m) => m.from === was.from && (m.to || "") === (was.to || "")) || null : null;
+      if (back ? !(x.status === "leave" && a && a.from === (s.lvFrom || "")) : all.some((m) => m.from <= fields.lvFrom && (m.to || LLQA_LV_OPEN) >= (fields.lvTo || LLQA_LV_OPEN) && !(same && m.at === same.at)) || (same && same.from === fields.lvFrom && (same.to || "") === (fields.lvTo || ""))) return;
       const put = () => {
         const ok = (y) => y && String(y.id) === String(x.id) && y.status !== "quit";
-        ctx.setStudents((prev) => (prev || []).map((y) => (ok(y) ? { ...y, ...fields } : y)));
+        const put1 = (y) => (back ? { ...y, ...fields } : { ...y, ...llqaLvPut(y, { from: fields.lvFrom, to: fields.lvTo, type: fields.lvType, reason: fields.lvReason }, same ? same.at : undefined) });
+        ctx.setStudents((prev) => (prev || []).map((y) => (ok(y) ? put1(y) : y)));
         const now = (LLQAApp.ctx.students || []).find(ok);
-        if (now && typeof ctx.upsertSalesMaster === "function") ctx.upsertSalesMaster([{ ...now, ...fields }]);
+        if (now && typeof ctx.upsertSalesMaster === "function") ctx.upsertSalesMaster([put1(now)]);
         llqaToast({ kind: "info", ttl: 8000, text: "✓ " + x.name + " — " + llqaCourseOf(x) + ": " + (back ? "active again." : "the same leave.") });
       };
       llqaToast({
         kind: "info", key: "lvother-" + x.id, ttl: 60000,
         text: back
           ? "🏖 " + x.name + " is still on leave in " + llqaCourseOf(x) + (a.to ? " (to " + llqaDateLabel(a.to) + ")" : "") + "."
+          : same
+          ? "🏖 " + x.name + "'s " + llqaCourseOf(x) + " classes still have the old days (" + llqaRangeLabel(same.from, same.to || "") + "). Put the new ones there too?"
           : "🏖 " + x.name + " also learns " + llqaCourseOf(x) + " with " + llqaAnd(llqaTeachersOf(x)) + ". Those classes go on: put the same leave there (" + llqaRangeLabel(fields.lvFrom, fields.lvTo || "") + (fields.lvTo ? "" : ", no last day yet") + ")?",
-        actions: [{ label: back ? "Back there too" : "Same leave there", run: put, tone: "success" }],
+        actions: [{ label: back ? "Back there too" : same ? "Same days there" : "Same leave there", run: put, tone: "success" }],
       });
     });
 };
@@ -675,9 +681,21 @@ const llqaStudentEdit = (id, form, second) => {
   if (!rows.length && has("hoursPerWeek")) fields.hoursPerWeek = r.hoursPerWeek || "";
   const saved = { ...pick, ...llqaTrialFields(s, r), ...(next.tz !== undefined ? { tz: next.tz } : {}), ...fields };
   if (s.famPct && pick.fee_amount !== undefined && Number(pick.fee_amount) !== Number(s.fee_amount)) Object.assign(saved, { famPct: "", feeFull: "" }); // v95: another fee now
+  // v100: a new fee counts from the next bill; the ones already out keep theirs
+  const cur0 = s.currency || "USD";
+  const kept = pick.fee_amount !== undefined && Number(pick.fee_amount) > 0 && Number(s.fee_amount) > 0 && Number(pick.fee_amount) !== Number(s.fee_amount) && (pick.currency || cur0) === cur0 ? llqaFeeKeep(s) : null;
+  if (kept) saved.feeWas = kept.feeWas;
+  // another currency: the earlier fees were in the old one; every month still open costs the new fee, and it is said
+  const curNow = pick.currency || cur0, money = curNow !== cur0 && Number(s.fee_amount) > 0 ? llqaFeeCycle(s, ctx.arPayments) : null;
+  if (curNow !== cur0) saved.feeWas = [];
   if (list) ctx.setTeachers(list);
   ctx.setStudents((prev) => (prev || []).map((x) => (x && String(x.id) === String(id) ? { ...x, ...saved } : x)));
   if (typeof ctx.upsertSalesMaster === "function") ctx.upsertSalesMaster([{ ...s, ...saved }]);
+  if (kept) llqaFeeKeptNotice({ ...s, ...saved }, kept, cur0);
+  if (money && money.left > 0) {
+    const open = money.months.filter((m) => m.left > 0).reverse();
+    llqaToast({ kind: "info", key: "feecur-" + s.id, ttl: 60000, text: "💱 " + (saved.name || s.name) + " pays in " + curNow + " now. Still open from before: " + llqaOwedText(money) + ". " + (open.length === 1 ? "That month costs " : "Each of these months costs ") + (saved.fee_amount || s.fee_amount) + " " + curNow + " from now on. Was part of one paid already? Check it in Fee Cycle.", actions: [{ label: "Fee Cycle", run: () => llqaGo("sales", "fees") }] });
+  }
   llqaRefFollow(s, { ...s, ...saved });
   llqaNamesFollow(s, { ...s, ...saved });
   if (list && typeof llqaWaitCheck === "function" && (misfit.length || fields.schedule)) llqaWaitCheck(teachers, list);
@@ -695,14 +713,16 @@ const llqaStudentGoneRest = (s, why) => {
   const cv = (x) => x && x.sid != null && String(x.sid) === id && String(x.date) >= today;
   const rq = (r) => r && r.status === "pending" && String(r.studentId) === id && (r.type === "leave" || r.type === "time" || r.type === "proposal");
   const n = (list, f) => (list || []).filter(f).length;
-  const a = n(ctx.makeups, mk), b = n(ctx.covers, cv), d = n(ctx.parentRequests, rq);
+  const wt = (w) => w && w.status === "waiting" && w.studentId != null && w.studentId !== "" && String(w.studentId) === id; // v100: still “can be booked now”
+  const a = n(ctx.makeups, mk), b = n(ctx.covers, cv), d = n(ctx.parentRequests, rq), e = n(ctx.waitlist, wt);
+  if (e && typeof ctx.setWaitlist === "function") ctx.setWaitlist((prev) => (prev || []).map((w) => (wt(w) ? { ...w, status: "cancelled", closedAt: at, why } : w)));
   if (a && typeof ctx.setMakeups === "function") ctx.setMakeups((prev) => (prev || []).map((m) => (mk(m) ? { ...m, status: "cancelled", cancelledAt: at, missedKey: "" } : m)));
   if (b && typeof ctx.setCovers === "function") ctx.setCovers((prev) => (prev || []).filter((x) => !cv(x)));
   if (d && typeof ctx.setParentRequests === "function") ctx.setParentRequests((prev) => (prev || []).map((r) => (rq(r) ? { ...r, status: "declined", reply: why, decidedAt: at, decidedBy: by } : r)));
-  return [a ? a + " make-up class" + (a === 1 ? "" : "es") : "", b ? b + " cover class" + (b === 1 ? "" : "es") : "", d ? d + " open request" + (d === 1 ? "" : "s") : ""].filter(Boolean).join(", ");
+  return [a ? a + " make-up class" + (a === 1 ? "" : "es") : "", b ? b + " cover class" + (b === 1 ? "" : "es") : "", d ? d + " open request" + (d === 1 ? "" : "s") : "", e ? llqaMany(e, "waiting time") : ""].filter(Boolean).join(", ");
 };
 // removing a student: their slots are freed (both pages), payments and class records stay in the reports
-const llqaStudentRemove = (id, noAsk, list) => {
+const llqaStudentRemove = (id, noAsk, list, joined) => {
   const ctx = LLQAApp.ctx || {}, B = LLQABooking;
   const s = (ctx.students || []).find((x) => x && String(x.id) === String(id));
   if (!s || (!llqaCanManage() && llqaOfficeOnly())) return false;
@@ -715,6 +735,7 @@ const llqaStudentRemove = (id, noAsk, list) => {
     llqaWaitCheck(teachers, freed); // v65: tell the admin if a waiting family fits
   }
   llqaStudentGoneRest(s, "No longer a student.");
+  if (!joined && llqaLeadFree(s)) llqaToast({ kind: "info", key: "leadfree-" + id, ttl: 12000, text: "🎯 The trial of " + s.name + " came from a lead: it is open again under Sales, Leads.", actions: [{ label: "Leads", run: () => llqaGo("sales", "leads") }] }); // v100
   ctx.setStudents((prev) => (prev || []).filter((x) => x && String(x.id) !== String(id)));
   return true;
 };
@@ -840,7 +861,7 @@ const llqaTwinDrop = (s, keep) => {
     });
   }
   const loose = B.studentCells(ctx.teachers || [], s).filter((x) => (x.cell.sid == null || x.cell.sid === "") && !B.hasClass(s, x));
-  llqaStudentRemove(s.id, true, loose.length ? B.updateCells(ctx.teachers || [], loose, keep) : null);
+  llqaStudentRemove(s.id, true, loose.length ? B.updateCells(ctx.teachers || [], loose, keep) : null, true);
   return "";
 };
 // one Parent ID on two families: this parent's children get their own (the sign-in and its PIN are made by themselves)
@@ -963,11 +984,23 @@ const llqaSlotStill = (teacherId, day, slot, seen) => {
   return "This slot was changed meanwhile (on another computer): it is now " + (full(now) ? now.s + "'s class" : now === "N" ? "marked No Class" : "free") + ". Nothing was changed.";
 };
 
+// v100: the family's time of a class booked by name only is a time ("asdf" was saved, and stood on the Timetable)
+const llqaFamTimeBad = (t, was) => {
+  const x = llqaClean(t);
+  return !x || x === llqaClean(was) || /\b(0?[1-9]|1[0-2])(:?[0-5]\d)?\s*[AP]M\b|\b([01]?\d|2[0-3]):[0-5]\d\b/i.test(x) ? "" : "Family's time: write it like 5:00 PM, or leave it empty.";
+};
 /* ---------- booking a slot from the Timetable or Subjects ---------- */
 // one class for a student of Students at this slot → "" or what is wrong. o: {note: "ADHD, …", gr: the grade, replace: the
 // slot holds a name only (not a student of Students) and becomes this student's class}
+// v100: a class in a subject the student's record does not have yet: the record gets it too (the family went on reading the
+// old subject, and a substitute was looked for by it). The fields to add, or {}
+const llqaSubToo = (s, sub) => {
+  const w = llqaClean(sub), has = (Array.isArray(s && s.specificSubject) ? s.specificSubject : [(s || {}).specificSubject]).map((x) => llqaClean(x)).filter(Boolean);
+  return s && s.course === "Subject" && w && !has.some((x) => x.toLowerCase() === w.toLowerCase()) ? { specificSubject: [...has, w] } : {};
+};
 const llqaBookFor = (sid, teacherId, rowDay, slot, o) => {
   const { note, gr, replace, seen } = o || {};
+  const sub = llqaClean((o || {}).sub); // v100: the subject chosen for this class (the box showed it, and the class got all of the student's)
   const ctx = LLQAApp.ctx || {};
   const s = (ctx.students || []).find((x) => x && String(x.id) === String(sid));
   if (!s) return "That student is no longer in the list.";
@@ -982,12 +1015,12 @@ const llqaBookFor = (sid, teacherId, rowDay, slot, o) => {
   if (p.error) return p.error;
   const next = llqaMeetsOk([p.it], s, LLQABooking.timezoneFor(s.country, s.state) || s.tz); // v98
   if (!next) return "Not booked. Choose another slot, or move the single class first.";
-  const fields = llqaClassFields(p.rows);
+  const fields = { ...llqaClassFields(p.rows), ...llqaSubToo(s, sub) };
   let mine = p.teachers.filter((t) => String(t.id) === String(at.id));
   const marks = String(note || "").split(",").map((x) => llqaClean(x)).filter(Boolean);
-  if (marks.length || gr) mine = mine.map((t) => ({ ...t, _ttSchedule: { ...t._ttSchedule, [rowDay]: { ...t._ttSchedule[rowDay], [slot]: { ...t._ttSchedule[rowDay][slot], ...(marks.length ? { f: marks } : {}), ...(gr ? { gr } : {}) } } } }));
+  if (marks.length || gr || sub) mine = mine.map((t) => ({ ...t, _ttSchedule: { ...t._ttSchedule, [rowDay]: { ...t._ttSchedule[rowDay], [slot]: { ...t._ttSchedule[rowDay][slot], ...(marks.length ? { f: marks } : {}), ...(gr ? { gr } : {}), ...(sub ? { sub } : {}) } } } }));
   llqaSaveClasses(s, fields, mine,
-    "✓ " + s.name + " now has " + rowDay + " " + LLQABooking.timeLabel(p.it.time) + (s.course === "Subject" ? " (" + (llqaSubjects(s) || "Subject") + ")" : "") + " with " + at.name + " — " + llqaWeekText(fields.schedule.length) + ". Tell the family?");
+    "✓ " + s.name + " now has " + rowDay + " " + LLQABooking.timeLabel(p.it.time) + (s.course === "Subject" ? " (" + (sub || llqaSubjects(s) || "Subject") + ")" : "") + " with " + at.name + " — " + llqaWeekText(fields.schedule.length) + ". Tell the family?");
   next();
   return "";
 };

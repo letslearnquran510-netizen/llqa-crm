@@ -18,7 +18,7 @@ const SmartFinder = () => {
     LLQA_SHIFTS.forEach((sh) => {
       const sd = TT_DATA[sh];
       const ds = llqaShiftDays(sh);
-      llqaShiftTeachers(sh).forEach((t) => { // v66.2: the same teachers as the grid (was only the built-in list, which is empty)
+      llqaShiftTeachers(sh, true).forEach((t) => { // v66.2: the same teachers as the grid (was only the built-in list, which is empty)
         if (fTeach && !llqaTxt(t.name).toLowerCase().includes(fTeach.toLowerCase()))
           return;
         if (fLoc !== "All" && t.location !== fLoc) return;
@@ -26,14 +26,13 @@ const SmartFinder = () => {
           if (fDay !== "All" && d !== fDay) return;
           const sched = t.schedule[d] || {};
           sd.slots.forEach((sl) => {
-            if (fFrom !== "Any" && sl < fFrom) return;
-            if (fTo !== "Any" && sl > fTo) return;
+            if (fFrom !== "Any" && fTo !== "Any" && fFrom > fTo ? sl < fFrom && sl > fTo : (fFrom !== "Any" && sl < fFrom) || (fTo !== "Any" && sl > fTo)) return; // v100: 22:00 to 03:00 goes over midnight (it found nothing)
             const cell = sched[sl] === undefined ? "F" : sched[sl]; // v66.2: shown as FREE in the grid
             if (fm === "freeslots") {
               if (cell === "F" && !t._left) // v93: not the free slots of a teacher who left
                 rows.push({
                   shift: sh,
-                  teacher: t.name,
+                  teacher: t.name, subs: t.subs,
                   code: t.code,
                   loc: t.location,
                   lead: t.lead || "-",
@@ -50,7 +49,7 @@ const SmartFinder = () => {
               )
                 rows.push({
                   shift: sh,
-                  teacher: t.name,
+                  teacher: t.name, subs: t.subs,
                   code: t.code,
                   loc: t.location,
                   lead: t.lead || "-",
@@ -58,7 +57,7 @@ const SmartFinder = () => {
                   slot: sl,
                   student: cell.s,
                   age: cell.a,
-                  course: cell.c,
+                  course: cell.c === "Subject" ? cell.sub || cell.c : cell.c,
                   parent: cell.l,
                   usaTime: cell.t,
                   flags: cell.f,
@@ -69,11 +68,11 @@ const SmartFinder = () => {
                 typeof cell === "object" &&
                 cell.c &&
                 (fSearch === "" ||
-                  cell.c.toLowerCase().includes(fSearch.toLowerCase()))
+                  (cell.c + " " + (cell.sub || "")).toLowerCase().includes(fSearch.toLowerCase()))
               )
                 rows.push({
                   shift: sh,
-                  teacher: t.name,
+                  teacher: t.name, subs: t.subs,
                   code: t.code,
                   loc: t.location,
                   lead: t.lead || "-",
@@ -81,7 +80,7 @@ const SmartFinder = () => {
                   slot: sl,
                   student: cell.s,
                   age: cell.a,
-                  course: cell.c,
+                  course: cell.c === "Subject" ? cell.sub || cell.c : cell.c,
                   parent: cell.l,
                   usaTime: cell.t,
                   flags: cell.f,
@@ -96,7 +95,7 @@ const SmartFinder = () => {
               )
                 rows.push({
                   shift: sh,
-                  teacher: t.name,
+                  teacher: t.name, subs: t.subs,
                   code: t.code,
                   loc: t.location,
                   lead: t.lead || "-",
@@ -104,7 +103,7 @@ const SmartFinder = () => {
                   slot: sl,
                   student: cell.s,
                   age: cell.a,
-                  course: cell.c,
+                  course: cell.c === "Subject" ? cell.sub || cell.c : cell.c,
                   parent: cell.l,
                   usaTime: cell.t,
                   flags: cell.f,
@@ -113,7 +112,7 @@ const SmartFinder = () => {
               if (cell && typeof cell === "object" && cell.s)
                 rows.push({
                   shift: sh,
-                  teacher: t.name,
+                  teacher: t.name, subs: t.subs,
                   code: t.code,
                   loc: t.location,
                   lead: t.lead || "-",
@@ -121,7 +120,7 @@ const SmartFinder = () => {
                   slot: sl,
                   student: cell.s,
                   age: cell.a,
-                  course: cell.c,
+                  course: cell.c === "Subject" ? cell.sub || cell.c : cell.c,
                   parent: cell.l,
                   usaTime: cell.t,
                   flags: cell.f,
@@ -683,7 +682,7 @@ const SmartFinder = () => {
             "tbody",
             null,
             !results.length && (() => { // v70: an empty result says why
-              const anyTeacher = LLQA_SHIFTS.some((sh) => llqaShiftTeachers(sh).length);
+              const anyTeacher = LLQA_SHIFTS.some((sh) => llqaShiftTeachers(sh, true).length);
               if (!anyTeacher) return llqaEmptyRow("No teachers yet", "Add teachers in HR \u2192 Teachers. Their free times and classes show here.");
               if (fm === "freeslots") return llqaEmptyRow("No free slots match these filters", "Try another day, time or location.");
               return fSearch ? llqaEmptyRow("Nothing matches \u201c" + fSearch + "\u201d", "Check the spelling, or search with part of the name.") : llqaEmptyRow("No classes booked yet", "Booked classes show here.");
@@ -737,6 +736,7 @@ const SmartFinder = () => {
                     },
                   },
                   r.teacher,
+                  r.subs ? React.createElement("div", { style: { color: c.textSec, fontSize: 9, fontWeight: 400 } }, r.subs) : null, // v100: a teacher of subjects
                 ),
                 React.createElement(
                   "td",

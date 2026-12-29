@@ -191,6 +191,10 @@ const TeachMod = ({
     } else setTeachers((prev) => (prev || []).map((x) => (x.id === was.id ? { ...x, ...t, ...(x._ttSchedule ? { _ttSchedule: x._ttSchedule } : {}) } : x)));
     if (was) llqaTeacherSaved(was, { ...was, ...t }); // v93: a new name goes to their students, classes and records
     llqaTwoShiftNote(was, { ...(was || {}), ...t }); // v93
+    if (was && llqaTeacherGone(was) && !llqaTeacherGone(t) && llqaIsDay(was.leftOn) && was.leftOn < llqaAddDays(todayPK(), -1)) {
+      // v100: said, so that a wrong leaving date is noticed before the pay
+      llqaToast({ kind: "info", key: "backt-" + was.id, ttl: 20000, text: "👋 " + t.name + " is back. " + llqaRangeLabel(llqaAddDays(was.leftOn, 1), llqaAddDays(todayPK(), -1)) + ": away, not paid. If they worked then, press Edit and “They worked then”." });
+    }
     if (modal.type === "add" && form._hireId != null) llqaHireLink(form._hireId, t.id); // v78: HR's new hire is now a teacher
     if ((t.status === "resigned" || t.status === "terminated") && !(modal.type === "edit" && llqaTeacherGone(modal.data))) {
       // v78: a teacher leaving with students booked — move them
@@ -213,16 +217,15 @@ const TeachMod = ({
       return;
     }
     const to = form.to || form.from;
-    setLeaves([
-      ...leaves,
-      {
-        id: llqaNewNum(),
-        ...llqaFormClean(form),
-        to,
-        days: form.halfDay ? 0.5 : (llqaDays(form.from, to) || 0) + 1,
-        status: "pending",
-      },
-    ]);
+    const rec = {
+      id: llqaNewNum(),
+      ...llqaFormClean(form),
+      to,
+      days: form.halfDay ? 0.5 : (llqaDays(form.from, to) || 0) + 1,
+      status: "pending",
+    };
+    setLeaves((prev) => [...(prev || []), rec]);
+    if (form.status === "approved" || form.status === "unpaid") llqaLeaveAct(rec, "approved", form.status === "unpaid" ? "unpaid" : "paid"); // v100: "approved" chosen here was saved as waiting
     setModal(null);
   };
   return React.createElement(
@@ -1074,7 +1077,7 @@ const TeachMod = ({
                       },
                     },
                     React.createElement(Badge, {
-                      text: l.status === "cancelled" ? "taken back" : l.status + (l.status === "approved" && l.pay ? " · " + l.pay : ""), // v76; v99: by the teacher
+                      text: l.status === "cancelled" ? (l.cancelledBy && l.cancelledBy !== "teacher" ? "cancelled" : "taken back") : l.status + (l.status === "approved" && l.pay ? " · " + l.pay : ""), // v76; v99: by the teacher
                       color:
                         l.status === "approved"
                           ? "success"
@@ -1140,6 +1143,10 @@ const TeachMod = ({
                           }),
                         ),
                       ),
+                    // v100: a decided leave can be changed too: back early, paid or unpaid, cancelled
+                    l.status !== "cancelled" && String(l.to || l.from || "") >= llqaPrevYm(todayPK().slice(0, 7)) + "-01"
+                      ? llqaMini("Change", () => llqaOpen("leaveEdit", { id: l.id }), { key: "ch", title: "Paid or unpaid, another last day, not approved, or cancelled" })
+                      : null,
                   ),
                 ),
               ),
@@ -1495,6 +1502,15 @@ const TeachMod = ({
                 onChange: (v) => setForm({ ...form, leftOn: v }),
                 type: "date",
               }),
+            // v100: they left and came back: the days between are not paid and not "absent"
+            llqaBreaksOf(form).length
+              ? React.createElement(
+                  "div",
+                  { "data-llqa": "breaks", style: { gridColumn: "1 / -1", marginBottom: 12, color: c.textSec, fontSize: 11.5, lineHeight: 1.6 } },
+                  "Away from the academy (not paid):",
+                  llqaBreaksOf(form).map((b) => React.createElement("div", { key: b.from, style: { display: "flex", gap: 8, alignItems: "center", color: c.text } }, llqaRangeLabel(b.from, b.to), llqaMini("They worked then", () => setForm({ ...form, breaks: llqaBreaksOf(form).filter((x) => x.from !== b.from) }), { key: "x", title: "Take these days off the list: they are paid" }))),
+                )
+              : null,
             React.createElement(Inp, {
               label: "Join Date *",
               value: form.joinDate || "",
@@ -2154,7 +2170,7 @@ const TeachMod = ({
                   ...form,
                   status: v,
                 }),
-              options: ["pending", "approved", "rejected"],
+              options: [{ value: "pending", label: "Waiting for approval" }, { value: "approved", label: "Approved: paid leave" }, { value: "unpaid", label: "Approved: unpaid leave" }],
             }),
           ),
           React.createElement(Inp, {

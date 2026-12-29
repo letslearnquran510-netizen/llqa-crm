@@ -15,12 +15,23 @@ const AttendanceMod = ({
     return () => clearInterval(id);
   }, []);
   const [tab, setTab] = useState(() => llqaTakeTab("attendance", "live")); // v76: a notice opens the fines
+  // v100: the activity log: every day in it (it stopped after 50 lines, the last seven of each teacher), and by name
+  const [logQ, setLogQ] = useState("");
+  const [logN, setLogN] = useState(50);
+  const logRows = useMemo(() => {
+    if (tab !== "audit") return [];
+    const q = logQ.trim().toLowerCase();
+    return teachers
+      .filter((t) => t && (!q || llqaTxt(t.name).toLowerCase().includes(q) || llqaTxt(t.code).toLowerCase().includes(q)))
+      .flatMap((t) => (history[t.id] || []).filter((h) => h && h.date).map((h) => ({ ...h, teacherName: t.name, teacherId: t.id })))
+      .sort((a, b) => llqaTxt(b.date).localeCompare(llqaTxt(a.date)) || llqaTxt(a.teacherName).localeCompare(llqaTxt(b.teacherName)));
+  }, [tab, logQ, history, teachers]);
   const [search, setSearch] = useState("");
   const [fShift, setFShift] = useState("all");
   const [selectedTeacher, setSelectedTeacher] = useState(0);
-  const [selectedDate, setSelectedDate] = useState(todayPK());
+  const [selectedDate, setSelectedDate] = useLLQADay(); // v100: goes on to the next day at midnight
   const [selectedMonth, setSelectedMonth] = useState(
-    new Date().toISOString().substring(0, 7),
+    todayPK().slice(0, 7), // v100: Pakistan's month (on the 1st, from midnight to 5 AM, the page opened on the month before)
   );
   const [modal, setModal] = useState(null);
   const [regForm, setRegForm] = useState({});
@@ -177,9 +188,13 @@ const AttendanceMod = ({
     }
     setHistory((prev) => {
       const list = (prev || {})[teacherId] || [];
-      const h = list.find((x) => x.date === day);
-      const o = { start: (h && h.officeStart) || off.start, end: (h && h.officeEnd) || off.end };
+      const was0 = list.find((x) => x.date === day);
+      // v100: “A” or “Lv” pressed by mistake on somebody who is signed in lost their time: it is kept, and comes back with P / L
+      const { was, ...rest } = was0 || {};
       const gone = status === "Absent" || status === "On Leave";
+      const had = llqaDayTimes(was0);
+      const h = !was0 ? null : !had ? rest : gone ? { ...rest, was: had } : { ...rest, checkIn: had.in, checkOut: had.out };
+      const o = { start: (h && h.officeStart) || off.start, end: (h && h.officeEnd) || off.end };
       const keepIn = h && llqaHm2m(h.checkIn) != null ? h.checkIn : "";
       const inHm = gone ? "—" : hm || keepIn || "—";
       const lateMin = status === "Late" ? llqaLateMin(o, inHm) : 0;
@@ -191,7 +206,7 @@ const AttendanceMod = ({
           date: day,
           status,
           checkIn: inHm,
-          checkOut: h && !gone && (llqaIsOpen(h) || llqaHm2m(h.checkOut) != null) ? h.checkOut : "—",
+          checkOut: h && !gone && (h.checkOut === "?" || llqaHm2m(h.checkOut) != null) ? h.checkOut : "—",
           lateMin,
           earlyMin: working && h ? Number(h.earlyMin) || 0 : 0,
           awayMin: working && h ? Number(h.awayMin) || 0 : 0,
@@ -214,12 +229,26 @@ const AttendanceMod = ({
     });
   };
   // checked out by an admin now: leaving before the exit is fined by the minute
-  const checkOut = (teacherId) => {
+  const checkOut = (teacherId, sure) => {
     const t = teachers.find((x) => x.id === teacherId);
     if (!t || !llqaCanMarkAll(user)) return;
     const set = fineSet();
     const day = dayOf(t);
     const nowMs = llqaNowMs();
+    // v100: one press made a fine for leaving early, or wrote over the time they had signed out at: asked first
+    const h0 = (history[teacherId] || []).find((x) => x.date === day);
+    if (h0 && !sure) {
+      const c0 = llqaCloseDay(h0, t, set, LLQAPresence.spans(day, teacherId, llqaFineRules(set).silenceMin), nowMs, "admin");
+      const out = !llqaIsOpen(h0) && llqaHm2m(h0.checkOut) != null ? h0.checkOut : "";
+      const f = llqaDayFine({ ...c0, fineOverride: null }, set).early;
+      if (out || c0.earlyMin)
+        return llqaConfirm(
+          (out ? t.name + " is signed out already, at " + llqaHm12(out) + ". Put the time now (" + llqaHm12(llqaPkHm(nowMs)) + ") in its place?" : "") +
+            (c0.earlyMin ? (out ? " " : "") + t.name + "'s office hours end at " + llqaHm12(c0.officeEnd) + ": now is " + c0.earlyMin + " min early" + (f && f.amount ? " = " + llqaRs(f.amount) + " fine" : "") + "." : ""),
+          () => checkOut(teacherId, true),
+          { yes: "Check out now", title: "Check out " + t.name },
+        );
+    }
     setHistory((prev) => {
       const list = (prev || {})[teacherId] || [];
       return {
@@ -234,8 +263,12 @@ const AttendanceMod = ({
   };
   const openRegularize = (teacherId, date) => {
     // v72: correcting a day is for an admin (or a role given "Mark Attendance")
-    if (!llqaCanMarkAll(user)) {
-      llqaToast({ text: "Only an admin can correct a day." });
+    // v100: said at the press, not after the form is filled: a paid month, a day to come (there only a leave can be put)
+    const t0 = teachers.find((x) => x.id === teacherId);
+    const stop = llqaCorrectStop(t0, date);
+    if (stop) {
+      const ahead = date > todayPK() && date <= llqaAddDays(todayPK(), 31) && llqaCanMarkLeave(user, t0, null);
+      llqaToast({ kind: "info", key: "reg-stop", ttl: 9000, text: stop, ...(ahead ? { actions: [{ label: "Put a leave there", run: () => llqaOpen("leaveday", { tid: teacherId, date }) }] } : {}) });
       return;
     }
     setRegForm({
@@ -252,6 +285,24 @@ const AttendanceMod = ({
     setModal({
       type: "regularize",
     });
+  };
+  // v100: the month of the HR records and the fines could be chosen on the Calendar tab only: on the 1st, when the pay of last
+  // month is worked out, its fines were nowhere to be seen
+  const monthPick = (words) => {
+    const now = todayPK().slice(0, 7), last = llqaPrevYm(now);
+    return React.createElement(
+      "div",
+      { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 12, color: c.textSec, fontSize: 11 } },
+      words,
+      React.createElement("input", {
+        type: "month",
+        "aria-label": "Month",
+        value: selectedMonth,
+        onChange: (e) => e.target.value && setSelectedMonth(e.target.value),
+        style: { padding: "6px 10px", background: c.bgInput, border: "1px solid " + c.border, borderRadius: 7, color: c.text, fontSize: 12 },
+      }),
+      [["This month", now], ["Last month", last]].map(([l, ym]) => llqaMini(l, () => setSelectedMonth(ym), { key: l, tone: selectedMonth === ym ? "accent" : undefined, solid: selectedMonth === ym })),
+    );
   };
   const statusColor = (s) =>
     s === "Present"
@@ -845,7 +896,7 @@ const AttendanceMod = ({
                   "Check-out",
                   "Late",
                   "Fine",
-                  "Device/IP",
+                  "Device / marked by",
                   "Quick Mark",
                 ].map((h) =>
                   React.createElement(
@@ -949,7 +1000,7 @@ const AttendanceMod = ({
                         fontSize: 10,
                       },
                     },
-                    llqaHm2m(rec.checkIn) != null ? llqaHm12(rec.checkIn) : rec.checkIn || "—", // v72
+                    llqaHm2m(rec.checkIn) != null ? llqaHm12(rec.checkIn) : llqaIsLeaveDay(rec) && llqaDayTimes(rec) ? React.createElement("span", { style: { color: c.warn, fontWeight: 700 }, title: "Marked " + rec.status + ", and they signed in at this time" }, "came " + llqaHm12(llqaDayTimes(rec).in)) : rec.checkIn || "—", // v72, v100
                   ),
                   React.createElement(
                     "td",
@@ -1059,7 +1110,7 @@ const AttendanceMod = ({
                           fontFamily: "monospace",
                         },
                       },
-                      rec.ip || "—",
+                      rec.markedBy ? "by " + rec.markedBy : rec.auto ? "by the CRM" : "", // v100: who marked it (an "IP" nobody can know stood here, always "—")
                     ),
                   ),
                   React.createElement(
@@ -1257,7 +1308,8 @@ const AttendanceMod = ({
           React.createElement("input", {
             type: "month",
             value: selectedMonth,
-            onChange: (e) => setSelectedMonth(e.target.value),
+            "aria-label": "Month",
+            onChange: (e) => e.target.value && setSelectedMonth(e.target.value), // v100: emptied: the month stays
             style: {
               padding: "8px 12px",
               background: c.bgInput,
@@ -1820,18 +1872,7 @@ const AttendanceMod = ({
       React.createElement(
         React.Fragment,
         null,
-        React.createElement(
-          "div",
-          {
-            style: {
-              marginBottom: 10,
-              color: c.textSec,
-              fontSize: 11,
-            },
-          },
-          "Employee-wise attendance summary for ",
-          selectedMonth,
-        ),
+        monthPick("Employee-wise attendance summary for"),
         React.createElement(
           "div",
           {
@@ -2127,6 +2168,7 @@ const AttendanceMod = ({
       React.createElement(
         React.Fragment,
         null,
+        monthPick("Fines of"),
         React.createElement(
           "div",
           {
@@ -2225,7 +2267,7 @@ const AttendanceMod = ({
               fontWeight: 600,
             },
           },
-          "Top Fine Incurred (This Month)",
+          "Top Fine Incurred (" + llqaYmName(selectedMonth) + ")",
         ),
         React.createElement(
           "div",
@@ -2285,7 +2327,7 @@ const AttendanceMod = ({
             React.createElement(
               "tbody",
               null,
-              llqaEmptyRow("No fines this month", "Late arrivals and absences that carry a fine or a deduction show here."), // v70: shows only when the table is empty
+              llqaEmptyRow("No fines in " + llqaYmName(selectedMonth), "Late arrivals and absences that carry a fine or a deduction show here."), // v70: shows only when the table is empty
               teachers
                 .map((t) => ({
                   t,
@@ -2422,6 +2464,7 @@ const AttendanceMod = ({
       React.createElement(
         React.Fragment,
         null,
+        monthPick("Attendance in"),
         React.createElement(LLQAWarnCard, { teachers }), // v78: lateness warnings
         React.createElement(
           "div",
@@ -2564,7 +2607,7 @@ const AttendanceMod = ({
                   gap: 6,
                 },
               },
-              llqaEmptyNote("Teachers with no absence or late day this month show here once their days are marked."), // v70
+              llqaEmptyNote("Teachers with no absence or late day in " + llqaYmName(selectedMonth) + " show here once their days are marked."), // v70
               teachers
                 .filter(
                   (t) =>
@@ -2658,7 +2701,7 @@ const AttendanceMod = ({
                 gap: 6,
               },
             },
-            llqaEmptyNote("Nobody is below 85% attendance this month (only marked days count)."), // v70
+            llqaEmptyNote("Nobody is below 85% attendance in " + llqaYmName(selectedMonth) + " (only marked days count)."), // v70
             teachers
               .filter((t) => monthlySummary[t.id].totalDays > 0 && monthlySummary[t.id].attPct < 85) // v70: no days marked is not 0%
               .slice(0, 5)
@@ -2787,6 +2830,7 @@ const AttendanceMod = ({
       React.createElement(
         React.Fragment,
         null,
+        monthPick("Attendance in"),
         React.createElement(
           "div",
           {
@@ -2852,7 +2896,7 @@ const AttendanceMod = ({
                         }
                       });
                       return {
-                        day: d.getDate(),
+                        day: Number(ds.slice(8)), // v100: the day in Pakistan, like the marks counted
                         present: p,
                         late: l,
                         absent: a,
@@ -2933,7 +2977,7 @@ const AttendanceMod = ({
                   fontWeight: 600,
                 },
               },
-              "Status Distribution (This Month)",
+              "Status Distribution (" + llqaYmName(selectedMonth) + ")",
             ),
             React.createElement(
               ResponsiveContainer,
@@ -3147,9 +3191,10 @@ const AttendanceMod = ({
                 margin: 0,
               },
             },
-            "Full audit trail of all attendance marks with device, IP, and timestamp for security",
+            "What each day says, who marked it, and the last change of its fine. Newest first: " + llqaMany(logRows.length, "day") + (logQ.trim() ? " for this search" : "") + ".",
           ),
         ),
+        React.createElement("div", { style: { marginBottom: 10 } }, llqaSearch(logQ, (v) => (setLogQ(v), setLogN(50)), "Search a teacher")),
         React.createElement(
           "div",
           {
@@ -3183,8 +3228,8 @@ const AttendanceMod = ({
                   "Late",
                   "Fine",
                   "Device",
-                  "IP Address",
-                  "Approved",
+                  "Marked by",
+                  "Last change of the fine",
                 ].map((h) =>
                   React.createElement(
                     "th",
@@ -3210,16 +3255,8 @@ const AttendanceMod = ({
               "tbody",
               null,
               llqaEmptyRow("No attendance records yet", "Every check-in, check-out and change shows here, newest first."), // v70: shows only when the table is empty
-              teachers
-                .flatMap((t) =>
-                  (history[t.id] || []).slice(-7).map((r) => ({
-                    ...r,
-                    teacherName: t.name,
-                    teacherId: t.id,
-                  })),
-                )
-                .sort((a, b) => new Date(b.date) - new Date(a.date))
-                .slice(0, 50)
+              logRows
+                .slice(0, logN)
                 .map((r, i) =>
                   React.createElement(
                     "tr",
@@ -3342,30 +3379,22 @@ const AttendanceMod = ({
                           fontSize: 9,
                         },
                       },
-                      r.ip || "—",
+                      r.markedBy || r.leaveBy || (r.auto ? "the CRM" : llqaHm2m(r.checkIn) != null ? "their own sign-in" : "—"),
                     ),
                     React.createElement(
                       "td",
-                      {
-                        style: {
-                          padding: "7px 8px",
-                        },
-                      },
-                      r.approved
-                        ? React.createElement(Badge, {
-                            text: "\u2713",
-                            color: "success",
-                          })
-                        : React.createElement(Badge, {
-                            text: "Pending",
-                            color: "warn",
-                          }),
+                      { style: { padding: "7px 8px", color: c.textSec, fontSize: 10, minWidth: 180 } },
+                      (() => {
+                        const l = (r.fineLog || []).slice(-1)[0];
+                        return l ? llqaPkWhen(l.at) + " · " + (l.by || "") + ": " + llqaRs(l.from) + " → " + llqaRs(l.to) + (l.why ? ", " + l.why : "") : "—";
+                      })(),
                     ),
                   ),
                 ),
             ),
           ),
         ),
+        logRows.length > logN ? React.createElement("div", { style: { marginTop: 10 } }, llqaMini("Show " + Math.min(100, logRows.length - logN) + " more of " + logRows.length, () => setLogN(logN + 100), { key: "more", big: true })) : null,
       ),
     modal &&
       modal.type === "late" && // v72
@@ -3464,6 +3493,11 @@ const AttendanceMod = ({
             regForm.date,
             " \u2014 ",
             teachers.find((t) => t.id === regForm.teacherId)?.name,
+            (() => {
+              // v100: what the day says now
+              const h = (history[regForm.teacherId] || []).find((x) => x.date === regForm.date);
+              return ". Now: " + (!h ? "nothing marked" : (llqaIsLeaveDay(h) ? llqaLeaveDayText(h) : h.status) + (llqaHm2m(h.checkIn) != null ? ", signed in " + llqaHm12(h.checkIn) : "") + (Number(h.fine) > 0 ? ", " + llqaRs(h.fine) + " fine" : "")) + ".";
+            })(),
           ),
           React.createElement(Inp, {
             label: "New Status *",
@@ -3472,15 +3506,26 @@ const AttendanceMod = ({
               setRegForm({
                 ...regForm,
                 newStatus: v,
+                _err: "",
               }),
             options: ATT_STATUS,
           }),
+          regForm.newStatus === "On Leave" && // v100: paid or unpaid was not asked, and neither was kept
+            React.createElement(Inp, {
+              label: "Paid or unpaid",
+              value: regForm.pay || "paid",
+              onChange: (v) => setRegForm({ ...regForm, pay: v, _err: "" }),
+              options: [
+                { value: "paid", label: "Paid leave — nothing cut" },
+                { value: "unpaid", label: "Unpaid leave — the absent amount is cut" },
+              ],
+            }),
           regForm.newStatus === "Late" && // v72: late by the minute from this time
             React.createElement(Inp, {
               label: "Signed in at (Pakistan time)",
               type: "time",
               value: regForm.inTime || "",
-              onChange: (v) => setRegForm({ ...regForm, inTime: v }),
+              onChange: (v) => setRegForm({ ...regForm, inTime: v, _err: "" }),
             }),
           React.createElement(Inp, {
             label: "Reason for Change *",
@@ -3506,6 +3551,7 @@ const AttendanceMod = ({
             },
             "This change will be logged in the audit trail with admin credentials.",
           ),
+          regForm._err ? React.createElement("div", { role: "alert", style: { color: c.danger, fontSize: 12, marginBottom: 10 } }, regForm._err) : null, // v100
           React.createElement(
             "div",
             {
@@ -3527,41 +3573,19 @@ const AttendanceMod = ({
               Btn,
               {
                 onClick: () => {
-                  if (!regForm.newStatus || !regForm.reason) return;
-                  // v72: the fine is worked out again from the corrected day (Present / On Leave / Absent clear the
-                  // minutes; Late counts from the time given); the correction and its reason are kept in its history
-                  const set = fineSet();
-                  const st = regForm.newStatus;
+                  // v72: the fine is worked out again from the corrected day; the correction and its reason are kept in its history
+                  // v100: the shared rule (llqaCorrectDay): a day without a mark is saved too, leave and absence with their
+                  // day's pay, and what is missing is said
+                  const why = String(regForm.reason || "").trim();
+                  const bad = (text) => setRegForm({ ...regForm, _err: text });
+                  if (!regForm.newStatus) return bad("Choose the new status.");
+                  if (!why) return bad("Write the reason for the change.");
                   const t = teachers.find((x) => x.id === regForm.teacherId);
-                  setHistory((prev) => ({
-                    ...(prev || {}),
-                    [regForm.teacherId]: ((prev || {})[regForm.teacherId] || []).map((h) => {
-                      if (h.date !== regForm.date) return h;
-                      const off = llqaOffice(t, set, h.date);
-                      const o = { start: h.officeStart || off.start, end: h.officeEnd || off.end };
-                      const inHm = st === "Late" && llqaHm2m(regForm.inTime) != null ? regForm.inTime : h.checkIn;
-                      const clear = st === "Present" || st === "On Leave" || st === "Absent";
-                      return llqaWithFine(
-                        {
-                          ...h,
-                          status: st,
-                          checkIn: st === "Absent" || st === "On Leave" ? "—" : inHm,
-                          lateMin: st === "Late" ? llqaLateMin(o, inHm) : 0,
-                          earlyMin: clear ? 0 : Number(h.earlyMin) || 0,
-                          awayMin: clear ? 0 : Number(h.awayMin) || 0,
-                          officeStart: o.start,
-                          officeEnd: o.end,
-                          fineOverride: null,
-                          regularized: true,
-                          regReason: regForm.reason,
-                        },
-                        set,
-                        who,
-                        "corrected to " + st + " by " + who + ": " + regForm.reason,
-                      );
-                    }),
-                  }));
+                  const st = regForm.newStatus === "On Leave" ? regForm.pay || "paid" : regForm.newStatus;
+                  const e = llqaCorrectDay(t, regForm.date, st, regForm.inTime, why);
+                  if (e && e !== "cancel") return bad(e);
                   setModal(null);
+                  if (!e) llqaToast({ kind: "info", ttl: 6000, text: "✓ " + t.name + " · " + llqaDayMon(regForm.date) + ": " + (st === "paid" ? "paid leave" : st === "unpaid" ? "unpaid leave" : st) + "." });
                 },
                 icon: Check,
               },

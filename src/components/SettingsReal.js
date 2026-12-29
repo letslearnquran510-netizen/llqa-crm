@@ -320,7 +320,7 @@ const LLQABackupManual = () => {
   });
   const down = (h) => run(h.id, async () => {
     if (!(await llqaCodeFor("copy", "downloading a copy of the data"))) return; // v94
-    llqaSaveJson("LLQA-Copy-" + String(h.at).slice(0, 10) + ".json", await LLQABackup.load(h));
+    llqaSaveJson("LLQA-Copy-" + llqaAtDay(h.at) + ".json", await LLQABackup.load(h));
     return "✓ Downloaded. It holds families' phone numbers and pay: keep the file private.";
   });
   return React.createElement(

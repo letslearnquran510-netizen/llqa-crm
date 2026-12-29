@@ -194,6 +194,7 @@ const llqaProcReceive = (p0, got, opt) => {
   });
   if (!lines.some((l) => l.got > 0)) return { ok: false, why: "Nothing received — enter the quantities that came." };
   const stocked = [];
+  const turn = p.id + "-" + (p.log || []).length; // v100: (received again after an undo: another bill)
   ctx.setProcInventory((prev) => {
     let inv = (prev || []).slice();
     lines.forEach((l) => {
@@ -205,14 +206,21 @@ const llqaProcReceive = (p0, got, opt) => {
       let created = false;
       if (!it) {
         created = true;
-        it = { id: llqaUid("it"), name: l.item, sku: "", category: p.category || "Other", unit: l.unit || "pcs", onHand: 0, reorderPoint: 0, unitValue: 0, location: "", authorizedFor: "Anyone", custodyStatus: "In Store", issuedTo: "", receiverRole: "", issuedBy: "", issueDate: "", returnDate: "", condition: "New", notes: "Added when " + p.poNum + " was received" };
+        it = { id: "it-" + turn + "-" + l.id, name: l.item, sku: "", category: p.category || "Other", unit: l.unit || "pcs", onHand: 0, reorderPoint: 0, unitValue: 0, location: "", authorizedFor: "Anyone", custodyStatus: "In Store", issuedTo: "", receiverRole: "", issuedBy: "", issueDate: "", returnDate: "", condition: "New", notes: "Added when " + p.poNum + " was received" };
         inv = [...inv, it];
       }
-      const before = { onHand: llqaPN(it.onHand), unitValue: llqaPN(it.unitValue), restocks: llqaPN(it.restocks) };
+      // v100: the other computer's stock was here before its “Received”: it is counted once
+      const there = (it.moves || []).some((m) => m && m.turn === turn + "-" + l.id);
+      const before = there ? { onHand: llqaR2(llqaPN(it.onHand) - l.got), unitValue: llqaPN(it.unitValue), restocks: Math.max(0, llqaPN(it.restocks) - 1) } : { onHand: llqaPN(it.onHand), unitValue: llqaPN(it.unitValue), restocks: llqaPN(it.restocks) };
+      if (there) {
+        l.itemId = it.id;
+        stocked.push({ itemId: it.id, qty: l.got, cp, before, created });
+        return;
+      }
       const onHand = llqaR2(before.onHand + l.got);
       const unitValue = cp == null ? before.unitValue : llqaR2((Math.max(0, before.onHand) * before.unitValue + l.got * cp) / (Math.max(0, before.onHand) + l.got));
       const id = it.id;
-      inv = inv.map((x) => (x && x.id === id ? { ...x, onHand, unitValue, restocks: before.restocks + 1, vendor: x.vendor || p.vendor || "", updated: day, moves: llqaProcMoves(x, l.got, "received — " + p.poNum, at, by) } : x));
+      inv = inv.map((x) => (x && x.id === id ? { ...x, onHand, unitValue, restocks: before.restocks + 1, vendor: x.vendor || p.vendor || "", updated: day, moves: llqaProcMoves(x, l.got, "received — " + p.poNum, at, by).map((m, i, all) => (i === all.length - 1 ? { ...m, turn: turn + "-" + l.id } : m)) } : x));
       l.itemId = id;
       stocked.push({ itemId: id, qty: l.got, cp, before, created });
     });
@@ -223,6 +231,7 @@ const llqaProcReceive = (p0, got, opt) => {
   if (amount > 0 && typeof ctx.setApLiabilities === "function") {
     const vd = llqaApVendor(p.vendor) || {};
     bill = llqaApSave({
+      id: "ap-" + turn, // v100: one order, one bill (and one new item): two people who received it in the same seconds made two
       vendor: p.vendor || "Supplier",
       category: llqaProcApCat(p.category),
       amount,
@@ -244,7 +253,7 @@ const llqaProcReceive = (p0, got, opt) => {
     const root = p.restRoot || p.poNum;
     const n = 2 + (ctx.procPurchases || []).filter((x) => x && x.restRoot === root).length;
     rest = {
-      id: llqaUid("po"),
+      id: "po-" + turn,
       poNum: root + "-" + n,
       restRoot: root,
       restOf: p.id,
@@ -477,7 +486,7 @@ const llqaProcPrint = (p) => {
 };
 // days from order to delivery, on average (a supplier's received orders)
 const llqaProcLead = (pos, vendor) => {
-  const xs = (pos || []).filter((p) => p && p.status === "Received" && llqaProcNorm(p.vendor) === llqaProcNorm(vendor) && llqaIsDay(p.receivedDate)).map((p) => llqaDays(String(p.orderedAt || "").slice(0, 10) || p.date, p.receivedDate)).filter((d) => d != null && d >= 0);
+  const xs = (pos || []).filter((p) => p && p.status === "Received" && llqaProcNorm(p.vendor) === llqaProcNorm(vendor) && llqaIsDay(p.receivedDate)).map((p) => llqaDays(llqaAtDay(p.orderedAt) || p.date, p.receivedDate)).filter((d) => d != null && d >= 0);
   return xs.length ? Math.round((xs.reduce((a, b) => a + b, 0) / xs.length) * 10) / 10 : null;
 };
 
@@ -1045,6 +1054,9 @@ const ProcurementMod = ({ procInventory, setProcInventory, procPurchases, setPro
         errLine,
       ],
       foot("📦 Receive", () => {
+        // v100: a box left empty was taken as “all of it came”: stock and bill for things that never arrived
+        const none = ls.find((l) => String(form.got[l.id] == null ? "" : form.got[l.id]).trim() === "");
+        if (none) return setErr("How many of “" + (none.item || "the item") + "” came? Write 0 when none came.");
         const r = run(() => llqaProcReceive(p, form.got, { date: form.date, paidNow: form.paidNow, method: form.method, keepRest: form.keepRest }));
         if (r && r.ok)
           llqaToast({
@@ -1086,6 +1098,10 @@ const ProcurementMod = ({ procInventory, setProcInventory, procPurchases, setPro
       const g = llqaFormNow(f, cur); // v93: stock taken out on another computer meanwhile stays taken out
       if (!String(g.name || "").trim()) return setErr("Give the item a name.");
       const isNew = !cur;
+      const below = [["onHand", "On hand"], ["reorderPoint", "Reorder at"], ["reorderQty", "Reorder quantity"], ["unitValue", "Unit value"]].find(([k]) => llqaPN(g[k]) < 0); // v100
+      if (below) return setErr("“" + below[1] + "” can't be below 0.");
+      const same = inv.find((x) => x && (!cur || x.id !== cur.id) && llqaProcNorm(x.name) === llqaProcNorm(g.name)); // v100: the same thing was in the list twice, each with its own count
+      if (same && (!cur || llqaProcNorm(cur.name) !== llqaProcNorm(g.name))) return setErr("“" + same.name + "” is in the list already (" + llqaPN(same.onHand) + " " + (same.unit || "pcs") + " on hand). Open it to change its count.");
       const rec = { ...g, name: String(g.name).trim(), onHand: llqaPN(g.onHand), reorderPoint: llqaPN(g.reorderPoint), reorderQty: llqaPN(g.reorderQty), unitValue: llqaPN(g.unitValue), updated: today };
       if (cur && llqaPN(cur.onHand) !== rec.onHand) rec.moves = llqaProcMoves(cur, llqaR2(rec.onHand - llqaPN(cur.onHand)), "count corrected from " + llqaPN(cur.onHand) + " to " + rec.onHand);
       if (isNew) setProcInventory((prev) => [...(prev || []), { ...rec, id: llqaUid("it"), moves: rec.onHand ? llqaProcMoves({}, rec.onHand, "first count") : [] }]);
@@ -1119,7 +1135,7 @@ const ProcurementMod = ({ procInventory, setProcInventory, procPurchases, setPro
           React.createElement(Inp, { key: "rd", label: "Return date", type: "date", value: f.returnDate || "", onChange: (v) => setForm({ ...f, returnDate: v }) }),
         ]),
         React.createElement(Inp, { key: "no", label: "Notes", value: f.notes || "", onChange: (v) => setForm({ ...f, notes: v }) }),
-        moves.length ? llqaSmall("Stock moves: " + moves.map((m) => (llqaDateLabel(String(m.at || "").slice(0, 10)) || "") + " " + (m.qty > 0 ? "+" : "") + m.qty + " " + m.what + (m.by ? " (" + m.by + ")" : "")).join(" · "), null, "mv") : null,
+        moves.length ? llqaSmall("Stock moves: " + moves.map((m) => (llqaDateLabel(llqaAtDay(m.at)) || "") + " " + (m.qty > 0 ? "+" : "") + m.qty + " " + m.what + (m.by ? " (" + m.by + ")" : "")).join(" · "), null, "mv") : null,
         errLine,
       ],
       foot("✓ Save", save),
@@ -1179,7 +1195,7 @@ const ProcurementMod = ({ procInventory, setProcInventory, procPurchases, setPro
             ]),
         back ? check("r", form.repair, (v) => setForm({ ...form, repair: v, lost: false }), "Needs repair") : null,
         back ? check("l", form.lost, (v) => setForm({ ...form, lost: v, repair: false }), "Lost (not returned)") : null,
-        it && Array.isArray(it.custodyLog) && it.custodyLog.length ? llqaSmall("Before: " + it.custodyLog.slice(-3).map((x) => (llqaDateLabel(String(x.at || "").slice(0, 10)) || "") + " " + x.what).join(" · "), null, "h") : null,
+        it && Array.isArray(it.custodyLog) && it.custodyLog.length ? llqaSmall("Before: " + it.custodyLog.slice(-3).map((x) => (llqaDateLabel(llqaAtDay(x.at)) || "") + " " + x.what).join(" · "), null, "h") : null,
         errLine,
       ],
       foot(back ? "✓ Save" : "✓ Hand out", save),
@@ -1190,6 +1206,7 @@ const ProcurementMod = ({ procInventory, setProcInventory, procPurchases, setPro
     const save = () => {
       const name = String(f.name || "").trim();
       if (!name) return setErr("Give the supplier's name.");
+      if (!f.was && llqaApVendor(name)) return setErr("“" + name + "” is in the list already. Open it to change its details."); // v100: “Add supplier” with a name that is there wrote over its bank and account
       const info = { contact: String(f.contact || "").trim(), phone: String(f.phone || "").trim(), email: String(f.email || "").trim(), address: String(f.address || "").trim(), category: f.category || "", terms: Math.max(0, Math.round(llqaPN(f.terms))), bank: String(f.bank || "").trim(), title: String(f.title || "").trim(), account: String(f.account || "").trim(), notes: String(f.notes || "").trim() };
       if (!llqaApSetVendor(name, info)) return setErr("Supplier details can't be saved from here.");
       close();

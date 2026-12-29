@@ -233,7 +233,15 @@ const SalesMod = ({
       if (s && by && by !== llqaClean(s.referredBy)) llqaStuPatch(s, { referredBy: by }); // v93: their record says the same
       setSalesReferrals((prev) => (prev || []).map((r) => (r.id === g.id ? { ...r, ...g, ...(s ? { studentName: s.name } : {}) } : r)));
     } else {
-      setSalesReferrals((prev) => [...(prev || []), { ...refForm, id: llqaNewNum() }]);
+      const rec = { ...refForm, studentName: llqaClean(refForm.studentName), referredBy: llqaClean(refForm.referredBy), contact: llqaClean(refForm.contact), id: llqaNewNum() };
+      const add = () => {
+        setSalesReferrals((prev) => [...(prev || []), rec]);
+        setModal(null);
+      };
+      // v100: the same child referred twice (two rewards for one)
+      const k = llqaNameKey, same = refs.find((x) => x && k(x.studentName) === k(rec.studentName) && x.status !== "Declined" && (k(x.referredBy) === k(rec.referredBy) || (rec.contact && k(x.contact) === k(rec.contact))));
+      if (!same) return add();
+      return llqaConfirm("“" + same.studentName + "” is already in the referrals" + (same.referredBy ? " (referred by " + same.referredBy + (llqaIsDay(same.date) ? ", " + llqaDateLabel(same.date) : "") + ")" : "") + ". Add a second one?", add, { yes: "Add it", title: "Already in the referrals" });
     }
     setModal(null);
   };

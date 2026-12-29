@@ -1,5 +1,6 @@
 function App() {
   const [user, setUser] = useState(null);
+  useLLQADay(); // v100: every page is drawn again when the day changes in Pakistan (one left open kept “today at 7 PM” of the day before)
   // v81: a sign-in, a sign-out, and a teacher's or a family's view draw the App again
   const [, llqaAuthVer] = useState(0);
   React.useEffect(() => {
@@ -359,7 +360,11 @@ function App() {
         const set = (LLQAApp.ctx && LLQAApp.ctx.appSettings) || appSettings;
         const t = ((LLQAApp.ctx && LLQAApp.ctx.teachers) || teachers || []).find((x) => String(x.id) === uid);
         const nowMs = llqaNowMs();
-        const od = llqaOfficeDayAt(t, set, nowMs).od;
+        // v100: signed in: the day they are signed in on, whatever the hours are now (a shift or the office times changed while they
+        // were at work put these notes on another day, and the day at work ended as "left early", with a fine)
+        const mine = llqaAttReady() ? llqaAttView()[uid] || [] : [], r = mine[llqaOpenRecIdx(mine, llqaPkDate(nowMs))];
+        const rEnd = r && r.officeStart && r.officeEnd ? llqaPkMs(r.date, r.officeStart) + llqaShiftLen({ start: r.officeStart, end: r.officeEnd }) * 60000 : 0;
+        const od = rEnd && nowMs < rEnd + LLQA_WIN * 60000 ? { date: r.date, endMs: rEnd } : llqaOfficeDayAt(t, set, nowMs).od;
         if (!od) return;
         llqaPresenceBeat(uid, od.date, nowMs, llqaFineRules(set).silenceMin);
         if (nowMs >= od.endMs || !llqaAttReady()) return;
@@ -477,7 +482,7 @@ function App() {
           const t = isT ? (teachers || []).find((x) => String(x.id) === uid) : lead;
           const set = appSettings;
           const nowMs = llqaNowMs();
-          const at = isT ? llqaOfficeDayAt(t, set, nowMs) : null; // v91: each day's own hours (Weekend shift on a Saturday)
+          const at = isT ? llqaOfficeDayAt(t, set, nowMs, true) : null; // v91: each day's own hours (Weekend shift on a Saturday)
           const off = at ? at.o : llqaOffice(t, set);
           const od = isT ? at.od : { date: llqaPkDate(nowMs), after: 0, len: 0, endMs: nowMs };
           const onLeave =
@@ -485,11 +490,11 @@ function App() {
             (leaves || []).find(
               (lv) => isT && String(lv.teacherId) === uid && lv.status === "approved" && lv.from <= od.date && lv.to >= od.date,
             );
-          if (od && !onLeave) {
+          if (od && !onLeave && !(at && at.chg && od.after >= od.len)) { // v100: moved to another shift today, and the hours are over: nothing is marked
             const timeIn = llqaPkHm(nowMs);
             const rules = llqaFineRules(set);
             const wd = isT ? llqaWorkDay(t, od.date, set) : { ok: true };
-            const lateMin = isT && wd.ok && od.after > 0 ? Math.min(od.after, od.len) : 0;
+            const lateMin = isT && wd.ok && od.after > 0 ? Math.max(0, Math.min(od.after, od.len) - (at.free || 0)) : 0;
             const status = lateMin > rules.grace ? "Late" : "Present";
             const missed = isT && wd.ok && rules.autoAbsent && od.date >= LLQA_ABS_FROM && od.after >= od.len; // v76: signed in after the exit time — absent (unpaid)
             if (!(autoAttendance || []).some((a) => String(a.userId) === uid && a.date === od.date))
@@ -536,6 +541,8 @@ function App() {
                   // marked by hand earlier today: from now the CRM follows them too (the hand-marked times stay)
                   if (h.device === "Admin Panel" && (h.status === "Present" || h.status === "Late") && !h.via && !llqaIsOpen(h) && llqaHm2m(h.checkOut) == null && llqaNowMs() < od.endMs)
                     return { ...prev, [uid]: list.map((x, j) => (j === i ? { ...x, checkIn: llqaHm2m(x.checkIn) != null ? x.checkIn : timeIn, checkOut: "?", via: "portal", portalIn: timeIn } : x)) };
+                  // v100: marked absent (or on leave) by the office before they came: the mark stays, and that they came is shown
+                  if (llqaIsLeaveDay(h) && !h.auto && !h.lateIn && llqaNowMs() < od.endMs) return { ...prev, [uid]: list.map((x, j) => (j === i ? { ...x, lateIn: timeIn } : x)) };
                   return prev;
                 }),
               );
@@ -554,6 +561,11 @@ function App() {
       const set = (LLQAApp.ctx && LLQAApp.ctx.appSettings) || appSettings;
       const t = (teachers || []).find((x) => String(x.id) === uid);
       const nowMs = llqaNowMs();
+      try {
+        // v100: here until this minute: back in a while, the time away is counted from now, not from the last note before
+        const own = llqaAttView()[uid] || [], open = own[llqaOpenRecIdx(own, llqaPkDate(nowMs))];
+        if (open) llqaPresenceBeat(uid, open.date, nowMs, llqaFineRules(set).silenceMin);
+      } catch (e) {}
       llqaAttWrite((prev) => {
         const list = prev[uid] || [];
         const i = llqaOpenRecIdx(list, llqaPkDate(nowMs));

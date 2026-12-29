@@ -65,6 +65,14 @@ const QCMod = ({ teachers, qcViolations, setQcViolations }) => {
     if (modal.type === "edit" && !cur) return alert(LLQA_GONE_TEXT);
     const now = llqaFormNow(form, cur); // v93: "Resolved" on another computer meanwhile stays
     const rec = { ...now, fine: num(now.fine) };
+    // v100: without a day, or on a day of a month already paid, the fine was in nobody's pay, and nothing said so
+    if (!llqaIsDay(rec.date)) return alert("Choose the day of the violation.");
+    const who = (teachers || []).find((t) => t && (rec.teacherId != null && rec.teacherId !== "" ? String(t.id) === String(rec.teacherId) : t.name === rec.teacher));
+    const counts = (v) => (v && v.status !== "Waived" && v.collect !== "cash" ? num(v.fine) : 0);
+    const had = cur && String(cur.date).slice(0, 7) === String(rec.date).slice(0, 7) && cur.teacher === rec.teacher ? counts(cur) : 0;
+    const paid = who && llqaPayLock(who.id, rec.date) === "paid" ? llqaYmName(rec.date) + " is already paid for " + who.name : "";
+    if (paid && counts(rec) > had) return alert(paid + ", so this fine would never be cut. Choose a day of a month not paid yet, and write the real day in the notes.");
+    if (paid && had > 0 && rec.status === "Waived") llqaToast({ kind: "info", key: "qc-paid", ttl: 12000, text: paid + ": this fine of " + llqaRs(had) + " was cut then. To give it back, add a bonus to the next pay in Payroll." });
     if (cur) setQcViolations((prev) => (prev || []).map((v) => (v.id === rec.id ? { ...v, ...rec } : v)));
     else setQcViolations((prev) => [...(prev || []), { ...rec, id: llqaNewNum() }]);
     setModal(null);
@@ -82,10 +90,14 @@ const QCMod = ({ teachers, qcViolations, setQcViolations }) => {
     (v) => v.status === "Open" || v.status === "Under Review",
   );
   const finesIssued = viols.reduce((a, v) => a + num(v.fine), 0);
-  const finesCollected = viols
-    .filter((v) => v.status === "Resolved")
-    .reduce((a, v) => a + num(v.fine), 0);
-  const finesPending = openCases.reduce((a, v) => a + num(v.fine), 0);
+  // v100: a fine is collected once the salary of its month is paid, or when it was paid in cash (every “resolved” one was counted)
+  const cut = (v) => {
+    if (v.collect === "cash") return true;
+    const t = (teachers || []).find((x) => x && (v.teacherId != null && v.teacherId !== "" ? String(x.id) === String(v.teacherId) : x.name === v.teacher));
+    return !!t && llqaPayLock(t.id, v.date) === "paid";
+  };
+  const finesCollected = viols.filter((v) => v.status !== "Waived" && cut(v)).reduce((a, v) => a + num(v.fine), 0);
+  const finesPending = viols.filter((v) => v.status !== "Waived" && !cut(v)).reduce((a, v) => a + num(v.fine), 0);
   const finesWaived = viols
     .filter((v) => v.status === "Waived")
     .reduce((a, v) => a + num(v.fine), 0);
@@ -271,7 +283,7 @@ const QCMod = ({ teachers, qcViolations, setQcViolations }) => {
       '"';
     let cols, rows, name;
     if (tab === "byteacher") {
-      cols = ["Teacher", "Violations", "Open", "Total Fines Rs", "Pending Rs"];
+      cols = ["Teacher", "Violations", "Open", "Total Fines Rs", "Still to be cut Rs"];
       const g = {};
       viols.forEach((v) => {
         const k = v.teacher || "\u2014";
@@ -285,8 +297,8 @@ const QCMod = ({ teachers, qcViolations, setQcViolations }) => {
         g[k].n++;
         if (v.status === "Open" || v.status === "Under Review") {
           g[k].open++;
-          g[k].pend += num(v.fine);
         }
+        if (v.status !== "Waived" && !cut(v)) g[k].pend += num(v.fine); // v100: not cut from a salary yet
         g[k].fine += num(v.fine);
       });
       rows = Object.keys(g).map((k) => [
@@ -399,7 +411,7 @@ const QCMod = ({ teachers, qcViolations, setQcViolations }) => {
         h: "Fine",
         render: (v) =>
           num(v.fine) > 0
-            ? rs(v.fine)
+            ? React.createElement(React.Fragment, null, rs(v.fine), v.collect === "cash" && v.status !== "Waived" ? llqaSmall("paid in cash", null, "cash") : null) // v100
             : React.createElement(
                 "span",
                 {
@@ -545,7 +557,7 @@ const QCMod = ({ teachers, qcViolations, setQcViolations }) => {
         }),
         React.createElement(SC, {
           icon: Clock,
-          label: "Pending Fines",
+          label: "Fines still to be cut",
           value: "Rs " + fmt(finesPending),
           color: c.warn,
         }),
@@ -627,8 +639,8 @@ const QCMod = ({ teachers, qcViolations, setQcViolations }) => {
       g[k].fine += num(v.fine);
       if (v.status === "Open" || v.status === "Under Review") {
         g[k].open++;
-        g[k].pend += num(v.fine);
       }
+      if (v.status !== "Waived" && !cut(v)) g[k].pend += num(v.fine); // v100
       g[k].maxSev = Math.max(g[k].maxSev, sevRank[v.severity] || 0);
     });
     const rows = Object.values(g)
@@ -706,7 +718,7 @@ const QCMod = ({ teachers, qcViolations, setQcViolations }) => {
             render: (x) => rs(x.fine),
           },
           {
-            h: "Pending",
+            h: "Still to be cut",
             render: (x) =>
               React.createElement(
                 "span",
@@ -751,13 +763,14 @@ const QCMod = ({ teachers, qcViolations, setQcViolations }) => {
         }),
         React.createElement(SC, {
           icon: CheckCircle,
-          label: "Collected (resolved)",
+          label: "Collected",
+          sub: "from paid salaries, or in cash",
           value: "Rs " + fmt(finesCollected),
           color: c.success,
         }),
         React.createElement(SC, {
           icon: Clock,
-          label: "Pending",
+          label: "Still to be cut",
           value: "Rs " + fmt(finesPending),
           color: c.warn,
         }),
@@ -1290,7 +1303,7 @@ const QCMod = ({ teachers, qcViolations, setQcViolations }) => {
             {
               style: {
                 display: "grid",
-                gridTemplateColumns: "1fr 1fr",
+                gridTemplateColumns: "minmax(0,1fr) minmax(0,1fr)", // v100: on a phone the right column stood outside the window
                 gap: "0 14px",
               },
             },
@@ -1303,6 +1316,7 @@ const QCMod = ({ teachers, qcViolations, setQcViolations }) => {
                   vtype: v,
                 }),
               options: VTYPES,
+              selectStyle: { minWidth: 0 },
             }),
             React.createElement(Inp, {
               label: "Severity",
@@ -1313,6 +1327,7 @@ const QCMod = ({ teachers, qcViolations, setQcViolations }) => {
                   severity: v,
                 }),
               options: SEVERITY,
+              selectStyle: { minWidth: 0 },
             }),
             React.createElement(Inp, {
               label: "Date",
@@ -1335,6 +1350,16 @@ const QCMod = ({ teachers, qcViolations, setQcViolations }) => {
               type: "number",
               placeholder: "0",
             }),
+            // v100: a fine is cut from that month's pay, also when its case is resolved; one paid by hand is not cut again
+            num(form.fine) > 0 && form.status !== "Waived"
+              ? React.createElement(Inp, {
+                  label: "The fine is",
+                  value: form.collect || "",
+                  onChange: (v) => setForm({ ...form, collect: v }),
+                  options: [{ value: "", label: "Cut from the pay of that month" }, { value: "cash", label: "Paid in cash already, not cut" }],
+                  selectStyle: { minWidth: 0 },
+                })
+              : null,
             React.createElement(Inp, {
               label: "QC Officer",
               value: form.officer || "",
@@ -1354,6 +1379,7 @@ const QCMod = ({ teachers, qcViolations, setQcViolations }) => {
                   status: v,
                 }),
               options: STATUSES,
+              selectStyle: { minWidth: 0 },
             }),
           ),
           React.createElement(Inp, {

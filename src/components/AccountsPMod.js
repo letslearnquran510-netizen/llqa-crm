@@ -10,14 +10,14 @@ const AccountsPMod = ({ apLiabilities, appSettings }) => {
   const [showGone, setShowGone] = useState(false);
   const R = llqaRates(appSettings);
   const typed = (apLiabilities || []).filter(Boolean);
-  const payroll = llqaApPayroll(today);
+  const payroll = [...llqaApPayroll(today), ...llqaApAdvances()]; // v100: the advances too
   const allBills = [...typed, ...payroll];
   const ql = q.trim().toLowerCase();
   const hit = (...v) => !ql || v.some((x) => String(x == null ? "" : x).toLowerCase().includes(ql));
   const pk = (l, n) => llqaToPKR(n, l.currency || "PKR", R).pkr;
   const sumOf = (list, pick) => llqaSumPKR(list, R, (l) => ({ amount: pick(l), currency: l.currency, fallback: "PKR" }));
   const owedS = sumOf(allBills, llqaApLeft);
-  const paidS = sumOf(allBills, llqaApPaid);
+  const paidS = { ...sumOf(allBills, llqaApPaid), pkr: allBills.reduce((a, l) => a + llqaApPaidPKR(l, R), 0) }; // v100: each at its own rate
   const late = allBills.filter((l) => llqaApState(l, today) === "overdue");
   const days = (d) => (llqaIsDay(d) ? llqaDays(today, d) : null);
   const can = llqaCanManage();
@@ -45,7 +45,7 @@ const AccountsPMod = ({ apLiabilities, appSettings }) => {
   };
   const acts = (l) =>
     l.payroll
-      ? llqaMini("Open Payroll", () => (typeof llqaPayOpen === "function" ? llqaPayOpen(l.ym) : llqaGo("payroll")), { key: "pr", title: "Payroll approves and pays salaries" })
+      ? llqaMini("Open Payroll", () => (l.advance ? llqaGo("payroll", "advances") : typeof llqaPayOpen === "function" ? llqaPayOpen(l.ym) : llqaGo("payroll")), { key: "pr", title: l.advance ? "Payroll takes it back from the pay" : "Payroll approves and pays salaries" })
       : React.createElement(
           "div",
           { style: { display: "flex", gap: 4, flexWrap: "wrap" } },
@@ -133,8 +133,8 @@ const AccountsPMod = ({ apLiabilities, appSettings }) => {
       if (!g[k]) g[k] = { name: k, n: 0, total: 0, paid: 0, left: 0, last: "", cats: new Set(), payroll: !!l.payroll };
       const x = g[k];
       x.n++;
-      x.total += pk(l, l.amount);
-      x.paid += pk(l, llqaApPaid(l));
+      x.total += llqaApCostPKR(l, R);
+      x.paid += llqaApPaidPKR(l, R);
       x.left += pk(l, llqaApLeft(l));
       (l.pays || []).forEach((p) => p && String(p.date) > x.last && (x.last = String(p.date)));
       x.cats.add(l.category || "Other");
@@ -170,10 +170,10 @@ const AccountsPMod = ({ apLiabilities, appSettings }) => {
       const k = l.category || "Other";
       if (!g[k]) g[k] = { k, n: 0, total: 0, paid: 0, left: 0, month: 0 };
       g[k].n++;
-      g[k].total += pk(l, l.amount);
-      g[k].paid += pk(l, llqaApPaid(l));
+      g[k].total += llqaApCostPKR(l, R);
+      g[k].paid += llqaApPaidPKR(l, R);
       g[k].left += pk(l, llqaApLeft(l));
-      if (String(l.dueDate || "").slice(0, 7) === ym) g[k].month += pk(l, l.amount);
+      if (String(l.dueDate || "").slice(0, 7) === ym) g[k].month += llqaApCostPKR(l, R);
     });
     Object.keys(budgets).forEach((k) => g[k] || (g[k] = { k, n: 0, total: 0, paid: 0, left: 0, month: 0 }));
     const rows = Object.values(g).sort((a, b) => b.total - a.total);

@@ -59,13 +59,35 @@ const StudentsMod = ({
     });
   // v73: the one log window (day, class, page reached, lesson …)
   const oP = (s) => llqaOpen("log", { studentId: s.id, studentName: s.name, date: todayPK(), source: "students" });
-  const oL = (s) => {
+  // v100: leave that is planned: seen, its days changed, or cancelled (once saved it could not be found on any page, and the
+  // classes were off on those days although the family had stayed at home). at: -1 the first one, 0, 1 … the ones after it
+  const plan = sts
+    .filter((s) => s && s.status !== "quit")
+    .flatMap((s) => {
+      const a = llqaLvSpan(s);
+      return [...(a && a.planned ? [{ s, at: -1, from: a.from, to: a.to, type: a.type, reason: s.lvReason || "" }] : []), ...llqaLvMoreOf(s).map((m, i) => ({ s, at: i, from: m.from, to: m.to || "", type: m.type, reason: m.reason || "" }))].filter((x) => (x.to || LLQA_LV_OPEN) >= llqaFamToday(s));
+    })
+    .sort((a, b) => a.from.localeCompare(b.from));
+  const cancelLv = (x) => {
+    const hits = (y) => [...(y.lvPlanned && y.status !== "leave" && y.lvFrom === x.from && (y.lvTo || "") === x.to ? [-1] : []), ...llqaLvMoreOf(y).map((m, i) => (m.from === x.from && (m.to || "") === x.to ? i : null)).filter((i) => i != null)];
+    const all = [x.s, ...LLQABooking.childOther(x.s).filter((y) => hits(y).length)]; // the child's other course went away with it
+    llqaConfirm("Cancel the leave of " + x.s.name + (all.length > 1 ? " (" + llqaAnd(all.map(llqaCourseOf)) + ")" : "") + ", " + llqaRangeLabel(x.from, x.to) + (x.to ? "" : " on") + "? Their classes run on those days as usual.", () => {
+      all.forEach((y0) => {
+        const y = llqaFindStudent(y0.id) || y0, at = hits(y);
+        if (at.length) llqaStuPatch(y, at[0] === -1 ? { lvPlanned: false, lvType: "", lvFrom: "", lvTo: "", lvReason: "" } : { lvMore: llqaLvMoreOf(y).filter((m, i) => i !== at[0]) });
+      });
+      llqaToast({ kind: "info", ttl: 7000, text: "✓ " + x.s.name + "'s leave is cancelled. Their classes run as usual." });
+    }, { yes: "Cancel the leave", title: "Planned leave", danger: true });
+  };
+  // a new leave, or (x) one to change: {at, from, to, type, reason}
+  const oL = (s, x) => {
     setPf({
       id: s.id,
-      lvType: "",
-      lvFrom: llqaFamToday(s), // v99: today where the family lives
-      lvTo: "",
-      lvReason: "",
+      lvType: x ? x.type : "",
+      lvFrom: x && x.from ? x.from : llqaFamToday(s), // v99: today where the family lives
+      lvTo: x ? x.to : "",
+      lvReason: x ? x.reason : "",
+      _was: x ? { at: x.at, from: x.from, to: x.to } : null,
     });
     setModal({
       type: "applyLv",
@@ -79,21 +101,17 @@ const StudentsMod = ({
     const bad = !pf.lvType || !pf.lvFrom ? "Choose the leave type and the first day." : !llqaIsDay(pf.lvFrom) || (pf.lvTo && !llqaIsDay(pf.lvTo)) ? "Check the dates." : pf.lvTo && pf.lvTo < pf.lvFrom ? "The last day is before the first day." : "";
     if (bad) return alert(bad);
     const later = pf.lvFrom > llqaFamToday(modal.data); // v99
-    llqaLeaveOther(modal.data, { ...(later ? {} : { status: "leave" }), lvPlanned: later, lvType: pf.lvType, lvFrom: pf.lvFrom, lvTo: pf.lvTo, lvReason: pf.lvReason }); // v93: the child's other course
-    setSts(
-      sts.map((s) =>
+    const lv = { from: pf.lvFrom, to: pf.lvTo, type: pf.lvType, reason: pf.lvReason }, was = pf._was || null;
+    llqaLeaveOther(modal.data, { ...(later ? {} : { status: "leave" }), lvPlanned: later, lvType: pf.lvType, lvFrom: pf.lvFrom, lvTo: pf.lvTo, lvReason: pf.lvReason }, was); // v93: the child's other course
+    setSts((prev) =>
+      (prev || []).map((s) =>
         s.id === modal.data.id
           ? {
               ...s,
-              ...(later ? {} : { status: "leave" }),
-              lvPlanned: later,
-              lvType: pf.lvType,
-              lvFrom: pf.lvFrom,
-              lvTo: pf.lvTo,
-              lvReason: pf.lvReason,
+              ...llqaLvPut(s, lv, was ? llqaLvAt(s, was.from) : undefined), // v100: next to the leave they have, or in place of the one that is changed
               fu1: "",
               fu2: "",
-              notes: (s.notes ? s.notes + " | " : "") + pf.lvType,
+              notes: was ? s.notes || "" : (s.notes ? s.notes + " | " : "") + pf.lvType,
             }
           : s,
       ),
@@ -104,10 +122,11 @@ const StudentsMod = ({
   const resume = (id) => {
     const s = sts.find((x) => x.id === id);
     if (s && s.status === "quit") {
+      const fee = llqaBackPlan(s, todayPK()).owed ? "" : llqaBackText(s); // v100: (what they owe has its own notice)
       llqaWinbackReturn(s);
       setTimeout(() => {
         const t = llqaStudentBack(id);
-        llqaToast({ kind: "info", key: "back-" + id, ttl: 15000, text: "✓ " + s.name + " is active again. " + t, actions: [{ label: "Change classes", run: () => llqaOpen("reschedule", { studentId: id }) }] });
+        llqaToast({ kind: "info", key: "back-" + id, ttl: 15000, text: ("✓ " + s.name + " is active again. " + t + " " + fee).trim(), actions: [{ label: "Change classes", run: () => llqaOpen("reschedule", { studentId: id }) }] });
       }, 300);
       return;
     }
@@ -1054,6 +1073,26 @@ const StudentsMod = ({
             color: c.success,
           }),
         ),
+        plan.length > 0 &&
+          React.createElement(
+            "div",
+            { style: { marginBottom: 14 } },
+            React.createElement("h4", { style: { color: c.text, fontSize: 13, margin: "0 0 10px", fontWeight: 600 } }, "Planned leave (", plan.length, ")"),
+            React.createElement(
+              "div",
+              { style: { display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(min(320px,100%),1fr))", gap: 10 } },
+              plan.map((x) => ({ x, s: x.s })).map(({ x, s }) =>
+                React.createElement(
+                  "div",
+                  { key: s.id + "|" + x.at, style: { background: c.bgCard, border: "1px solid " + llqaAlpha(c.accent, "44"), borderRadius: 8, padding: "12px 14px" } },
+                  React.createElement("div", { style: { display: "flex", justifyContent: "space-between", gap: 8, marginBottom: 6 } }, React.createElement("span", { style: { color: c.text, fontWeight: 600, fontSize: 12 } }, s.name), React.createElement(Badge, { text: x.type || "Leave", color: "accent" })),
+                  React.createElement("div", { style: { fontSize: 11, color: c.text, marginBottom: 3 } }, llqaRangeLabel(x.from, x.to) + (x.to ? "" : " on, no last day"), React.createElement("span", { style: { color: c.textSec } }, " (their days)")),
+                  React.createElement("div", { style: { fontSize: 10, color: c.textSec, marginBottom: 6 } }, llqaTeacherText(s, "") + " · " + llqaCourseOf(s) + (x.reason ? " · " + x.reason : "")),
+                  office ? React.createElement("div", { style: { display: "flex", gap: 6 } }, llqaMini("Change the days", () => oL(s, x), { key: "c", tone: "accent" }), llqaMini("Cancel the leave", () => cancelLv(x), { key: "x", tone: "danger" })) : null,
+                ),
+              ),
+            ),
+          ),
         onLv.length > 0 &&
           React.createElement(
             "div",
@@ -1216,6 +1255,7 @@ const StudentsMod = ({
                         marginTop: 4,
                       },
                     },
+                    office && !s.feeHold && s.lvType !== "Fee hold" ? llqaMini("Change the days", () => oL(s, { at: -1, from: s.lvFrom || "", to: s.lvTo || "", type: s.lvType || "", reason: s.lvReason || "" }), { key: "ch", title: "Another first or last day" }) : null, // v100
                     (office ? React.createElement(
                       "button",
                       {
@@ -1517,7 +1557,7 @@ const StudentsMod = ({
                   margin: 0,
                 },
               },
-              "Apply Leave \u2014 ",
+              pf._was ? "Change the leave \u2014 " : "Apply Leave \u2014 ",
               modal.data.name,
             ),
             React.createElement(

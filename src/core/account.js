@@ -219,7 +219,7 @@ const LLQAGuard = (() => {
   // while signed in: this sign-in ended from another computer ("Sign out", "Sign out everywhere", switched off)
   const watch = async (uid, acct) => {
     stop();
-    if (!acct || acct.role !== "superadmin" || !fb.db) return;
+    if (!acct || !fb.db) return;
     let at = 0;
     try {
       at = Number(llqaClaims(await tok()).auth_time);
@@ -231,6 +231,38 @@ const LLQAGuard = (() => {
       } catch (e) {}
       llqaSignOutAll();
     };
+    // v100: teachers, families, team leads and staff too: switched off, or given a new PIN, the page they had open stayed
+    // there with everything on it
+    if (acct.role !== "superadmin") {
+      if (llqaRunnerTab) return;
+      const mine = llqaIsPinRole(acct.role) ? "PIN" : "password", changed = "Your " + mine + " was changed by the office. Sign in with the new one.";
+      let seen = false;
+      try {
+        off.push(
+          fb.db.collection("accounts").doc(uid).onSnapshot(LLQA_META, (s) => {
+            if (s.metadata.fromCache) return;
+            if (!s.exists) return seen ? end(changed) : undefined;
+            seen = true;
+            const a = s.data() || {};
+            if (a.active === false) return end("This sign-in is switched off. Ask the office.");
+            if (at && Number(a.outAt || 0) > at) end(changed);
+          }, () => {}),
+        );
+      } catch (e) {}
+      // a new PIN made by a team lead or a staff role: Google ends the old sign-in; it is asked now and then
+      const ask = async () => {
+        const u = fb.auth && fb.auth.currentUser;
+        if (!u || u.uid !== uid) return;
+        try {
+          await u.reload();
+        } catch (e) {
+          if (/user-token-expired|invalid-user-token|user-disabled|user-not-found/.test(String((e && e.code) || ""))) end(changed);
+        }
+      };
+      const id = setInterval(ask, 300000);
+      off.push(() => clearInterval(id));
+      return;
+    }
     let proof = false;
     const now = turn;
     if (acct.key === "owner") llqaSpareWatch((f) => (now === turn ? off.push(f) : f())).catch(() => {});

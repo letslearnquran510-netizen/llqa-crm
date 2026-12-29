@@ -2,12 +2,21 @@ const OperationsMod = ({ setPage, teachers, students, shifts }) => {
   const act = (teachers || []).filter(
     (t) => t.status === "active" || t.status === "new",
   ).length;
-  const slots = (teachers || []).reduce((s, t) => s + (t.totalSlots || 0), 0);
+  // v100: the classes really booked and the times really free (16 "slots" for every teacher stood here, booked or not)
+  const load = useMemo(() => {
+    const l = { booked: 0, free: 0 };
+    (teachers || []).filter((t) => t && LLQABooking.isActive(t)).forEach((t) => {
+      const x = LLQABooking.countLoad(t);
+      l.booked += x.booked;
+      l.free += x.free;
+    });
+    return l;
+  }, [teachers]);
   const actSt = (students || []).filter((s) => s.status === "active").length;
   const ctry = new Set((students || []).map((s) => s.country).filter(Boolean))
     .size;
-  const shList = shifts || [];
-  const pendSh = shList.length;
+  const from30 = llqaAddDays(todayPK(), -30);
+  const moves = (shifts || []).filter((x) => x && llqaIsDay(String(x.date || "").slice(0, 10)) && String(x.date).slice(0, 10) >= from30).length; // v100: every move ever made was shown as "requests"
   const subjCount =
     typeof ALL_SUBJECTS !== "undefined" ? ALL_SUBJECTS.length : 7;
   const cards = [
@@ -17,7 +26,7 @@ const OperationsMod = ({ setPage, teachers, students, shifts }) => {
       icon: Calendar,
       color: c.accent,
       stat: llqaMany(act, "teacher"),
-      sub: slots + " total slots scheduled",
+      sub: llqaMany(load.booked, "class") + " a week · " + llqaMany(load.free, "free time"),
       desc: "Per-teacher weekly schedules across the weekday and weekend shifts.",
     },
     {
@@ -34,9 +43,9 @@ const OperationsMod = ({ setPage, teachers, students, shifts }) => {
       label: "Class Shifting",
       icon: ArrowRightLeft,
       color: c.warn,
-      stat: llqaMany(pendSh, "request"),
-      sub: "Student-to-teacher reassignment workflow",
-      desc: "Reassignment requests with reason, SPS handover status and feedback tracking.",
+      stat: llqaMany(moves, "move"),
+      sub: "in the last 30 days",
+      desc: "Students moved to another teacher, with the reason, the SPS handover and the feedback.",
     },
     {
       id: "subjects",
@@ -248,62 +257,6 @@ const OperationsMod = ({ setPage, teachers, students, shifts }) => {
               },
             },
             card.desc,
-          ),
-        ),
-      ),
-    ),
-    React.createElement(
-      "div",
-      {
-        style: {
-          marginTop: 24,
-          padding: 16,
-          background: c.bgDeep,
-          border: "1px dashed " + c.border,
-          borderRadius: 10,
-        },
-      },
-      React.createElement(
-        "div",
-        {
-          style: {
-            color: c.textSec,
-            fontSize: 10,
-            fontWeight: 700,
-            textTransform: "uppercase",
-            letterSpacing: 0.7,
-            marginBottom: 8,
-          },
-        },
-        "Coming as tabs inside child modules",
-      ),
-      React.createElement(
-        "div",
-        {
-          style: {
-            display: "flex",
-            flexWrap: "wrap",
-            gap: 6,
-          },
-        },
-        [
-          "\u2713 Zoom Links \u2192 done (in Teachers)",
-          "\u2713 Student Monthly Attendance Grid \u2192 done (in Students)",
-        ].map((item) =>
-          React.createElement(
-            "span",
-            {
-              key: item,
-              style: {
-                padding: "4px 10px",
-                background: c.bgCard,
-                border: "1px solid " + c.border,
-                borderRadius: 5,
-                color: c.textSec,
-                fontSize: 10,
-              },
-            },
-            item,
           ),
         ),
       ),

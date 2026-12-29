@@ -388,6 +388,39 @@ const todayPK = (d) => {
   }
 };
 
+// v100: a page that shows “today” and stays open over midnight went on showing the day before. The shifts run from 5 PM to
+// 7:30 AM in Pakistan: at 1 AM a teacher's list had yesterday's classes until they pressed Today. The day follows the
+// calendar once nobody has touched the screen for a minute (never under somebody's hands); a day somebody chose stays
+const llqaTouch = { at: 0 };
+if (typeof document !== "undefined")
+  ["pointerdown", "keydown", "wheel"].forEach((k) => document.addEventListener(k, () => { llqaTouch.at = Date.now(); }, { capture: true, passive: true }));
+const useLLQADay = () => {
+  const [day, setDay] = React.useState(todayPK());
+  const was = React.useRef(todayPK()), chosen = React.useRef(false);
+  const choose = React.useCallback((d) => {
+    chosen.current = d !== todayPK(); // “Yesterday”, pressed just after midnight, stays yesterday
+    setDay(d);
+  }, []);
+  React.useEffect(() => {
+    const look = () => {
+      const now = todayPK(), old = was.current;
+      if (now === old || Date.now() - llqaTouch.at < 60000) return;
+      was.current = now;
+      setDay((d) => (d === old && !chosen.current ? now : d));
+    };
+    const back = () => document.hidden || look(); // the lid opened again
+    const id = setInterval(look, 15000);
+    document.addEventListener("visibilitychange", back);
+    window.addEventListener("focus", look);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", back);
+      window.removeEventListener("focus", look);
+    };
+  }, []);
+  return [day, choose];
+};
+
 const to12h = (s) => {
   if (!s || typeof s !== "string") return s;
   const m = s.match(/^(\d{1,2}):(\d{2})$/);
@@ -1046,6 +1079,23 @@ const LLQACloud = (() => {
     }
     return device;
   };
+  // v100: Google closes the line for saving after a minute without a save, and on a slow connection opening it again takes 3
+  // to 6 seconds: the first save after a pause reached the other computers that much later (the next ones in 1 or 2). It is
+  // opened while a window is being filled in (see llqaWarmLine): with the delete of a note that does not exist, so nothing
+  // is written and nobody's list moves
+  let sentAt = 0, warming = false;
+  const warm = () => {
+    const now = Date.now();
+    if (warming || now - sentAt < 50000 || !fb.ready || llqaFrozen || llqaQuickHeld || !epochOk || !llqaIsStaffSignIn()) return false;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return false;
+    warming = true;
+    const end = () => {
+      warming = false;
+      sentAt = Date.now();
+    };
+    fb.db.collection("_meta").doc("line").delete().then(end, end);
+    return true;
+  };
   const key = (r) => String(r && r.id);
   const byId = (list) => {
     const m = new Map();
@@ -1452,7 +1502,9 @@ const LLQACloud = (() => {
           else if (LLQAPatch.is(o.doc)) b.update(ref, ...LLQAPatch.args(o.doc.e)); // v93: only what changed
           else b.set(ref, LLQAPatch.flat(o.doc), { merge: true });
         });
-        return b.commit();
+        return b.commit().then(() => {
+          sentAt = Date.now(); // v100: the line is open (see warm)
+        });
       };
       const hasSlots = (doc) => LLQAPatch.is(doc) && LLQAPatch.cells(doc);
       const slots = coll === "teachers" ? ops.filter((o) => turn.get(o).before || hasSlots(o.doc)) : [];
@@ -1857,6 +1909,7 @@ const LLQACloud = (() => {
         // v93: exactly these fields (or paths inside one) — what was taken out of a field is really gone
         const patch = LLQAPatch.apply({}, { e: ops.map((o) => ({ p: fieldPath(o.id), v: isDel(o.doc) ? firebase.firestore.FieldValue.delete() : LLQAPatch.flat(o.doc) })) });
         await fb.db.collection(coll).doc(docId).set(patch, { mergeFields: ops.map((o) => new firebase.firestore.FieldPath(...fieldPath(o.id))) });
+        sentAt = Date.now(); // v100
         LLQAPending.done(pid, ops);
         LLQASync.set({ writeError: "" });
         return true;
@@ -2116,7 +2169,7 @@ const LLQACloud = (() => {
     const s = stores[id];
     return !!(s && (s.server || s.seeded));
   };
-  return { collection, doc, deviceId, retryNow, ready, epochReady, stores: () => stores, rawMerge, rawGet, rawListen, seed, shown, fieldPath, fieldKey, isDel };
+  return { collection, doc, deviceId, retryNow, ready, epochReady, stores: () => stores, rawMerge, rawGet, rawListen, seed, shown, fieldPath, fieldKey, isDel, warm };
 })();
 
 // v81: nothing is loaded before a sign-in (the App draws again when someone signs in)
@@ -4363,8 +4416,29 @@ const llqaWeekendDate = (date) => {
   const wd = new Date(String(date).slice(0, 10) + "T12:00:00Z").getUTCDay();
   return wd === 0 || wd === 6;
 };
-const llqaShiftOf = (t, date) => {
-  const l = llqaShiftsOf(t);
+/* v100: a day that is over keeps the shift, the hours and the working days it had. All of them were read as they are now: a
+   teacher moved from the Weekend to the Night shift on the 30th was marked absent on every weekday of the month at once (21
+   days, Rs 31,500), and "Working on Saturday" switched on made everybody absent on all the Saturdays before.
+   shiftHist on the teacher: [{to, shift, start, end, skip}]: in force up to and with the day `to` (skip: the day of the change,
+   on which the CRM marks nobody absent by itself). workHist in Settings: [{to, sat, sun}] */
+const llqaTAsOf = (t, date) => {
+  const l = t && date && Array.isArray(t.shiftHist) ? t.shiftHist.filter((x) => x && llqaIsDay(x.to) && String(date).slice(0, 10) <= x.to) : [];
+  if (!l.length) return t;
+  const h = l.sort((a, b) => (a.to < b.to ? -1 : 1))[0];
+  return { ...t, shift: h.shift || "", officeStart: h.start || "", officeEnd: h.end || "" };
+};
+const llqaWorkAsOf = (s, date) => {
+  const l = (Array.isArray((s || {}).workHist) ? s.workHist : []).filter((x) => x && llqaIsDay(x.to) && String(date).slice(0, 10) <= x.to).sort((a, b) => (a.to < b.to ? -1 : 1));
+  return l.length ? { sat: l[0].sat !== false, sun: l[0].sun !== false } : { sat: (s || {}).workingSat !== false, sun: (s || {}).workingSun !== false };
+};
+// what to keep when "Working on Saturday / Sunday" is switched
+const llqaWorkKeep = (s, k, v) => {
+  const day = todayPK(), was = llqaWorkAsOf(s, llqaAddDays(day, 1)), l = Array.isArray((s || {}).workHist) ? s.workHist : [];
+  const today = v ? day : llqaAddDays(day, -1); // switched on: from tomorrow (nobody was told to come); off: today is off already
+  return { [k]: v, ...(l.some((x) => x && x.to >= today) ? {} : { workHist: [...l, { to: today, sat: was.sat, sun: was.sun, by: llqaPayActor(), at: new Date().toISOString() }].slice(-24) }) };
+};
+const llqaShiftOf = (t0, date) => {
+  const t = llqaTAsOf(t0, date), l = llqaShiftsOf(t);
   if (date && l.length > 1) {
     const week = l.filter((k) => !llqaWkShift(k)), wk = l.find((k) => llqaWkShift(k) && llqaWkOn(k, date));
     // Monday after midnight and Monday's own shift are one office day: a Morning or Evening teacher's Monday is that shift
@@ -4402,8 +4476,8 @@ const llqaRuleText = (r) =>
 // a teacher's office hours: their own, else their shift's (times left empty, or a start equal to the exit, are not
 // office hours: the shift's — or the timetable's — are used instead of fining a whole day)
 const llqaOkHours = (a, b) => llqaHm2m(a) != null && llqaHm2m(b) != null && llqaHm2m(a) !== llqaHm2m(b);
-const llqaOffice = (t, settings, date) => {
-  const r = llqaFineRules(settings);
+const llqaOffice = (t0, settings, date) => {
+  const r = llqaFineRules(settings), t = llqaTAsOf(t0, date || todayPK()); // v100
   const sh = llqaShiftOf(t, date || todayPK());
   const set = r.times[sh];
   const def = set && llqaOkHours(set.start, set.end) ? set : LLQA_OFFICE_DEFAULT[sh];
@@ -4468,33 +4542,42 @@ const llqaWorkDay = (t, date, settings) => {
   } catch (e) {}
   const wd = new Date(String(date).slice(0, 10) + "T12:00:00Z").getUTCDay();
   const name = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][wd] || "";
-  const sh = llqaShiftOf(t, date);
+  const sh = llqaShiftOf(t, date), w = llqaWorkAsOf(s, date); // v100
   if (llqaWkShift(sh)) return llqaWkOn(sh, date, s) ? { ok: true } : { ok: false, why: name + " (" + sh + " shift)" }; // v96
-  if (wd === 6 && s.workingSat === false) return { ok: false, why: "Saturday is not a working day" };
-  if (wd === 0 && s.workingSun === false) return { ok: false, why: "Sunday is not a working day" };
+  if (wd === 6 && !w.sat) return { ok: false, why: "Saturday is not a working day" };
+  if (wd === 0 && !w.sun) return { ok: false, why: "Sunday is not a working day" };
   // v91: a Night shift that starts after midnight is the night after a timetable day (Monday's row is 12 AM – 8 AM
   // on Tuesday here), so the night after a day off is not worked either: with Sunday off, nothing on Monday 12 – 8 AM.
   const st = sh === "Night" ? llqaHm2m(llqaOffice(t, s, date).start) : null;
   if (st != null && st < 720) {
     const pw = (wd + 6) % 7;
-    if (pw === 6 && s.workingSat === false) return { ok: false, why: "Saturday night — Saturday is not a working day" };
-    if (pw === 0 && s.workingSun === false) return { ok: false, why: "Sunday night — Sunday is not a working day" };
+    if (pw === 6 && !w.sat) return { ok: false, why: "Saturday night — Saturday is not a working day" };
+    if (pw === 0 && !w.sun) return { ok: false, why: "Sunday night — Sunday is not a working day" };
   }
   return { ok: true };
 };
 // v91: the office day a moment belongs to, with each day's own hours (a Saturday can have Weekend hours): the
 // moment's day in Pakistan, the day before (an evening past midnight) and the day after — inside the hours first,
 // then the nearest.
-const llqaOfficeDayAt = (t, settings, ms) => {
-  const today = llqaPkDate(ms);
-  let best = null;
+// v100: on the day their shift or hours were changed the ones they had count too (moved in the middle of an evening, that evening
+// goes on). A sign-in (signIn) that day takes the hours it is less late for, and is not late for the time before the change
+// (free: minutes). chg: it is that day
+const llqaShiftChg = (t, d) => (t && Array.isArray(t.shiftHist) ? t.shiftHist.find((x) => x && x.skip === d) || null : null);
+const llqaOfficeDayAt = (t, settings, ms, signIn) => {
+  const today = llqaPkDate(ms), all = [];
   [today, llqaAddDays(today, -1), llqaAddDays(today, 1)].forEach((d) => {
-    const o = llqaOffice(t, settings, d);
-    const od = llqaOfficeDay(o, ms);
-    if (!od || od.date !== d) return;
-    const dist = od.after < 0 ? -od.after : od.after > od.len ? od.after - od.len : 0;
-    if (!best || dist < best.dist) best = { o, od, dist };
+    const x = llqaShiftChg(t, d);
+    const take = (o, isNew) => {
+      const od = llqaOfficeDay(o, ms);
+      if (!od || od.date !== d) return;
+      const dist = od.after < 0 ? -od.after : od.after > od.len ? od.after - od.len : 0;
+      all.push({ o, od, dist, late: Math.max(0, od.after), chg: !!x, free: isNew ? Math.max(0, Math.round((Date.parse(x.at) - od.startMs) / 60000) || 0) : 0 });
+    };
+    take(llqaOffice(t, settings, d), !!x);
+    if (x) take(llqaOffice({ ...t, shift: x.shift, officeStart: x.start, officeEnd: x.end, shiftHist: [] }, settings, d), false);
   });
+  const by = signIn && all.some((x) => x.chg) ? (a, b) => a.late - b.late || a.dist - b.dist : (a, b) => a.dist - b.dist;
+  const best = all.reduce((m, x) => (!m || by(x, m) < 0 ? x : m), null);
   if (best) return best;
   const o = llqaOffice(t, settings);
   return { o, od: llqaOfficeDay(o, ms), dist: 0 };
@@ -4577,7 +4660,7 @@ const llqaCloseDay = (rec, t, settings, spans, nowMs, how) => {
     return { ...rec, officeStart: o.start, officeEnd: o.end, checkOut: "—", earlyMin: 0, awayMin: 0, away: "", signOut: how, unknownOut: true };
   }
   const complete = byHand ? left >= endM : left >= endM - 3;
-  const earlyMin = complete ? 0 : Math.max(0, endM - left);
+  const earlyMin = complete ? 0 : Math.max(0, Math.min(len, endM - left)); // v100: out before the start of the hours: the whole shift, not more
   // time away: gaps between the spans, inside office hours and before they left
   const lo = Math.max(startM, inM == null ? startM : inM), hi = Math.min(endM, left);
   let awayMin = 0;
@@ -5277,7 +5360,7 @@ const LLQAOfficeCard = ({ settings, update, teachers, setTeachers }) => {
 const LLQALateWindow = ({ teacher, rec, settings, onSave, onClose }) => {
   const off = llqaOffice(teacher, settings, rec && rec.date);
   const o = { start: (rec && rec.officeStart) || off.start, end: (rec && rec.officeEnd) || off.end };
-  const had = rec && llqaHm2m(rec.checkIn) != null ? rec.checkIn : "";
+  const had = (llqaDayTimes(rec) || { in: "" }).in; // v100: also a sign-in “absent” was put over
   const [time, setTime] = React.useState(had || llqaNowPK().hm);
   const lm = llqaLateMin(o, time);
   const r = llqaFineRules(llqaRecRules(rec, settings)); // the day's own rate (kept with it)
@@ -5330,6 +5413,7 @@ const llqaFineWhy = (rec, settings) => {
   if (d.early) bits.push(d.early.min + " min early = " + rs(d.early.full) + (d.early.waived ? " (not deducted)" : ""));
   if (d.away) bits.push(d.away.min + " min away" + (rec.away ? " (" + String(rec.away).split(",").map((x) => x.split("-").map(llqaHm12).join("–")).join(", ") + ")" : "") + (d.away.counted ? " = " + rs(d.away.full) + (d.away.waived ? " (not deducted)" : "") : " — recorded, not fined"));
   if (rec && rec.unknownOut) bits.push("no record of when they left — not fined");
+  if (rec && llqaIsLeaveDay(rec) && llqaDayTimes(rec)) bits.push("they signed in at " + llqaHm12(llqaDayTimes(rec).in)); // v100
   // a day keeps the rate it began with: say so when it is not today's rate
   const then = llqaFineRules(llqaRecRules(rec, settings)), now = llqaFineRules(settings);
   if (rec && rec.fineSet && bits.length && (then.perMin !== now.perMin || then.grace !== now.grace)) bits.push("rate that day: " + llqaRuleText(then));
@@ -5353,6 +5437,8 @@ const LLQAFineRecords = ({ teachers, history, setHistory, user, settings, month 
   const who = (user && (user.name || (user.role === "superadmin" ? "Super Admin" : user.role))) || "Admin";
   const save = (tid, date, fn, why) => {
     if (typeof setHistory !== "function") return;
+    // v100: the month was paid with this fine: changing it here gave nothing back and showed another amount than was cut
+    if (llqaPayLock(tid, date) === "paid") return llqaToast({ kind: "info", key: "fine-paid", ttl: 12000, text: llqaPayLockText("paid", date) + " To give money back, add a bonus to the next pay in Payroll." });
     setHistory((prev) => {
       const all = { ...(prev || {}) };
       all[tid] = (all[tid] || []).map((h) => (h.date === date ? llqaWithFine(fn(h), settings, who, why) : h));
@@ -5382,7 +5468,7 @@ const LLQAFineRecords = ({ teachers, history, setHistory, user, settings, month 
   return React.createElement(
     "div",
     { style: { marginTop: 14 } },
-    React.createElement("h4", { style: { color: c.text, margin: "0 0 4px", fontSize: 13, fontWeight: 600 } }, "Every fine this month, and how it was worked out"),
+    React.createElement("h4", { style: { color: c.text, margin: "0 0 4px", fontSize: 13, fontWeight: 600 } }, "Every fine of " + llqaYmName(month) + ", and how it was worked out"),
     React.createElement("p", { style: { color: c.textSec, fontSize: 11, margin: "0 0 8px" } }, "Rule: " + llqaRuleText(llqaFineRules(settings)) + ". A reason is marked once (with Deduct or Don't deduct); after that only an admin can change it."),
     llqaCanMarkLeaveAny(user) ? React.createElement("div", { style: { margin: "0 0 8px" } }, React.createElement(Btn, { variant: "outline", onClick: () => llqaOpen("leaveday", {}) }, "+ Leave or absence")) : null, // v76: any day, before or after
     React.createElement(
@@ -5420,7 +5506,7 @@ const LLQAFineRecords = ({ teachers, history, setHistory, user, settings, month 
                   ),
                 );
               })
-            : llqaEmptyRow("No fines this month", "A late sign-in, early leaving, time away, an absence or a half day shows here with its times and rule."),
+            : llqaEmptyRow("No fines in " + llqaYmName(month), "A late sign-in, early leaving, time away, an absence or a half day shows here with its times and rule."),
         ),
       ),
     ),
@@ -6293,8 +6379,12 @@ const llqaClassSave = (o) => {
       notes: String(f.notes || "").trim(),
     });
   const next = dp.filter((p) => String(p.id) !== key).concat([rec]);
-  setDp((prev) => (prev || []).filter((p) => String(p.id) !== key).concat([rec]));
   const fields = llqaStuFields(stu, next, dp);
+  // v100: what the student had before this class (lesson, page …) is kept with it: removed, it is given back
+  const was = { ...((old && old.was) || {}) };
+  LLQA_CLS_GIVES.forEach(([k]) => fields[k] !== undefined && was[k] === undefined && (was[k] = stu[k] == null ? "" : stu[k]));
+  if (Object.keys(was).length) rec.was = was;
+  setDp((prev) => (prev || []).filter((p) => String(p.id) !== key).concat([rec]));
   // the class note goes on the student's notes too, as before (not again when the same note is saved twice)
   const note = full ? rec.notes : "";
   if (note && !(old && String(old.notes || "").trim() === note)) fields.notes = stu.notes ? stu.notes + " | " + note : note;
@@ -6322,16 +6412,38 @@ const llqaClassMark = (it, att, date) =>
         source: "mark",
         makeupId: it.makeup ? it.makeup.id : undefined,
       });
+// what a class gives to the student: [the student's field, what the class says, which other classes say it too]
+const LLQA_CLS_GIVES = [
+  ["lastDate", (r) => r.date, () => true],
+  ...[["lastLesson", "lesson"], ["lB", "behavior"], ["lP", "performance"], ["lH", "homework"], ["lR", "recitation"], ["lT", "tajweed"]].map(([k, f]) => [k, (r) => r[f], (r) => !!String(r.lesson || "").trim()]),
+  ["page", (r) => r.pages, (r) => parseInt(r.pages, 10) > 0],
+  ["qaida", (r) => r.pages, (r) => parseInt(r.pages, 10) > 0],
+];
 // the office removes a class logged by mistake (the student's fields follow what is left)
 const llqaClassRemove = (rec) => {
   const ctx = LLQAApp.ctx || {};
   if (!rec) return "";
   if (!llqaCanManage()) return "Only the office can remove a logged class.";
   if (typeof ctx.setDailyProgress !== "function") return "The page is still loading. Please try again.";
-  ctx.setDailyProgress((prev) => (prev || []).filter((p) => String(p.id) !== String(rec.id)));
   const stu = (ctx.students || []).find((x) => String(x.id) === String(rec.studentId));
+  const was = rec.was && typeof rec.was === "object" ? rec.was : {};
+  const same = (v, k) => String(v == null ? "" : v).trim() === String(k == null ? "" : k).trim();
+  // v100: a later class that keeps this one's lesson or page as “before” keeps what was before this one now
+  const pass = (p) => {
+    if (!p || !p.was || String(p.studentId) !== String(rec.studentId)) return p;
+    const w = { ...p.was };
+    let n = 0;
+    LLQA_CLS_GIVES.forEach(([k, of]) => k in w && k in was && same(w[k], of(rec)) && !same(w[k], was[k]) && ((w[k] = was[k]), n++));
+    return n ? { ...p, was: w } : p;
+  };
+  ctx.setDailyProgress((prev) => (prev || []).filter((p) => String(p.id) !== String(rec.id)).map(pass));
   if (stu && typeof ctx.setStudents === "function") {
-    const fields = llqaStuFields(stu, (ctx.dailyProgress || []).filter((p) => String(p.id) !== String(rec.id)), ctx.dailyProgress || [], rec.date);
+    const rest = (ctx.dailyProgress || []).filter((p) => String(p.id) !== String(rec.id)), left = llqaDpOf(rest, stu.id);
+    const fields = llqaStuFields(stu, rest, ctx.dailyProgress || [], rec.date);
+    // v100: their only class: the lesson, the page and the marks of the mistake stayed with the student, and the family read them
+    LLQA_CLS_GIVES.forEach(([k, of, too]) => k in was && fields[k] === undefined && !left.some(too) && same(stu[k], of(rec)) && (fields[k] = was[k]));
+    const note = String(rec.notes || "").trim(), notes = String(stu.notes || "");
+    if (note && (notes === note || notes.endsWith(" | " + note))) fields.notes = notes === note ? "" : notes.slice(0, -(note.length + 3));
     if (Object.keys(fields).length) ctx.setStudents((prev) => (prev || []).map((x) => (String(x.id) === String(stu.id) ? { ...x, ...fields } : x)));
   }
   return "";
@@ -7335,6 +7447,41 @@ const llqaLvSpan = (s) =>
       : s.lvPlanned && s.lvFrom
         ? { from: s.lvFrom, to: s.lvTo || "", type: s.lvType || "", planned: true }
         : null;
+/* v100: a family can ask for more than one leave (5 to 7 January, and 20 to 22). The record had room for one: approving the
+   second took the first away without a word, and its classes ran while they were gone. lvFrom to lvTo is the one that is on, or
+   the first to come; the ones after it wait in lvMore: [{from, to, type, reason}] and move up by themselves */
+const llqaLvMoreOf = (s) => (Array.isArray(s && s.lvMore) ? s.lvMore : []).filter((x) => x && llqaIsDay(x.from));
+const LLQA_LV_OPEN = "9999-12-31"; // no last day
+const llqaLvMeet = (a, b) => a.from <= (b.to || LLQA_LV_OPEN) && b.from <= (a.to || LLQA_LV_OPEN);
+const llqaLvOnHold = (s) => !!s && (!!s.feeHold || (s.status === "leave" && s.lvType === "Fee hold"));
+// the fields of a student with this leave added; at: the one it replaces (-1 the first, 0, 1 … of lvMore). Two that touch are one
+const llqaLvPut = (s, lv, at) => {
+  if (!s || s.status === "quit") return {}; // who left is not put on leave
+  const hold = llqaLvOnHold(s), cur = hold ? null : llqaLvSpan(s);
+  const list = [...(cur && cur.from && at !== -1 ? [{ from: cur.from, to: cur.to, type: cur.type, reason: s.lvReason || "" }] : []), ...llqaLvMoreOf(s).filter((x, i) => i !== at)];
+  let add = { from: lv.from, to: lv.to || "", type: lv.type || "", reason: lv.reason || "" };
+  for (let i = list.findIndex((x) => llqaLvMeet(x, add)); i >= 0; i = list.findIndex((x) => llqaLvMeet(x, add))) {
+    const x = list.splice(i, 1)[0];
+    add = { from: x.from < add.from ? x.from : add.from, to: !x.to || !add.to ? "" : x.to > add.to ? x.to : add.to, type: add.type || x.type, reason: add.reason || x.reason };
+  }
+  list.push(add);
+  list.sort((a, b) => a.from.localeCompare(b.from));
+  if (hold) return { lvMore: list }; // they wait until the fee hold is over
+  const f = list[0], later = f.from > llqaFamToday(s);
+  return { status: later ? (s.status === "leave" ? "active" : s.status) : "leave", lvPlanned: later, lvType: f.type, lvFrom: f.from, lvTo: f.to, lvReason: f.reason, lvMore: list.slice(1) };
+};
+// where the leave that begins on this day stands: -1 the first, 0, 1 … in lvMore, undefined: not there (any more)
+const llqaLvAt = (s, from) => {
+  const a = llqaLvSpan(s), i = llqaLvMoreOf(s).findIndex((m) => m.from === from);
+  return a && a.from === from ? -1 : i >= 0 ? i : undefined;
+};
+// the leave that is on or came first is over, or was cancelled: the next one moves up
+const llqaLvNext = (s) => {
+  const more = llqaLvMoreOf(s);
+  if (!more.length || s.status !== "active" || llqaLvOnHold(s) || llqaLvSpan(s)) return null;
+  const today = llqaFamToday(s), l = more.filter((x) => (x.to || LLQA_LV_OPEN) >= today).sort((a, b) => a.from.localeCompare(b.from));
+  return l.length ? { lvPlanned: true, lvType: l[0].type, lvFrom: l[0].from, lvTo: l[0].to || "", lvReason: l[0].reason || "", lvMore: l.slice(1) } : { lvMore: [] };
+};
 // The days of a leave that is over when the record changes from p to n: { from, to, type } or null.
 // (The same leave with other dates is a correction, not an end. A student back today was away until yesterday.)
 const llqaLvClosed = (p, n, today) => {
@@ -7357,12 +7504,14 @@ const llqaLvHistApply = (prev, next) => {
     if (!n) return n;
     const p = byId.get(String(n.id));
     if (!p || p === n) return n;
+    let x = n;
     const h = llqaLvSpan(p) ? llqaLvClosed(p, n, llqaFamToday(n)) : null; // v99: the family's date
-    if (!h) return n;
     const base = Array.isArray(n.lvHist) ? n.lvHist : Array.isArray(p.lvHist) ? p.lvHist : [];
-    if (base.some((x) => x && x.from === h.from && x.to === h.to)) return n;
-    changed = true;
-    return { ...n, lvHist: [...base, h].slice(-24) };
+    if (h && !base.some((y) => y && y.from === h.from && y.to === h.to)) x = { ...x, lvHist: [...base, h].slice(-24) };
+    const up = llqaLvNext(x); // v100
+    if (up) x = { ...x, ...up };
+    if (x !== n) changed = true;
+    return x;
   });
   return changed ? out : next;
 };
@@ -7373,6 +7522,7 @@ const llqaStuAwayOn = (stu, date) =>
   ((stu.status === "leave"
     ? (!stu.lvFrom || stu.lvFrom <= date) && (!stu.lvTo || stu.lvTo >= date)
     : !!stu.lvPlanned && !!stu.lvFrom && stu.lvFrom <= date && (!stu.lvTo || stu.lvTo >= date)) ||
+    llqaLvMoreOf(stu).some((m) => m.from <= date && (m.to || LLQA_LV_OPEN) >= date) || // v100
     llqaLvHistOn(stu, date));
 
 // A leave is over the day after its last day: the student is active again by itself (a fee hold waits for the payment).
@@ -8154,6 +8304,10 @@ const llqaSalaryOn = (t, day) => {
   for (const x of h) if (x.from <= day) s = Number(x.amount);
   return s;
 };
+// v100: the days between leaving and coming back (breaks, kept on the teacher). Back as "active", the leaving date was cleared:
+// the month was paid in full, and every day they were not with the academy was marked "absent"
+const llqaBreaksOf = (t) => (Array.isArray(t && t.breaks) ? t.breaks : []).filter((b) => b && llqaIsDay(b.from) && llqaIsDay(b.to) && b.from <= b.to);
+const llqaOnBreak = (t, d) => llqaBreaksOf(t).some((b) => b.from <= d && d <= b.to);
 // the days of month ym a teacher was with the academy: from the join date to the leaving date (kept by itself when
 // the status becomes resigned or terminated). Left with no date kept: not in the months the CRM pays (set the date
 // in Teachers if they worked part of one).
@@ -8168,8 +8322,10 @@ const llqaPaySpan = (t, ym, today) => {
     } else if (ym >= LLQA_PAY_FROM || ym >= String(today || todayPK()).slice(0, 7)) return null; // left before the CRM kept the date
   }
   if (from > to) return null;
-  const days = Number(to.slice(8, 10)) - Number(from.slice(8, 10)) + 1;
-  return { from, to, days, D, full: days === D };
+  const br = llqaBreaksOf(t).filter((b) => b.from <= to && b.to >= from);
+  let days = 0;
+  for (let d = Number(from.slice(8, 10)); d <= Number(to.slice(8, 10)); d++) if (!br.length || !llqaOnBreak(t, first.slice(0, 8) + String(d).padStart(2, "0"))) days++;
+  return days ? { from, to, days, D, full: days === D, ...(br.length ? { breaks: br.map((b) => ({ from: b.from < from ? from : b.from, to: b.to > to ? to : b.to })) } : {}) } : null;
 };
 // the salary for those days: each day at the salary in force that day (a full month at one salary is the salary)
 const llqaPayBase = (t, span) => {
@@ -8180,6 +8336,7 @@ const llqaPayBase = (t, span) => {
   let sum = 0;
   for (let d = Number(span.from.slice(8, 10)); d <= Number(span.to.slice(8, 10)); d++) {
     const day = span.from.slice(0, 8) + String(d).padStart(2, "0");
+    if (llqaOnBreak(t, day)) continue; // v100
     sum += llqaPayTypeOn(t, day).type === "class" ? 0 : llqaSalaryOn(t, day);
   }
   return Math.round(sum / span.D);
@@ -8222,10 +8379,12 @@ const llqaPayBonus = (t, ym, span, count) => {
   return { tenure, performance, students, total: tenure + performance + students, count: n, rating: r, years: Math.max(0, yrs), perfWhy: off ? "no bonuses when paid by the class (Settings)" : pf.why };
 };
 const llqaPayBonusNow = (t, ym) => llqaPayBonus(t, ym, llqaPaySpan(t, ym, todayPK()), llqaPayCounts((LLQAApp.ctx && LLQAApp.ctx.teachers) || []).get(String(t.id)));
-// the month's fines: Quality Control (not waived or resolved; by teacher id, else by name) + attendance (v72)
+// the month's fines: Quality Control (not waived; by teacher id, else by name) + attendance (v72)
+// v100: a quality fine is cut from the pay unless its case is Waived, or it was paid in cash. “Resolved” took it out of the pay,
+// while Quality Control counted it as collected
 const llqaPayFines = (t, ym, qc, att) => {
   const qcFine = (qc || [])
-    .filter((v) => v && String(v.date || "").startsWith(ym) && v.status !== "Waived" && v.status !== "Resolved" && (v.teacherId != null && v.teacherId !== "" ? String(v.teacherId) === String(t.id) : v.teacher === t.name))
+    .filter((v) => v && String(v.date || "").startsWith(ym) && v.status !== "Waived" && v.collect !== "cash" && (v.teacherId != null && v.teacherId !== "" ? String(v.teacherId) === String(t.id) : v.teacher === t.name))
     .reduce((s, v) => s + (Number(v.fine) || 0), 0);
   const days = ((att || {})[t.id] || []).filter((h) => h && String(h.date || "").startsWith(ym) && Number(h.fine) > 0);
   const attFine = days.reduce((s, h) => s + (Number(h.fine) || 0), 0);
@@ -8235,6 +8394,7 @@ const llqaPayFines = (t, ym, qc, att) => {
 // Advances and loans (payrollHistory._loans): taken from the pay month by month, in installments, from the first
 // month; a month already approved or paid keeps what it took; the last month a teacher works takes what is left.
 const llqaLoans = (hist) => (Array.isArray(hist && hist._loans) ? hist._loans.filter((L) => L && L.id && Number(L.amount) > 0 && /^\d{4}-\d{2}$/.test(String(L.start || ""))) : []);
+const llqaLoanCash = (L) => (Array.isArray(L && L.cash) ? L.cash : []).reduce((a, x) => a + (Number(x && x.amount) || 0), 0); // v100: paid back in cash
 const llqaLoanPer = (L) => Math.ceil(Number(L.amount) / Math.max(1, Math.round(Number(L.installments) || 1)));
 const llqaLoanPlan = (hist, t, upto, today) => {
   const out = {};
@@ -8242,7 +8402,7 @@ const llqaLoanPlan = (hist, t, upto, today) => {
   llqaLoans(hist)
     .filter((L) => String(L.teacherId) === String(t.id))
     .forEach((L) => {
-      let left = Number(L.amount);
+      let left = Number(L.amount) - llqaLoanCash(L);
       const per = llqaLoanPer(L);
       for (let ym = L.start, i = 0; ym <= upto && left > 0 && i < 240; ym = llqaMonthAdd(ym, 1), i++) {
         const r = recs.find((x) => x && x.month === ym);
@@ -8267,7 +8427,7 @@ const llqaLoanPlan = (hist, t, upto, today) => {
 const llqaLoanState = (hist, L, teachers, today) => {
   const t = (teachers || []).find((x) => x && String(x.id) === String(L.teacherId)) || { id: L.teacherId, name: L.teacher || "—" };
   const recs = (hist && hist[L.teacherId]) || [];
-  let paid = 0, held = 0;
+  let paid = llqaLoanCash(L), held = 0;
   recs.forEach((r) => {
     const v = Number(((r && r.inst) || {})[L.id]) || 0;
     if (r && r.status === "paid") paid += v;
@@ -8295,8 +8455,6 @@ const llqaPayRec = (t, ym, o) => {
   const span = llqaPaySpan(t, ym, today);
   if (!span && !saved) return null;
   const legacy = saved && saved.calc !== 75;
-  const inst = llqaLoanPlan(o.hist, t, ym, today)[ym] || {};
-  const advance = Object.keys(inst).reduce((s, k) => s + inst[k], 0) + (legacy ? Number(saved.advance) || 0 : 0);
   const baseSalary = legacy ? Number(saved.baseSalary) || 0 : llqaPayBase(t, span);
   const b = legacy ? saved.bonusBreakdown || { total: Number(saved.bonuses) || 0 } : llqaPayBonus(t, ym, span, saved && saved.bonusBreakdown && saved.bonusBreakdown.count != null ? saved.bonusBreakdown.count : (o.counts || new Map()).get(String(t.id))); // v78: by the rules (a closed month keeps its students count)
   const bonuses = Number(b.total) || 0;
@@ -8305,6 +8463,17 @@ const llqaPayRec = (t, ym, o) => {
   const cp = llqaClassFor(t, ym, o); // v78: paid by the class — the classes taken
   const pt = llqaPayTypeOn(t, span ? span.to : todayPK()); // v78
   const gross = baseSalary + bonuses + (xp ? xp.total : 0) + (cp ? cp.amount : 0);
+  // v100: an instalment is taken as far as there is pay for it. With less (a teacher who left on the 3rd, a month of unpaid leave)
+  // the pay went below zero, was marked paid, and the whole instalment counted as paid back. The rest stays on the advance
+  const plan = llqaLoanPlan(o.hist, t, ym, today)[ym] || {}, inst = {};
+  let room = Math.max(0, Math.floor(gross - fines.fine - tax - (legacy ? Number(saved.advance) || 0 : 0))), instShort = 0;
+  Object.keys(plan).forEach((k) => {
+    const v = Math.min(plan[k], room);
+    if (v > 0) inst[k] = v;
+    room -= v;
+    instShort += plan[k] - v;
+  });
+  const advance = Object.keys(inst).reduce((s, k) => s + inst[k], 0) + (legacy ? Number(saved.advance) || 0 : 0);
   const deductions = fines.fine + advance + tax;
   return {
     ...(saved || {}),
@@ -8317,6 +8486,7 @@ const llqaPayRec = (t, ym, o) => {
     monthDays: llqaYmDays(ym),
     from: span ? span.from : "",
     to: span ? span.to : "",
+    breaks: (span && span.breaks) || [], // v100
     bonusBreakdown: b,
     bonuses,
     extraClasses: xp,
@@ -8331,6 +8501,7 @@ const llqaPayRec = (t, ym, o) => {
     attDays: fines.attDays,
     fine: fines.fine,
     inst,
+    instShort,
     advance,
     tax,
     deductions,
@@ -8350,6 +8521,7 @@ const llqaPayStateOf = (ym, rows, set) => {
     noSalary: pick((x) => x.r.status === "pending" && (x.r.payType === "class" ? !(Number(x.r.classRate) > 0) : !(Number(x.r.baseSalary) > 0))), // v78: a teacher paid by the class needs a rate
     noBank: pick((x) => x.r.status !== "paid" && !String(x.t.bank || "").trim() && !String(x.t.accountNo || "").trim()),
     negative: pick((x) => x.r.status !== "paid" && Number(x.r.net) < 0),
+    short: pick((x) => x.r.status === "pending" && Number(x.r.instShort) > 0), // v100
     changed: pick((x) => x.r.status === "approved" && x.r.fineNow != null),
     xchanged: pick((x) => x.r.status === "approved" && x.r.extraNow != null), // v76
     cchanged: pick((x) => x.r.status === "approved" && x.r.classNow != null), // v78
@@ -8388,6 +8560,19 @@ const llqaPayOpen = (ym) => {
 
 // Teachers: a salary changed anywhere is kept (Teachers form: from the 1st of this month, after any change already
 // in force); the leaving date is kept when the status becomes resigned or terminated, and cleared when they are back
+// v100: another shift or other own hours: the days before keep the ones they had. The new ones count from today; on the day
+// of the change itself nobody is marked absent by the CRM, and a sign-in for the old hours is taken too (llqaOfficeDayAt)
+const llqaShiftKeep = (p, x, today) => {
+  const key = (t) => [llqaShiftsOf(t).join(","), t.officeStart || "", t.officeEnd || ""].join("|");
+  if (key(p) === key(x)) return x;
+  const h = Array.isArray(p.shiftHist) ? p.shiftHist.filter(Boolean) : [], last = h.find((y) => y.skip === today);
+  if (last) {
+    // changed again the same day: what they had before today stays; back to that: as if nothing had been changed
+    const same = key({ shift: last.shift, officeStart: last.start, officeEnd: last.end }) === key(x);
+    return { ...x, shiftHist: same ? h.filter((y) => y !== last) : h.map((y) => (y === last ? { ...y, at: new Date(llqaNowMs()).toISOString() } : y)) };
+  }
+  return { ...x, shiftHist: [...h, { to: llqaAddDays(today, -1), shift: p.shift || "", start: p.officeStart || "", end: p.officeEnd || "", skip: today, by: llqaPayActor(), at: new Date(llqaNowMs()).toISOString() }].slice(-24) };
+};
 const llqaTeachersChanged = (prev, next) => {
   if (!Array.isArray(prev) || !Array.isArray(next) || prev === next) return next;
   const old = new Map(prev.filter(Boolean).map((t) => [String(t.id), t]));
@@ -8415,6 +8600,11 @@ const llqaTeachersChanged = (prev, next) => {
       x = { ...x, salHist: [...(Array.isArray(x.salHist) ? x.salHist : []), { from, amount: ns, prev: os, reason: "Changed in Teachers", by: llqaPayActor(), at: new Date().toISOString() }] };
     }
     x = llqaPayFormChange(p, x, today); // v78: per class / monthly, the rate
+    x = llqaShiftKeep(p, x, today); // v100
+    if (!llqaTeacherGone(x) && llqaTeacherGone(p) && llqaIsDay(p.leftOn)) {
+      const from = llqaAddDays(p.leftOn, 1), to = llqaAddDays(today, -1); // v100: back again: the days they were away
+      if (from <= to && !llqaOnBreak(x, from)) x = { ...x, breaks: [...llqaBreaksOf(x), { from, to, by: llqaPayActor(), at: new Date().toISOString() }] };
+    }
     if (llqaTeacherGone(x) && !llqaTeacherGone(p) && !llqaIsDay(x.leftOn)) x = { ...x, leftOn: today };
     else if (!llqaTeacherGone(x) && x.leftOn) x = { ...x, leftOn: "" };
     if (x !== t) changed = true;
@@ -8562,6 +8752,7 @@ const LLQAPayChecks = ({ ym, recs, appSettings }) => {
     s.noSalary.length ? chip("ns", "No salary or rate per class: " + names(s.noSalary), c.danger) : null, // v78
     s.cchanged.length ? chip("cc", "Classes changed since approval: " + names(s.cchanged), c.warn) : null, // v78
     s.negative.length ? chip("ng", "Pay below zero: " + names(s.negative), c.danger) : null,
+    (s.short || []).length ? chip("sh", "The pay covers only a part of the advance, the rest stays open: " + names(s.short), c.warn) : null, // v100
     s.changed.length ? chip("ch", "Fines changed since approval: " + names(s.changed), c.warn) : null,
     s.noBank.length ? chip("nb", "No bank account: " + names(s.noBank), c.warn) : null,
     noDate.length ? chip("nd", "Left, no leaving date (set it in Teachers if they worked this month): " + noDate.slice(0, 3).map((t) => t.name).join(", ") + (noDate.length > 3 ? " and " + (noDate.length - 3) + " more" : ""), c.warn) : null,
@@ -8616,9 +8807,10 @@ const llqaPayRowNote = (t) => {
   const p = t && t.pay;
   if (!p) return null;
   const out = [];
-  if (p.days && p.monthDays && p.days < p.monthDays) out.push([p.days + " of " + p.monthDays + " days" + (p.from && p.from.slice(8) !== "01" ? " · joined " + llqaDayMon(p.from) : "") + (p.to && Number(p.to.slice(8)) < p.monthDays ? " · left " + llqaDayMon(p.to) : ""), c.warn]);
+  if (p.days && p.monthDays && p.days < p.monthDays) out.push([p.days + " of " + p.monthDays + " days" + (p.from && p.from.slice(8) !== "01" ? " · joined " + llqaDayMon(p.from) : "") + (p.to && Number(p.to.slice(8)) < p.monthDays ? " · left " + llqaDayMon(p.to) : "") + (p.breaks || []).map((b) => " · away " + (b.from === b.to ? "" : llqaDayMon(b.from) + " to ") + llqaDayMon(b.to)).join(""), c.warn]);
   const n = Object.keys(p.inst || {}).length;
   if (n && p.status === "pending") out.push(["Advance installment " + llqaRs(p.advance), c.accent]);
+  if (Number(p.instShort) > 0 && p.status === "pending") out.push(["Not enough pay for " + llqaRs(p.instShort) + " of the advance: it stays open", c.warn]); // v100
   if (p.fineNow != null) out.push(["Fines now " + llqaRs(p.fineNow) + " (approved with " + llqaRs(p.fine) + ")", c.warn]);
   const xt = p.status !== "paid" ? llqaExtraText(p.extraClasses) : ""; // v76: extra classes taken
   if (xt) out.push([xt, p.extraClasses && p.extraClasses.total ? c.success : c.warn]);
@@ -8626,7 +8818,7 @@ const llqaPayRowNote = (t) => {
   if (p.classes && p.status !== "paid") out.push([llqaClassText(p.classes), p.classes.amount ? c.success : c.warn]); // v78: paid by the class
   if (p.classNow != null) out.push(["Classes now " + llqaRs(p.classNow) + " (approved with " + llqaRs(p.classPay || 0) + ")", c.warn]);
   if (p.bonusBreakdown && p.bonusBreakdown.perfWhy && p.status === "pending") out.push(["Performance bonus: " + p.bonusBreakdown.perfWhy, c.textSec]);
-  if (Number(p.net) < 0 && p.status !== "paid") out.push(["Pay below zero — check the advance", c.danger]);
+  if (Number(p.net) < 0 && p.status !== "paid") out.push(["Pay below zero: the fines are more than the pay", c.danger]);
   if (!out.length) return null;
   return React.createElement("div", { style: { fontSize: 10, fontWeight: 600, marginTop: 2, display: "flex", flexDirection: "column", gap: 1 } }, out.map(([txt, col], i) => React.createElement("span", { key: i, style: { color: col } }, txt)));
 };
@@ -8636,6 +8828,7 @@ const LLQAPayLoans = ({ teachers, payHistory, setPayHistory, onNew }) => {
   const loans = llqaLoans(payHistory).slice().sort((a, b) => (String(a.given || "") < String(b.given || "") ? 1 : -1));
   const rows = loans.map((L) => ({ L, s: llqaLoanState(payHistory, L, teachers, today) }));
   const open = rows.filter((x) => !x.s.done);
+  const [back, setBack] = React.useState(null); // v100: paid back in cash
   const remove = (L) => {
     if (!confirm("Remove the advance of " + llqaRs(L.amount) + " to " + (L.teacher || "this teacher") + "? Nothing has been taken back from a paid month yet.")) return;
     setPayHistory((prev) => ({ ...(prev || {}), _loans: (Array.isArray((prev || {})._loans) ? prev._loans : []).filter((x) => !x || x.id !== L.id) }));
@@ -8676,16 +8869,64 @@ const LLQAPayLoans = ({ teachers, payHistory, setPayHistory, onNew }) => {
                   td("g", llqaIsDay(L.given) ? llqaDayMon(L.given) + " " + L.given.slice(0, 4) : "—"),
                   td("a", llqaRs(L.amount)),
                   td("i", (Number(L.installments) || 1) + " × " + llqaRs(llqaLoanPer(L)) + " from " + llqaYmName(L.start)),
-                  td("p", llqaRs(s.paid) + (s.held ? " (+" + llqaRs(s.held) + " approved)" : "")),
-                  td("l", s.done ? "✓ Paid back" : llqaRs(s.left), { color: s.done ? c.success : c.warn, fontWeight: 700 }),
+                  td("p", llqaRs(s.paid) + (s.held ? " (+" + llqaRs(s.held) + " approved)" : "") + (llqaLoanCash(L) ? " · " + llqaRs(llqaLoanCash(L)) + " in cash" : "")),
+                  td("l", s.done ? "✓ Paid back" : llqaRs(s.left) + (llqaTeacherGone(s.t) && !s.next ? " · they left: ask them for it" : ""), { color: s.done ? c.success : c.warn, fontWeight: 700 }),
                   td("n", s.done || !s.next ? "—" : llqaYmName(s.next) + ": " + llqaRs(s.nextAmt)),
                   td("r", (L.reason || "—") + (L.by ? " · by " + L.by : ""), { color: c.textSec, fontSize: 11 }),
-                  td("x", !s.paid && !s.held ? llqaMini("Remove", () => remove(L), { key: "rm", tone: "danger" }) : null),
+                  td("x", React.createElement("div", { style: { display: "flex", gap: 4, justifyContent: "flex-end", flexWrap: "wrap" } },
+                    llqaCanManage() && (!s.done || llqaLoanCash(L)) ? llqaMini("Paid in cash", () => setBack(L), { key: "bk", title: "They paid some of it back in cash: less is taken from the pay" }) : null, // v100
+                    !s.paid && !s.held ? llqaMini("Remove", () => remove(L), { key: "rm", tone: "danger" }) : null)),
                 ),
               ),
             ),
           ),
         ),
+    back ? React.createElement(LLQAPayLoanBackWin, { key: "back", id: back.id, payHistory, setPayHistory, teachers, onClose: () => setBack(null) }) : null,
+  );
+};
+// v100: some of an advance paid back in cash (also by a teacher who left): less is taken from the pay, Finance has it as money back
+const LLQAPayLoanBackWin = ({ id, payHistory, setPayHistory, teachers, onClose }) => {
+  const today = todayPK(), L = llqaLoans(payHistory).find((x) => x.id === id), s = L ? llqaLoanState(payHistory, L, teachers, today) : null;
+  const open = s ? Math.max(0, s.left - s.held) : 0, had = L && Array.isArray(L.cash) ? L.cash.filter(Boolean) : [];
+  const [f, setF] = React.useState({ amount: open ? String(open) : "", date: today, note: "" });
+  const [err, setErr] = React.useState("");
+  if (!L) return llqaShell("Paid back in cash", LLQA_GONE_TEXT, null, [llqaMini("Close", onClose, { key: "x", big: true })], { onClose });
+  const put = (fn) => setPayHistory((prev) => ({ ...(prev || {}), _loans: (Array.isArray((prev || {})._loans) ? prev._loans : []).map((x) => (x && x.id === L.id ? fn(x) : x)) }));
+  const save = () => {
+    const a = Math.round(Number(f.amount));
+    if (!(a > 0)) return setErr("Write the amount that was paid back.");
+    if (a > open) return setErr(open ? "Only " + llqaRs(open) + " is left" + (s.held ? " (" + llqaRs(s.held) + " more is in a pay that is approved)" : "") + "." : "Nothing is left of this advance.");
+    if (!llqaIsDay(f.date) || f.date > today || (llqaIsDay(L.given) && f.date < L.given)) return setErr("Choose the day it was paid back: from the day it was given until today.");
+    const cid = "lc-" + had.length + "-" + a + "-" + f.date; // (named after what was there: two people who save it in the same seconds make one entry)
+    put((x) => ({ ...x, cash: (Array.isArray(x.cash) ? x.cash : []).some((y) => y && y.id === cid) ? x.cash : [...(Array.isArray(x.cash) ? x.cash : []), { id: cid, amount: a, date: f.date, note: String(f.note || "").trim(), by: llqaPayActor(), at: new Date().toISOString() }] }));
+    onClose();
+    llqaToast({ kind: "info", ttl: 7000, text: "✓ " + llqaRs(a) + " of " + (L.teacher || "the") + (L.teacher ? "'s" : "") + " advance is paid back in cash." + (a < open ? " Left: " + llqaRs(open - a) + "." : "") });
+  };
+  return llqaShell(
+    "Paid back in cash — " + (L.teacher || ""),
+    llqaRs(L.amount) + " given" + (llqaIsDay(L.given) ? " on " + llqaDayMon(L.given) : "") + " · " + llqaRs(open) + " left" + (s.held ? " · " + llqaRs(s.held) + " in a pay that is approved" : ""),
+    React.createElement(
+      "div",
+      null,
+      open
+        ? React.createElement(
+            "div",
+            { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "0 10px" } },
+            React.createElement(Inp, { key: "a", label: "Amount (Rs)", type: "number", value: f.amount, onChange: (v) => setF({ ...f, amount: v }) }),
+            React.createElement(Inp, { key: "d", label: "Date", type: "date", value: f.date, onChange: (v) => setF({ ...f, date: v }) }),
+            React.createElement(Inp, { key: "n", label: "Note (optional)", value: f.note, onChange: (v) => setF({ ...f, note: v }) }),
+          )
+        : null,
+      had.length
+        ? React.createElement("div", { style: { fontSize: 12, marginTop: 6 } }, React.createElement("b", null, "Paid back so far"), had.map((x) =>
+            React.createElement("div", { key: x.id, style: { display: "flex", gap: 8, alignItems: "center", padding: "3px 0" } },
+              React.createElement("span", { style: { flex: 1 } }, llqaDayMon(x.date) + " · " + llqaRs(x.amount) + (x.by ? " · by " + x.by : "") + (x.note ? " · " + x.note : "")),
+              llqaMini("Undo", () => llqaConfirm("Take back this entry of " + llqaRs(x.amount) + "? It is asked for again, from the pay.", () => { put((y) => ({ ...y, cash: (y.cash || []).filter((z) => z && z.id !== x.id) })); onClose(); }, { yes: "Take it back", title: "Paid back in cash" }), { key: "u" }))))
+        : null,
+      err ? React.createElement("div", { role: "alert", style: { color: c.danger, fontSize: 12, marginTop: 6 } }, err) : null,
+    ),
+    [llqaMini("Close", onClose, { key: "x", big: true }), open ? llqaMini("✓ Save", save, { key: "ok", big: true, solid: true, tone: "success" }) : null],
+    { onClose, width: 520 },
   );
 };
 // a new advance: the teacher, the amount, the installments, the first month it is taken from, the reason
@@ -8708,6 +8949,9 @@ const LLQAPayAdvanceWin = ({ teachers, t, onSave, onClose }) => {
     if (!who) return setErr("Choose the teacher.");
     if (!(amt > 0)) return setErr("Enter the amount.");
     if (!String(reason).trim()) return setErr("Write the reason.");
+    // v100: two people who write down the same advance
+    const twin = llqaLoans((LLQAApp.ctx || {}).payrollHistory).find((L) => String(L.teacherId) === String(who.id) && Number(L.amount) === amt && L.given === todayPK());
+    if (twin && !confirm(who.name + " was given an advance of " + llqaRs(amt) + " today already" + (twin.by ? " (by " + twin.by + ")" : "") + ". Save a second one?")) return;
     onSave({ id: "ln" + llqaNewNum().toString(36), teacherId: who.id, teacher: who.name, amount: amt, installments: Math.max(1, Number(n) || 1), start, given: todayPK(), reason: String(reason).trim(), by: llqaPayActor(), at: new Date().toISOString() });
   };
   return llqaShell(
@@ -8830,7 +9074,7 @@ const llqaPaidCheck = (user, t, dates, half, type) => {
   return {};
 };
 // a teacher's day (no sign-in) as paid leave, unpaid leave or absent. "" when saved, "cancel", or why not.
-const llqaSetLeaveDay = (t, date, kind, note, force) => {
+const llqaSetLeaveDay = (t, date, kind, note, force, over) => {
   const ctx = LLQAApp.ctx || {};
   const user = ctx.user;
   const set = ctx.appSettings || {};
@@ -8838,8 +9082,19 @@ const llqaSetLeaveDay = (t, date, kind, note, force) => {
   if (!llqaAttReady()) return "Attendance is still loading — try again in a moment.";
   const uid = String(t.id);
   const h = (llqaAttView()[uid] || []).find((x) => x && x.date === date) || null;
-  if (h && !llqaIsLeaveDay(h)) return "They signed in that day — an admin corrects it in Attendance.";
-  if (!llqaCanMarkLeave(user, t, h)) return "Only their team lead, a manager or an admin marks this.";
+  // v100: an admin was sent away too (“an admin corrects it in Attendance”): now the question, and yes puts the leave there
+  if (h && !llqaIsLeaveDay(h) && !over) {
+    if (!llqaCanMarkAll(user)) return "They signed in that day. Only an admin can change it.";
+    const lock0 = llqaPayLock(uid, date);
+    if (lock0) return llqaPayLockText(lock0, date);
+    llqaConfirm(t.name + " is marked " + (h.status || "present") + " on " + llqaDayMon(date) + (/^\d/.test(String(h.checkIn || "")) ? " (signed in " + LLQABooking.fmt12(h.checkIn) + ")" : "") + ". Put " + (kind === "paid" ? "paid leave" : kind === "unpaid" ? "unpaid leave" : "absent") + " in its place?", () => {
+      const e = llqaSetLeaveDay(t, date, kind, note, force, true);
+      if (e && e !== "cancel") llqaToast({ kind: "info", text: e });
+      else if (!e) llqaToast({ kind: "info", ttl: 6000, text: "✓ " + t.name + " · " + llqaDayMon(date) + ": " + (kind === "paid" ? "paid leave" : kind === "unpaid" ? "unpaid leave" : "absent") + "." });
+    }, { yes: "Yes, change it", title: "Already signed in" });
+    return "cancel";
+  }
+  if (!llqaCanMarkLeave(user, t, over && llqaCanMarkAll(user) ? null : h)) return "Only their team lead, a manager or an admin marks this.";
   const lock = llqaPayLock(uid, date);
   if (lock) return llqaPayLockText(lock, date);
   if (kind === "paid" && !force) {
@@ -8848,8 +9103,9 @@ const llqaSetLeaveDay = (t, date, kind, note, force) => {
     if (ck.warn) {
       // v78: asked in the CRM's own window; yes saves it
       llqaConfirm(ck.warn, () => {
-        const e = llqaSetLeaveDay(t, date, kind, note, true);
+        const e = llqaSetLeaveDay(t, date, kind, note, true, over);
         if (e && e !== "cancel") llqaToast({ kind: "info", text: e });
+        else if (!e) llqaToast({ kind: "info", ttl: 6000, text: "✓ " + t.name + " · " + llqaDayMon(date) + ": paid leave." });
       }, { yes: "Give paid leave", title: "Paid leave" });
       return "cancel";
     }
@@ -8862,12 +9118,13 @@ const llqaSetLeaveDay = (t, date, kind, note, force) => {
   llqaAttWrite((prev) => {
     const list = prev[uid] || [];
     const cur = list.find((x) => x && x.date === date);
-    if (cur && !llqaIsLeaveDay(cur)) return prev;
-    const reasons = { ...((cur && cur.reasons) || {}) };
+    if (cur && !llqaIsLeaveDay(cur) && !over) return prev;
+    const reasons = over ? {} : { ...((cur && cur.reasons) || {}) };
     delete reasons.day;
     const rec = llqaWithFine(
       {
         ...(cur || {}),
+        ...(llqaDayTimes(cur) ? { was: llqaDayTimes(cur) } : {}), // v100: the sign-in, for when it was a mistake
         date,
         status: kind === "absent" ? "Absent" : "On Leave",
         paid: kind === "paid",
@@ -8894,7 +9151,76 @@ const llqaSetLeaveDay = (t, date, kind, note, force) => {
       },
       set,
       who,
-      "marked " + label + " by " + who + (why ? ": " + why : ""),
+      "marked " + label + " by " + who + (over && cur ? " (it was " + cur.status + (/^\d/.test(String(cur.checkIn || "")) ? ", signed in " + cur.checkIn : "") + ")" : "") + (why ? ": " + why : ""),
+    );
+    return { ...prev, [uid]: list.filter((x) => !x || x.date !== date).concat([rec]) };
+  });
+  return "";
+};
+// v100: when they signed in and out that day — also when “absent” or leave was put over it by mistake (kept as was)
+const llqaDayTimes = (h) => (h && llqaHm2m(h.checkIn) != null ? { in: h.checkIn, out: h.checkOut == null || h.checkOut === "" || h.checkOut === "-" ? "?" : h.checkOut } : h && h.was && llqaHm2m(h.was.in) != null ? h.was : h && !h.auto && llqaHm2m(h.lateIn) != null ? { in: h.lateIn, out: "?" } : null);
+// v100: a day corrected by an admin (a box of the month's calendar in Attendance). Before, a day without a mark closed the
+// window and saved nothing, a paid month could be changed, and an absence or leave put there had no day's pay with it
+// (nothing was cut). why it can't be corrected now, or ""
+const llqaCorrectStop = (t, date) => {
+  const ctx = LLQAApp.ctx || {};
+  if (!t || !llqaIsDay(date)) return "Choose the teacher and the day.";
+  if (!llqaCanMarkAll(ctx.user)) return "Only an admin can correct a day.";
+  const od = llqaOfficeDayAt(t, ctx.appSettings || {}, llqaNowMs()).od;
+  if (date > todayPK() && !(od && date <= od.date)) return "That day has not come yet.";
+  const p = llqaAttPath(date.slice(0, 7), llqaAttPart(t.id));
+  if (!LLQAAtt.paths.includes(p) || !LLQACloud.ready("doc:" + p)) return "Attendance is still loading — try again in a moment.";
+  const lock = llqaPayLock(String(t.id), date);
+  return lock ? llqaPayLockText(lock, date) : "";
+};
+// "" when saved, "cancel" when asked first, or why not. status: Present / Late (hm) / Half Day / Holiday / paid / unpaid / Absent
+const llqaCorrectDay = (t, date, status, hm, why) => {
+  const stop = llqaCorrectStop(t, date);
+  if (stop) return stop;
+  if (status === "paid" || status === "unpaid" || status === "Absent") return llqaSetLeaveDay(t, date, status === "Absent" ? "absent" : status, why, false, true);
+  const set = (LLQAApp.ctx || {}).appSettings || {};
+  const uid = String(t.id), who = llqaPayActor();
+  const off = llqaOffice(t, set, date), wd = llqaWorkDay(t, date, set);
+  const was = (llqaAttView()[uid] || []).find((x) => x && x.date === date) || null;
+  const o = { start: (was && was.officeStart) || off.start, end: (was && was.officeEnd) || off.end };
+  const time = llqaHm2m(hm) != null ? hm : (llqaDayTimes(was) || { in: "" }).in;
+  const lateMin = status === "Late" ? llqaLateMin(o, time) : 0;
+  if (status === "Late" && !time) return "Put the time they signed in.";
+  if (status === "Late" && !lateMin) return llqaHm12(time) + " is not late: their office hours that day are " + llqaHm12(o.start) + " – " + llqaHm12(o.end) + ". Choose Present, or correct the time.";
+  llqaAttWrite((prev) => {
+    const list = prev[uid] || [];
+    const cur = list.find((x) => x && x.date === date) || null;
+    const { paid, pending, dayPay, leaveId, leaveType, leaveBy, leaveAt, leaveNote, halfDay, was: w, ...h } = cur || {};
+    const reasons = { ...(h.reasons || {}) };
+    delete reasons.day;
+    const clear = status === "Present" || status === "Holiday";
+    const out = (llqaDayTimes(cur) || { out: "—" }).out; // still signed in: goes on being followed, unless the day is over and they are put as present
+    const over = llqaNowMs() >= llqaPkMs(date, o.start) + llqaShiftLen(o) * 60000;
+    const rec = llqaWithFine(
+      {
+        ...h,
+        date,
+        status,
+        checkIn: status === "Holiday" ? "—" : time || "—",
+        checkOut: status === "Holiday" ? "—" : llqaHm2m(out) != null ? out : out === "?" && !(clear && over) ? "?" : "—",
+        lateMin,
+        earlyMin: clear ? 0 : Number(h.earlyMin) || 0,
+        awayMin: clear ? 0 : Number(h.awayMin) || 0,
+        officeStart: o.start,
+        officeEnd: o.end,
+        offDay: wd.ok ? "" : wd.why,
+        reasons,
+        auto: false,
+        fineOverride: null,
+        device: h.device || "Admin Panel",
+        markedBy: who,
+        approved: true,
+        regularized: true,
+        regReason: why,
+      },
+      set,
+      who,
+      "corrected to " + status + " by " + who + (cur ? " (it was " + (llqaIsLeaveDay(cur) ? llqaLeaveDayText(cur) : cur.status) + ")" : "") + ": " + why,
     );
     return { ...prev, [uid]: list.filter((x) => !x || x.date !== date).concat([rec]) };
   });
@@ -8910,7 +9236,7 @@ const llqaFirstIn = (t, recs) => (llqaIsDay(t && t.firstIn) ? t.firstIn : (recs 
 const llqaAbsFirst = (t, recs, today, set) => {
   const used = llqaFirstIn(t, recs);
   if (!used) return "";
-  const base = [LLQA_ABS_FROM, llqaIsDay(set.autoAbsent) ? set.autoAbsent : "", llqaPrevYm(today.slice(0, 7)) + "-01", llqaAddDays(used, 1)]; // turned on again: from that day
+  const base = [LLQA_ABS_FROM, llqaIsDay(t.absFrom) ? t.absFrom : "", /* v100: "leave them" */ llqaIsDay(set.autoAbsent) ? set.autoAbsent : "", llqaPrevYm(today.slice(0, 7)) + "-01", llqaAddDays(used, 1)]; // turned on again: from that day
   const own = [t.joinDate, llqaIsDay(t.addedAt) ? llqaAddDays(t.addedAt, 1) : ""].filter(llqaIsDay);
   if (own.length) return base.concat(own).sort().pop();
   const seen = (recs || []).map((h) => h && h.date).filter(llqaIsDay).sort()[0];
@@ -8935,7 +9261,7 @@ const llqaAbsentDue = (nowMs) => {
     const have = new Set(recs.map((h) => h && h.date));
     for (let d = first, i = 0; d <= today && i < 70; d = llqaAddDays(d, 1), i++) {
       if (gone && d > t.leftOn) break;
-      if (have.has(d)) continue;
+      if (have.has(d) || llqaOnBreak(t, d) || llqaShiftChg(t, d)) continue; // v100
       const o = llqaOffice(t, set, d); // v91: each day's own hours (a Saturday can be the Weekend shift)
       const len = llqaShiftLen(o);
       if (nowMs < llqaPkMs(d, o.start) + len * 60000 + rules.autoOutMin * 60000) continue;
@@ -8955,7 +9281,35 @@ const llqaAbsentRun = () => {
   const nowMs = llqaNowMs();
   const view = llqaAttView(), newIn = new Map((ctx.teachers || []).filter((t) => t && !llqaIsDay(t.firstIn)).map((t) => [String(t.id), llqaFirstIn(t, view[String(t.id)])]).filter((x) => x[1])); // v95
   if (newIn.size && typeof ctx.setTeachers === "function") ctx.setTeachers((prev) => (prev || []).map((t) => (t && newIn.has(String(t.id)) && !llqaIsDay(t.firstIn) ? { ...t, firstIn: newIn.get(String(t.id)) } : t)));
-  const due = llqaAbsentDue(nowMs);
+  const due = llqaAbsentAsk(llqaAbsentDue(nowMs), nowMs);
+  if (!due.length) return false;
+  return llqaAbsentMark(due, nowMs);
+};
+/* v100: the clock marks the days as they close. Three or more days of one teacher that closed long ago without a mark are not
+   a teacher who stayed away: something was changed (their shift, a holiday, the working days), or no office computer was on.
+   Those are asked, never marked by themselves. → the days to mark now */
+const llqaAbsAsked = new Set();
+const llqaAbsentAsk = (due, nowMs) => {
+  const old = (x) => nowMs - (llqaPkMs(x.date, x.o.start) + llqaShiftLen(x.o) * 60000) > 3 * 86400000, by = new Map();
+  due.filter(old).forEach((x) => by.set(String(x.t.id), [...(by.get(String(x.t.id)) || []), x]));
+  const many = [...by.values()].filter((l) => l.length >= 3);
+  if (!many.length) return due;
+  const ids = new Set(many.map((l) => String(l[0].t.id))), hold = many.flat(), key = many.map((l) => l[0].t.id + ":" + l.length + ":" + l[l.length - 1].date).join("|");
+  if (!llqaAbsAsked.has(key)) {
+    llqaAbsAsked.add(key);
+    llqaToast({
+      kind: "absent", key: "absent-old",
+      text: "🚫 Days without a sign-in that are over for longer and not marked: " + many.slice(0, 4).map((l) => l[0].t.name + " " + llqaMany(l.length, "day") + " (" + llqaDayMon(l[0].date) + " to " + llqaDayMon(l[l.length - 1].date) + ")").join(", ") + (many.length > 4 ? " and " + llqaMany(many.length - 4, "more teacher") : "") + ". Were they absent?",
+      actions: [
+        { label: "Yes, mark absent", run: () => llqaConfirm("Mark " + llqaMany(hold.length, "day") + " as absent (unpaid)? " + many.slice(0, 8).map((l) => l[0].t.name + ": " + llqaMany(l.length, "day")).join(", ") + (many.length > 8 ? "…" : "") + ". The absent amount is cut for each.", () => llqaAbsentMark(llqaAbsentDue(llqaNowMs()).filter((x) => ids.has(String(x.t.id))), llqaNowMs()), { yes: "Mark them absent", title: "Not marked yet", danger: true }) },
+        { label: "No, leave them", run: () => { const d = llqaAddDays(todayPK(), -2); LLQAApp.ctx.setTeachers((prev) => (prev || []).map((t) => (t && ids.has(String(t.id)) ? { ...t, absFrom: d } : t))); llqaToast({ kind: "info", ttl: 6000, text: "✓ Left as they are. From " + llqaDayMon(d) + " on the CRM marks absences again." }); } },
+      ],
+    });
+  }
+  return due.filter((x) => !(ids.has(String(x.t.id)) && old(x)));
+};
+const llqaAbsentMark = (due, nowMs) => {
+  const ctx = LLQAApp.ctx || {};
   if (!due.length) return false;
   const set = ctx.appSettings || {};
   const at = new Date(nowMs).toISOString();
@@ -8984,12 +9338,17 @@ const llqaAbsentRun = () => {
   return true;
 };
 const llqaAbsentNames = (list) => list.slice(0, 4).map((x) => x.t.name + " (" + llqaDayMon(x.date) + ")").join(", ") + (list.length > 4 ? " and " + (list.length - 4) + " more" : "");
-const llqaAbsentToast = (abs) => ({
-  kind: "absent",
-  key: "absent",
-  text: "🚫 Marked absent — no sign-in by closing time: " + llqaAbsentNames(abs) + ". Unpaid unless their team lead, a manager or an admin marks paid leave.",
-  actions: [{ label: "Attendance", run: () => llqaGo("attendance", "fines") }],
-});
+const llqaAbsentToast = (abs) => {
+  const by = {};
+  abs.forEach((x) => (by[x.date] = (by[x.date] || 0) + 1));
+  const day = Object.keys(by).filter((d) => by[d] >= 5).sort((a, b) => by[b] - by[a])[0]; // v100: many on one day: a holiday nobody entered?
+  return {
+    kind: "absent",
+    key: "absent",
+    text: "🚫 Marked absent — no sign-in by closing time: " + llqaAbsentNames(abs) + ". Unpaid unless their team lead, a manager or an admin marks paid leave." + (day ? " Was " + llqaDayMon(day) + " a holiday? Enter it, and the absences are taken back." : ""),
+    actions: [{ label: "Attendance", run: () => llqaGo("attendance", "fines") }, ...(day && llqaCanManage() ? [{ label: "It was a holiday", run: () => llqaOpen("holiday", { day }) }] : [])],
+  };
+};
 // a team lead's own teachers marked absent by the CRM, today or yesterday
 const llqaLeadAbsents = (u, today) => {
   const ctx = LLQAApp.ctx || {};
@@ -9030,7 +9389,7 @@ const llqaMyAbsentToast = (list) => {
 // a leave request approved as paid or unpaid, or rejected; the days already marked follow it. "" when done.
 const llqaLeaveDecide = (id, status, pay, force) => {
   const ctx = LLQAApp.ctx || {};
-  const l = (ctx.leaves || []).find((x) => x && String(x.id) === String(id));
+  const l = id && typeof id === "object" ? id : (ctx.leaves || []).find((x) => x && String(x.id) === String(id)); // v100: or the request itself, just written
   if (!l || typeof ctx.setLeaves !== "function") return "That request isn't there any more.";
   const t = (ctx.teachers || []).find((x) => String(x.id) === String(l.teacherId)) || { id: l.teacherId, name: l.teacherName || "The teacher" };
   if (l.status === "cancelled") return t.name + " took this request back."; // v99
@@ -9051,7 +9410,7 @@ const llqaLeaveDecide = (id, status, pay, force) => {
   const who = llqaPayActor();
   const at = new Date().toISOString();
   const next = status === "approved" ? { ...l, status, pay: pay === "unpaid" ? "unpaid" : "paid", payBy: who, payAt: at } : { ...l, status, decidedBy: who, decidedAt: at };
-  ctx.setLeaves((prev) => (prev || []).map((x) => (x && String(x.id) === String(id) ? next : x)));
+  ctx.setLeaves((prev) => (prev || []).map((x) => (x && String(x.id) === String(l.id) ? next : x)));
   if (status === "approved" && typeof llqaLeaveApproved === "function") llqaLeaveApproved(next);
   llqaLeaveSync(next, t);
   return "";
@@ -9062,11 +9421,12 @@ const llqaLeaveAct = (id, status, pay) => {
 };
 // the days of a leave already in attendance (marked by the CRM at closing time, or as this leave) follow its
 // decision; a month whose pay is approved keeps its days
-const llqaLeaveSync = (l, t) => {
+const llqaLeaveSync = (l, t, old) => {
   if (!l || !t || !llqaIsDay(l.from) || !llqaAttReady()) return;
   const set = (LLQAApp.ctx || {}).appSettings || {};
   const uid = String(t.id);
-  const days = new Set(llqaDatesIn(l.from, l.to || l.from, 62));
+  const now = new Set(llqaDatesIn(l.from, l.to || l.from, 62));
+  const days = new Set([...now, ...(old ? llqaDatesIn(old.from, old.to || old.from, 62) : [])]); // v100: the days it had before too
   const who = llqaPayActor();
   llqaAttWrite((prev) => {
     const list = prev[uid] || [];
@@ -9074,9 +9434,10 @@ const llqaLeaveSync = (l, t) => {
     const out = list.map((h) => {
       if (!h || !days.has(h.date) || !llqaIsLeaveDay(h) || llqaPayLock(uid, h.date)) return h;
       if (!(String(h.leaveId || "") === String(l.id) || (h.auto && !h.leaveId))) return h;
-      if (l.status === "rejected") {
+      if (l.status === "rejected" || l.status === "cancelled" || !now.has(h.date)) {
+        if (l.status !== "rejected" && String(h.leaveId || "") !== String(l.id)) return h;
         changed = true;
-        return llqaWithFine({ ...h, status: "Absent", paid: false, pending: false, halfDay: false, leaveId: "", leaveType: "" }, set, who, "leave request rejected by " + who + " — absent (unpaid)");
+        return llqaWithFine({ ...h, status: "Absent", paid: false, pending: false, halfDay: false, leaveId: "", leaveType: "" }, set, who, (l.status === "rejected" ? "leave request rejected by " + who : l.status === "cancelled" ? "leave cancelled by " + who : "leave ended on " + llqaDayMon(l.to || l.from) + " (" + who + ")") + " — absent (unpaid)");
       }
       if (l.status === "approved") {
         changed = true;
@@ -9086,6 +9447,56 @@ const llqaLeaveSync = (l, t) => {
     });
     return changed ? { ...prev, [uid]: out } : prev;
   });
+};
+// v100: a leave that is decided, changed: paid or unpaid, another last day (they are back early, or need more days), refused
+// after all, or cancelled. Nothing could change it before: a teacher who came back early stayed "on leave" in the Timetable,
+// with substitutes in their classes. f: {how: paid | unpaid | rejected | cancelled, to}. "" when done, "cancel" when asked first
+const llqaLeaveChange = (id, f, force) => {
+  const ctx = LLQAApp.ctx || {};
+  const l = (ctx.leaves || []).find((x) => x && String(x.id) === String(id));
+  if (!l || typeof ctx.setLeaves !== "function") return "That request isn't there any more.";
+  const t = (ctx.teachers || []).find((x) => String(x.id) === String(l.teacherId)) || { id: l.teacherId, name: l.teacherName || "The teacher" };
+  if (l.status === "cancelled") return l.cancelledBy === "teacher" ? t.name + " took this request back." : "This leave is cancelled already.";
+  if (!llqaCanMarkLeave(ctx.user, t, null)) return "Only their team lead, a manager or an admin changes this.";
+  const ok = f.how === "paid" || f.how === "unpaid", end = l.to || l.from, to = ok ? f.to || end : end;
+  if (!llqaIsDay(to) || to < l.from) return "The last day can't be before the first (" + llqaDayMon(l.from) + ").";
+  const cl = ok ? llqaLeaveClash(l.teacherId, l.from, to, l.id) : null;
+  if (cl) return t.name + " already has " + (cl.type || "leave") + " " + llqaRangeLabel(cl.from, cl.to || cl.from) + ". Change that one, or pick another last day.";
+  if (f.how === "paid" && !force) {
+    const set = ctx.appSettings || {}, had = l.status === "approved" && l.pay !== "unpaid";
+    const more = llqaDatesIn(l.from, to, 62).filter((d) => llqaWorkDay(t, d, set).ok && !(had && d <= end));
+    const ck = more.length ? llqaPaidCheck(ctx.user, t, more, !!l.halfDay, l.type) : {};
+    if (ck.block) return ck.block;
+    if (ck.warn) {
+      llqaConfirm(ck.warn, () => {
+        const e = llqaLeaveChange(id, f, true);
+        if (e && e !== "cancel") llqaToast({ kind: "info", text: e });
+      }, { yes: "Give paid leave", title: "Paid leave" });
+      return "cancel";
+    }
+  }
+  const who = llqaPayActor(), at = new Date(llqaNowMs()).toISOString();
+  const next = {
+    ...l, to,
+    days: l.halfDay ? 0.5 : (llqaDays(l.from, to) || 0) + 1,
+    status: ok ? "approved" : f.how,
+    ...(ok ? { pay: f.how, payBy: who, payAt: at } : f.how === "cancelled" ? { cancelledBy: who, cancelledAt: at } : { decidedBy: who, decidedAt: at }),
+    changedBy: who, changedAt: at,
+  };
+  ctx.setLeaves((prev) => (prev || []).map((x) => (x && String(x.id) === String(id) ? next : x)));
+  llqaLeaveSync(next, t, l);
+  if (ok && (l.status !== "approved" || to > end)) llqaLeaveApproved(next);
+  else {
+    // the classes that are theirs again, and who was to take them
+    const today = todayPK();
+    const back = (ctx.covers || []).filter((x) => x && x.leaveId != null && llqaSameLeave(l, x.leaveId) && !x.cancelled && x.coverId != null && x.coverId !== "" && x.date >= today && (!ok || x.date > to));
+    const names = [...new Set(back.map((x) => x.cover || ((ctx.teachers || []).find((y) => String(y.id) === String(x.coverId)) || {}).name).filter(Boolean))];
+    llqaToast({
+      kind: "info", key: "lvch-" + l.id, ttl: back.length ? 30000 : 8000,
+      text: "✓ " + t.name + " · " + llqaRangeLabel(l.from, to) + ": " + (ok ? f.how + " leave" : f.how === "cancelled" ? "leave cancelled" : "leave not approved") + "." + (back.length ? " " + llqaMany(back.length, "class") + " with a substitute " + (back.length === 1 ? "is" : "are") + " theirs again. Tell " + names.join(", ") + "." : ""),
+    });
+  }
+  return "";
 };
 // Attendance → a day as paid leave, unpaid leave or absent (any day from last month to a month ahead)
 const LLQALeaveDayWin = ({ data, onClose }) => {
@@ -9406,6 +9817,82 @@ const LLQAExtraMarkWin = ({ data, onClose }) => {
   );
 };
 
+/* v100: the attendance follows the calendar. Eid is known the evening before, or on the day itself: a holiday entered after the
+   closing time left everybody absent on it, with the fine; and an old holiday taken out of the list made the whole team
+   absent on days that were over long ago */
+const llqaHolDays = (d) => (d && (d.kind || "holiday") === "holiday" && llqaIsDay(d.from) ? llqaDatesIn(d.from, d.to || d.from, 62) : []);
+// the days up to today that become a holiday (add) or a working day (gone) when `was` is replaced by `now`
+const llqaHolTurn = (was, now) => {
+  const today = todayPK(), id = (was || {}).id, a = new Set(llqaHolDays(was)), b = new Set(llqaHolDays(now));
+  const other = (d) => llqaCalendar().some((x) => x.id !== id && llqaHolDays(x).includes(d));
+  return { add: [...b].filter((d) => d <= today && !a.has(d) && !other(d)), gone: [...a].filter((d) => d <= today && !b.has(d) && !other(d)) };
+};
+// a holiday: nobody is absent (the day's mark goes, with its fine and a leave day used for it), who came is not late.
+// → {n: absences and leave days taken back, sum: fines taken back}. A month whose pay is approved keeps its days
+const llqaHolidayApply = (dates, name) => {
+  const days = new Set(dates || []), out = { n: 0, sum: 0 };
+  if (!days.size || !llqaAttReady()) return out;
+  const set = (LLQAApp.ctx || {}).appSettings || {}, who = llqaPayActor(), off = "holiday" + (name ? " (" + name + ")" : "");
+  const turn = (uid, h) => {
+    if (!h || !days.has(h.date) || llqaPayLock(uid, h.date)) return h;
+    const times = llqaDayTimes(h);
+    if (llqaIsLeaveDay(h) && !times) return null;
+    if (!llqaIsLeaveDay(h) && h.offDay) return h;
+    const { leaveId, leaveType, pending, paid, ...r } = h;
+    return llqaWithFine({ ...r, ...(llqaIsLeaveDay(h) ? { status: "Present", checkIn: times.in, checkOut: times.out, auto: false } : { ...(paid !== undefined ? { paid } : {}) }), offDay: off, fineOverride: null }, set, who, off + ", entered by " + who);
+  };
+  const view = llqaAttView();
+  Object.keys(view).forEach((uid) => (view[uid] || []).forEach((h) => {
+    const r = turn(uid, h);
+    if (r === h) return;
+    if (!r) out.n++;
+    out.sum += (Number(h.fine) || 0) - (r ? Number(r.fine) || 0 : 0);
+  }));
+  if (out.n || out.sum)
+    llqaAttWrite((prev) => {
+      const next = { ...prev };
+      Object.keys(prev).forEach((uid) => {
+        const l = (prev[uid] || []).map((h) => turn(uid, h)).filter(Boolean);
+        if (l.length !== (prev[uid] || []).length || l.some((h, i) => h !== prev[uid][i])) next[uid] = l;
+      });
+      return next;
+    });
+  return out;
+};
+// taken out again: who came is late as on any day (who did not is marked by the clock, or asked about when it is long ago)
+const llqaHolidayUndo = (dates) => {
+  const days = new Set(dates || []);
+  if (!days.size || !llqaAttReady()) return;
+  const set = (LLQAApp.ctx || {}).appSettings || {}, who = llqaPayActor(), T = new Map(((LLQAApp.ctx || {}).teachers || []).filter(Boolean).map((t) => [String(t.id), t]));
+  llqaAttWrite((prev) => {
+    const next = { ...prev };
+    Object.keys(prev).forEach((uid) => {
+      if (!(prev[uid] || []).some((h) => h && days.has(h.date) && /^holiday/.test(h.offDay || ""))) return;
+      next[uid] = prev[uid].map((h) => {
+        if (!h || !days.has(h.date) || !/^holiday/.test(h.offDay || "") || llqaPayLock(uid, h.date)) return h;
+        const wd = T.get(uid) ? llqaWorkDay(T.get(uid), h.date, set) : { ok: true };
+        return wd.ok || !/^holiday/.test(wd.why) ? llqaWithFine({ ...h, offDay: wd.ok ? "" : wd.why }, set, who, "not a holiday after all: " + who) : h;
+      });
+    });
+    return next;
+  });
+};
+const llqaHolRange = (l) => llqaRangeLabel(l[0], l[l.length - 1]);
+const llqaHolGoneAsk = (gone, yes, run) =>
+  llqaConfirm((gone.length === 1 ? "One day of it is" : llqaMany(gone.length, "day") + " of it are") + " over (" + llqaHolRange(gone) + "). Taken out, " + (gone.length === 1 ? "it counts as a working day" : "they count as working days") + ": a teacher without a sign-in then is absent, unpaid. Do this only when the academy was open.", run, { yes, title: "Was the academy open?", danger: true });
+// said after a holiday is in the calendar: what was taken back
+const llqaHolSaid = (r) => (r.n ? " " + llqaMany(r.n, "absence") + " of " + (r.n === 1 ? "that day is" : "those days are") + " taken back" + (r.sum > 0 ? " (" + llqaRs(r.sum) + ")" : "") + "." : r.sum > 0 ? " Fines of " + llqaRs(r.sum) + " are taken back." : "");
+const llqaCalRemove = (d) => {
+  const ctx = LLQAApp.ctx || {}, { gone } = llqaHolTurn(d, null);
+  const run = () => {
+    ctx.setCalendar((prev) => ({ ...(prev || {}), days: ((prev && prev.days) || []).filter((x) => x.id !== d.id) }));
+    setTimeout(() => llqaHolidayUndo(gone), 400); // (once the calendar has it)
+    llqaToast({ kind: "info", ttl: 6000, text: "✓ " + (d.name || "The entry") + " is out of the calendar." });
+  };
+  const text = (d.name || "this entry") + " (" + llqaRangeLabel(d.from, d.to) + ")";
+  return gone.length ? llqaHolGoneAsk(gone, "Take it out", run) : llqaConfirm("Delete " + text + "?", run, { yes: "Delete", title: "Holiday", danger: true });
+};
+
 /* ---------- holidays: every entry can be changed or deleted ---------- */
 const LLQAHolidayList = () => {
   const ctx = LLQAApp.ctx || {};
@@ -9415,10 +9902,7 @@ const LLQAHolidayList = () => {
   const list = old ? all : all.filter((d) => (d.to || d.from) >= today);
   const manage = llqaCanManage() && typeof ctx.setCalendar === "function";
   const kindText = (d) => (LLQA_DAY_KINDS.find((k) => k[0] === (d.kind || "holiday")) || LLQA_DAY_KINDS[0])[1];
-  const del = (d) => {
-    if (!confirm("Delete " + (d.name || "this entry") + " (" + llqaRangeLabel(d.from, d.to) + ")?")) return;
-    ctx.setCalendar((prev) => ({ ...(prev || {}), days: ((prev && prev.days) || []).filter((x) => x.id !== d.id) }));
-  };
+  const del = llqaCalRemove; // v100
   return React.createElement(
     "div",
     { "data-llqa": "holiday-list" },
@@ -9457,7 +9941,8 @@ const LLQAHolidayWin = ({ data, onClose }) => {
   const today = todayPK();
   const cur = data && data.id ? llqaCalendar().find((d) => d.id === data.id) || null : null;
   const formOf = (d) => ({ name: d.name || "", from: d.from, to: d.to || d.from, kind: d.kind || "holiday", note: d.note || "" });
-  const [f, setF] = React.useState(() => (cur ? llqaFormOpen(formOf(cur)) : { name: "", from: today, to: today, kind: "holiday", note: "" }));
+  const day0 = data && llqaIsDay(data.day) ? data.day : today; // v100: from the notice of a day nobody came
+  const [f, setF] = React.useState(() => (cur ? llqaFormOpen(formOf(cur)) : { name: "", from: day0, to: day0, kind: "holiday", note: "" }));
   const [err, setErr] = React.useState("");
   const save = () => {
     if (data && data.id && !cur) return setErr(LLQA_GONE_TEXT);
@@ -9473,11 +9958,18 @@ const LLQAHolidayWin = ({ data, onClose }) => {
     const by = u.name || u.role || "";
     const at = new Date().toISOString();
     const rec = { name: String(g.name).trim(), from: g.from, to: g.to || g.from, kind: g.kind || "holiday", note: String(g.note || "").trim() };
-    ctx.setCalendar((prev) => {
-      const days = (prev && prev.days) || [];
-      return { ...(prev || {}), days: cur ? days.map((x) => (x.id === cur.id ? { ...x, ...rec, changedBy: by, changedAt: at } : x)) : days.concat([{ id: llqaUid("h"), ...rec, at, by }]) };
-    });
-    llqaToast({ kind: "info", ttl: 6000, text: "✓ " + (cur ? "Changed " : "Added ") + rec.name + " (" + llqaRangeLabel(rec.from, rec.to) + ")." });
+    const turn = llqaHolTurn(cur, rec); // v100
+    const put = () => {
+      ctx.setCalendar((prev) => {
+        const days = (prev && prev.days) || [];
+        return { ...(prev || {}), days: cur ? days.map((x) => (x.id === cur.id ? { ...x, ...rec, changedBy: by, changedAt: at } : x)) : days.concat([{ id: llqaUid("h"), ...rec, at, by }]) };
+      });
+      const r = llqaHolidayApply(turn.add, rec.name);
+      if (turn.gone.length) setTimeout(() => llqaHolidayUndo(turn.gone), 400);
+      llqaToast({ kind: "info", ttl: r.n || r.sum ? 15000 : 6000, text: "✓ " + (cur ? "Changed " : "Added ") + rec.name + " (" + llqaRangeLabel(rec.from, rec.to) + ")." + llqaHolSaid(r) });
+    };
+    if (turn.gone.length) return llqaHolGoneAsk(turn.gone, "Change it", put);
+    put();
     onClose();
   };
   return llqaShell(
@@ -13214,7 +13706,9 @@ const llqaResetSecret = async (key) => {
       } catch (e) {}
       const b = fb.db.batch();
       b.set(fb.db.collection("accountPins").doc(acct.uid), llqaPinRec(acct.uid, key, acct.role, secret));
-      if (!llqaIsPinRole(acct.role)) b.set(fb.db.collection("accounts").doc(acct.uid), { mustChange: true }, { merge: true });
+      // v100: outAt ends the pages still open with the old one (only the Super Admin may write there)
+      const more = { ...(me.role === "superadmin" ? { outAt: Math.floor(llqaNowMs() / 1000) - 2 } : {}), ...(llqaIsPinRole(acct.role) ? {} : { mustChange: true }) };
+      if (Object.keys(more).length) b.set(fb.db.collection("accounts").doc(acct.uid), more, { merge: true });
       await b.commit();
       return { ok: true, secret, uid: acct.uid };
     } catch (e) {
@@ -13323,6 +13817,7 @@ const llqaCardOf = (t, keep) => {
     name: t.name || "",
     status: t.status || "",
     leftOn: t.leftOn || "",
+    ...(llqaBreaksOf(t).length ? { breaks: llqaBreaksOf(t).map((b) => ({ from: b.from, to: b.to })) } : {}), // v100
     zoom: t.zoom || "",
     department: t.department || "",
     gender: t.gender || "",
@@ -13340,7 +13835,7 @@ const llqaViewOf = (kind, key, sids, extra) => ({ id: kind + "-" + key, kind, si
 const llqaViewMemo = { key: null, out: null };
 // every view, worked out from the staff computer's data
 const llqaViewsAll = (ctx) => {
-  const deps = [ctx.teachers, ctx.students, ctx.covers, ctx.makeups, ctx.leaves, ctx.payrollHistory];
+  const deps = [ctx.teachers, ctx.students, ctx.covers, ctx.makeups, ctx.leaves, ctx.payrollHistory, ctx.rewards, ctx.qcViolations];
   const today = todayPK();
   if (llqaViewMemo.out && llqaViewMemo.day === today && llqaViewMemo.key && llqaViewMemo.key.every((x, i) => x === deps[i])) return llqaViewMemo.out;
   const from = llqaAddDays(today, -40);
@@ -13351,6 +13846,34 @@ const llqaViewsAll = (ctx) => {
   const covers = (ctx.covers || []).filter((x) => x && !x.cancelled && String(x.date || "") >= from);
   const makeups = (ctx.makeups || []).filter((m) => m && String(m.date || "9") >= from);
   const out = new Map();
+  // v100: what comes off a fee (a referral's reward, the free month of a year paid at once). The rewards are the office's
+  // list: a family's portal and a teacher's page could not read them and asked for the full fee, 120 where the office had 110
+  const off = new Map();
+  (ctx.rewards || []).forEach((r) => {
+    if (!r || r.status !== "applied" || r.referrerId == null || !r.month) return;
+    const k = String(r.referrerId);
+    if (!off.has(k)) off.set(k, []);
+    off.get(k).push({ id: r.id, kind: r.kind || "", referrerId: r.referrerId, amount: r.amount, month: r.month, status: "applied" });
+  });
+  const offOf = (sids) => {
+    const l = Array.from(sids).flatMap((x) => off.get(String(x)) || []).sort((a, b) => (String(a.id) < String(b.id) ? -1 : 1));
+    return l.length ? { rw: l } : {};
+  };
+  // v100: a teacher's score counts the quality cases too; their own page left them out and showed another score than the
+  // office. The day and whether it was waived, nothing else ("used": Quality Control is in use at all)
+  const cases = (ctx.qcViolations || []).filter(Boolean), qcFrom = llqaPrevYm(today.slice(0, 7));
+  const qcOf = (t) =>
+    cases.length
+      ? {
+          qc: [
+            { id: "used" },
+            ...cases
+              .filter((v) => String(v.date || "").slice(0, 7) >= qcFrom && (v.teacherId != null && v.teacherId !== "" ? String(v.teacherId) === String(t.id) : v.teacher === t.name))
+              .map((v) => ({ id: v.id, teacherId: t.id, date: v.date, status: v.status || "" }))
+              .sort((a, b) => (String(a.id) < String(b.id) ? -1 : 1)),
+          ],
+        }
+      : {};
   // teachers
   teachers.forEach((t) => {
     const sids = llqaClsTeacherSids({ role: "teacher", teacherId: t.id, id: t.id, name: t.name }, teachers, students, covers, makeups);
@@ -13393,7 +13916,7 @@ const llqaViewsAll = (ctx) => {
       Object.keys(row).forEach((sl) => (tt[d][sl] = llqaCellNoPhone(row[sl])));
     });
     cards.unshift({ ...t, _ttSchedule: tt });
-    out.set("t-" + t.id, llqaViewOf("t", String(t.id), sids, { tid: t.id, tname: t.name || "", cards, leaves: llqaSynLeaves(ctx.leaves, tids, from), pay, stus, ...(Object.keys(perf).length ? { perf } : {}) }));
+    out.set("t-" + t.id, llqaViewOf("t", String(t.id), sids, { tid: t.id, tname: t.name || "", cards, leaves: llqaSynLeaves(ctx.leaves, tids, from), pay, stus, ...(Object.keys(perf).length ? { perf } : {}), ...offOf(sids), ...qcOf(t) }));
   });
   // families
   const fams = new Map();
@@ -13440,7 +13963,7 @@ const llqaViewsAll = (ctx) => {
       if (o) cards.push(llqaCardOf(o, (c) => cells.has(c.day + "|" + c.slot)));
     });
     const tids = new Set(cards.map((c) => String(c.id)));
-    out.set("p-" + pid, llqaViewOf("p", pid, sids, { pid, cards, leaves: llqaSynLeaves(ctx.leaves, tids, from) }));
+    out.set("p-" + pid, llqaViewOf("p", pid, sids, { pid, cards, leaves: llqaSynLeaves(ctx.leaves, tids, from), ...offOf(sids) }));
   });
   llqaViewMemo.key = deps;
   llqaViewMemo.day = today;
@@ -13456,7 +13979,7 @@ const llqaViewPlain = (v) => {
 const llqaViewsRun = () => {
   const ctx = LLQAApp.ctx || {};
   if (!llqaIsStaffSignIn() || typeof ctx.setViews !== "function") return false;
-  if (!["views", "teachers", "students", "covers", "makeups", "leaves"].every((n) => LLQACloud.ready(n))) return false;
+  if (!["views", "teachers", "students", "covers", "makeups", "leaves", "rewards", "qcViolations"].every((n) => LLQACloud.ready(n))) return false;
   const want = llqaViewsAll(ctx);
   const have = new Map((ctx.views || []).filter((v) => v && v.id != null).map((v) => [String(v.id), v]));
   let changed = false;
@@ -13478,7 +14001,7 @@ const llqaViewsRun = () => {
 };
 // v99: what this office computer changes stands in the teacher's and the family's view at once (it waited for the next round
 // of 10 seconds: a class moved or a new student came to the teacher's screen up to 10 seconds later)
-const LLQA_VIEW_LISTS = new Set(["teachers", "students", "covers", "makeups", "leaves", "doc:data/payrollHistory"]);
+const LLQA_VIEW_LISTS = new Set(["teachers", "students", "covers", "makeups", "leaves", "rewards", "qcViolations", "doc:data/payrollHistory"]);
 const llqaViewsNext = { tm: null, from: 0 };
 const llqaViewsSoon = (name) => {
   if (!LLQA_VIEW_LISTS.has(name) || !llqaIsStaffSignIn()) return;
@@ -13641,6 +14164,8 @@ const LLQA_SCOPE = {
   trainingPrograms: { t: [["_tids", "tidA"]] },
   shifts: { t: [["studentId", "sids"], ["fromT", "tname"], ["toT", "tname"]] }, // v93: the moves of their own students (every teacher's and family's computer loaded the whole academy's, with the parents' names)
   teamLeads: { t: "all" },
+  rewards: { t: [], p: [], syn: "rw" }, // v100: only what comes off their own fee, from their view
+  qcViolations: { t: [], syn: "qc" }, // v100: for their own score
 };
 // the lists a teacher's / a family's computer may change (anything else stays on that computer)
 const LLQA_SCOPE_WRITE = {

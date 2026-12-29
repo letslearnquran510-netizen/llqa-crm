@@ -166,6 +166,8 @@ const TimetableMod = ({
     const name = llqaClean(bookForm.s);
     if (!at) return say(bT.name + " isn't saved as a teacher in the CRM yet (HR → Teachers).");
     const seen = ((bT.schedule || {})[bD] || {})[bS];
+    const badTime = llqaFamTimeBad(bookForm.t, seen && seen.t); // v100
+    if (badTime) return say(badTime);
     if (!bookModal.editing) {
       // v98: also a class at the same real time in the row of another day (a family on the other side of the world)
       const tz = LLQABooking.timezoneFor(bookForm.country || "USA", llqaClean(bookForm.state));
@@ -317,10 +319,8 @@ const TimetableMod = ({
     days.forEach((d) => {
       html += "<tr><th>" + escHTML(d) + "</th>";
       slts.forEach((s) => {
-        const cell =
-          targetTeacher.schedule &&
-          targetTeacher.schedule[d] &&
-          targetTeacher.schedule[d][s];
+        const v = ((targetTeacher.schedule || {})[d] || {})[s];
+        const cell = v === undefined || v === null || v === "" ? "F" : v; // v100: a slot never written is free, as the grid shows it (the print had "—")
         if (cell && typeof cell === "object" && cell.s) {
           html +=
             "<td class=booked><b>" +
@@ -3136,7 +3136,7 @@ const TimetableMod = ({
                   ...bookForm,
                   t: v,
                 }),
-              placeholder: "e.g. 0500 PM USA",
+              placeholder: "e.g. 5:00 PM",
             }),
           ),
           React.createElement(

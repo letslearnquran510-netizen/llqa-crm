@@ -12,15 +12,25 @@ const HRMod = ({
   const [form, setForm] = React.useState({});
 
 
+  // v100: the same person for the same work entered again: asked first, it went in twice without a word
+  const twice = (list, g, job, day) => {
+    const nm = llqaClean(g.name).toLowerCase(), work = g[job] || "Quran Teacher";
+    if (form._dupOk === nm) return null;
+    const x = (list || []).find((r) => r && llqaClean(r.name).toLowerCase() === nm && (r[job] || "Quran Teacher") === work && !/rejected|declined|left/i.test(String(r.decision || r.stage || "")));
+    return x ? { ...form, _dupOk: nm, _err: "“" + x.name + "” is already in this list (" + work + (x[day] ? ", " + llqaDateLabel(x[day]) : "") + "). Press the button again to add a second one." } : null;
+  };
+
   const saveInterview = (e) => {
     e.preventDefault();
-    if (!form.name) return setForm({ ...form, _err: "Write the candidate's name." }); // v78: in the form
+    if (!String(form.name || "").trim()) return setForm({ ...form, _err: "Write the candidate's name." }); // v78: in the form; v100: spaces alone are no name
     const cur = form.id ? (hrInterviews || []).find((x) => x.id === form.id) : null;
     if (form.id && !cur) return setForm({ ...form, _err: LLQA_GONE_TEXT });
     const g = llqaFormNow(form, cur); // v93
+    const said = cur ? null : twice(hrInterviews, g, "roleApplied", "date");
+    if (said) return setForm(said);
     const rec = {
       id: g.id || llqaNewNum(),
-      name: g.name,
+      name: llqaClean(g.name), // v100
       roleApplied: g.roleApplied || "Quran Teacher",
       date: g.date || todayPK(),
       interviewer: g.interviewer || "",
@@ -40,13 +50,15 @@ const HRMod = ({
 
   const saveHiring = (e) => {
     e.preventDefault();
-    if (!form.name) return setForm({ ...form, _err: "Write the candidate's name." }); // v78: in the form
+    if (!String(form.name || "").trim()) return setForm({ ...form, _err: "Write the candidate's name." }); // v78: in the form; v100: spaces alone are no name
     const cur = form.id ? (hrHiring || []).find((x) => x.id === form.id) : null;
     if (form.id && !cur) return setForm({ ...form, _err: LLQA_GONE_TEXT });
     const g = llqaFormNow(form, cur); // v93
+    const said = cur ? null : twice(hrHiring, g, "position", "offerDate");
+    if (said) return setForm(said);
     const rec = {
       id: g.id || llqaNewNum(),
-      name: g.name,
+      name: llqaClean(g.name), // v100
       position: g.position || "Quran Teacher",
       offerDate: g.offerDate || todayPK(),
       joiningDate: g.joiningDate || "",

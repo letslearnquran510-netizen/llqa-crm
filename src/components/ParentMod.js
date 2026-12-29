@@ -32,7 +32,6 @@ const ParentMod = ({
   const [fbCat, setFbCat] = useState("Excellent Teaching");
   const [fbCustom, setFbCustom] = useState("");
   const [fbWho, setFbWho] = useState(""); // v93: which teacher
-  const [invoiceModal, setInvoiceModal] = useState(null);
   const [dayDetail, setDayDetail] = useState(null);
   if (!stu) {
     return React.createElement(
@@ -143,22 +142,17 @@ const ParentMod = ({
         ) +
         '</div><div class="meta">' +
         escHTML(llqaAcadOut("website")) +
-        '</div></div><div style="text-align:right;"><h1 style="margin:0;border:none;padding:0;">INVOICE</h1><div class="meta">Invoice #: INV-' +
-        escHTML(inv.id) +
-        '</div><div class="meta">Date: ' +
-        escHTML(inv.date) +
+        '</div></div><div style="text-align:right;"><h1 style="margin:0;border:none;padding:0;">INVOICE</h1><div class="meta">Invoice #: ' +
+        escHTML(inv.no) +
+        (inv.date ? '</div><div class="meta">' + (inv.due ? "Due" : "Paid on") + ": " + escHTML(llqaDateLabel(inv.date)) : "") +
         '</div><div class="meta">Status: <strong style="color:' +
-        (inv.status === "paid"
-          ? "#10b981"
-          : inv.status === "overdue"
-            ? "#ef4444"
-            : "#f59e0b") +
+        (inv.status === "paid" ? "#10b981" : inv.status === "overdue" ? "#ef4444" : "#f59e0b") +
         '">' +
-        escHTML(inv.status.toUpperCase()) +
+        escHTML(invText(inv).toUpperCase()) +
         "</strong></div>" +
-        (inv.receipt
-          ? '<div class="meta">Transaction #: ' +
-            escHTML(inv.receipt) +
+        (inv.receipts.length
+          ? '<div class="meta">Receipt: ' +
+            escHTML(inv.receipts.join(", ")) +
             "</div>"
           : "") +
         "</div></div>",
@@ -203,15 +197,15 @@ const ParentMod = ({
         "</td><td>" +
         escHTML(inv.currency) +
         " " +
-        escHTML(inv.amount !== null ? inv.amount.toLocaleString() : "Not set") +
+        escHTML(inv.amount.toLocaleString()) +
         "</td></tr>",
     );
     w.document.write("</tbody></table>");
     w.document.write(
-      '<div class="total">Total Due: ' +
-        escHTML(inv.currency) +
-        " " +
-        escHTML(inv.amount !== null ? inv.amount.toLocaleString() : "Not set") +
+      '<div class="total">' + // v100: what is still to pay (a paid invoice said "Total Due" too)
+        (inv.off ? "<div style='font-size:13px;font-weight:normal;color:#444'>Referral reward: \u2212" + escHTML(inv.currency + " " + inv.off.toLocaleString()) + " (already taken off)</div>" : "") +
+        (inv.paid > 0 ? "<div style='font-size:13px;font-weight:normal;color:#444'>Paid: " + escHTML(inv.currency + " " + inv.paid.toLocaleString()) + "</div>" : "") +
+        (inv.left > 0 ? "Still to pay: " + escHTML(inv.currency + " " + inv.left.toLocaleString()) : "Nothing left to pay \u2014 thank you") +
         "</div>",
     );
     w.document.write(
@@ -224,64 +218,39 @@ const ParentMod = ({
     w.document.write("</body></html>");
     w.document.close();
   };
+  // v100: the same bills as the office's fee cycle, with what was paid and what is left. (A month half paid stood here as
+  // "pending" with the whole fee, a paid invoice was printed with "Total Due", a child without a fee had "overdue" months
+  // with "Not set", and one who left got a new "overdue" month every month)
   const invoiceHistory = (() => {
-    // v66: months are billed from enrollment (never during the trial), by the fee cycle rule
-    const _start = llqaFeeStart(stu);
-    const dor = _start ? new Date(_start.slice(0, 10) + "T12:00:00") : new Date();
-    const _cy = llqaFeeCycle(stu, arPayments);
-    const now = new Date();
-    const months = [];
-    const cursor = new Date(dor.getFullYear(), dor.getMonth(), 1);
-    const pays = arPayments || [];
-    const studentPays = pays.filter(
-      (p) => String(p.studentId) === String(stu.id),
-    );
-    while (!llqaInTrial(stu) && cursor <= now) {
-      const ym =
-        cursor.getFullYear() +
-        "-" +
-        String(cursor.getMonth() + 1).padStart(2, "0");
-      const isCurrent =
-        cursor.getFullYear() === now.getFullYear() &&
-        cursor.getMonth() === now.getMonth();
-      const monthsAgo =
-        (now.getFullYear() - cursor.getFullYear()) * 12 +
-        (now.getMonth() - cursor.getMonth());
-      // v66.2: each month is the fee cycle's bill for that month (same payments, same fee)
-      const _cm = _cy ? _cy.months.find((m) => m.ym === ym) : null;
-      const paymentRecord = _cm ? _cm.pays[0] || null : studentPays.find((p) => llqaPayMonth(p) === ym);
-      const hasPaid = _cm ? _cm.state === "paid" : !!paymentRecord;
-      let status = _cm
-        ? _cm.state === "paid" ? "paid" : _cm.state === "overdue" ? "overdue" : "pending"
-        : hasPaid ? "paid" : monthsAgo > 0 ? "overdue" : "pending";
-
-      let amt = null;
-      let curr = stu.currency || "USD";
-      if (_cm) {
-        amt = _cm.fee; // v66.2: the bill, not whatever one payment was
-        curr = (_cy && _cy.cur) || curr;
-      } else if (paymentRecord && parseFloat(paymentRecord.amount) > 0) {
-        amt = parseFloat(paymentRecord.amount);
-        curr = paymentRecord.currency || curr;
-      } else if (stu.fee_amount && parseFloat(stu.fee_amount) > 0) {
-        amt = parseFloat(stu.fee_amount);
-      }
-
-      months.push({
-        id: ym,
-        date: todayPK(cursor),
-        period: cursor.toLocaleString("en-US", {
-          month: "long",
-          year: "numeric",
-        }),
-        status: status,
-        amount: amt,
-        currency: curr,
-      });
-      cursor.setMonth(cursor.getMonth() + 1);
+    if (llqaInTrial(stu)) return [];
+    const gone = stu.status === "quit";
+    const cy = gone ? llqaFeeGone(stu) : llqaFeeCycle(stu, arPayments);
+    const cur = (cy && cy.cur) || stu.currency || "USD";
+    const row = (ym, m) => ({ id: ym, no: llqaInvNo(stu, ym), date: m.due || "", due: "", period: llqaMonthLabel(ym), currency: cur, left: 0, paid: 0, off: 0, wo: 0, receipts: [], ...m });
+    const nos = (l) => (l || []).map((x) => x.receiptNo || x.receipt || "").filter(Boolean);
+    const list = ((cy && cy.months) || []).map((m) => row(m.ym, { due: m.due, status: m.state, amount: m.fee, paid: m.paid, left: m.left, off: m.off, wo: m.wo, receipts: nos(m.pays) }));
+    // this month's bill before it is out
+    const now = today.slice(0, 7), start = String(llqaFeeStart(stu) || "").slice(0, 7);
+    if (cy && !gone && start && start <= now && !list.some((x) => x.id === now)) {
+      const d = now + "-" + String(llqaBillDay(stu)).padStart(2, "0"), first = llqaFeeStart(stu);
+      list.unshift(row(now, { due: now === start && d < first ? first : d, status: "upcoming", amount: cy.amt, left: cy.amt }));
     }
-    return months.reverse();
+    // months paid before the twelve the fee cycle goes back
+    const old = new Map(), from = list.length ? list[list.length - 1].id : "9999-99";
+    (arPayments || []).filter((p) => p && String(p.studentId) === String(stu.id)).forEach((p) => {
+      const ym = llqaPayMonth(p);
+      if (!/^\d{4}-\d{2}$/.test(ym) || ym >= from) return;
+      const o = old.get(ym) || row(ym, { due: "", date: String(p.paidDate || "").slice(0, 10), status: "paid", amount: 0, currency: p.currency || cur });
+      o.amount = llqaR2(o.amount + (Number(p.amount) || 0));
+      o.paid = o.amount;
+      o.receipts = [...o.receipts, ...nos([p])];
+      old.set(ym, o);
+    });
+    return [...list, ...[...old.values()].sort((a, b) => b.id.localeCompare(a.id))];
   })();
+  const invOwed = llqaR2(invoiceHistory.reduce((a, x) => a + (x.status === "upcoming" ? 0 : x.left), 0));
+  const invCol = (st) => (st === "paid" ? c.success : st === "overdue" ? c.danger : st === "upcoming" ? c.textSec : c.warn);
+  const invText = (inv) => (inv.left === 0 && inv.wo > 0 && inv.paid < inv.amount ? "Settled" : (LLQA_FEE_STATES[inv.status] || [inv.status])[0]);
   const SC = ({ label, value, color, sub }) =>
     React.createElement(
       "div",
@@ -1838,26 +1807,16 @@ const ParentMod = ({
           }),
           React.createElement(SC, {
             label: "Fee Status",
-            value: (llqaInTrial(stu) // v66: trial families see their trial, not a fee
-              ? "trial"
-              : invoiceHistory[0]
-                ? invoiceHistory[0].status
-                : "PENDING"
-            ).toUpperCase(),
-            color:
-              invoiceHistory[0] && invoiceHistory[0].status === "paid"
-                ? c.success
-                : invoiceHistory[0] && invoiceHistory[0].status === "overdue"
-                  ? c.danger
-                  : c.warn,
+            // v66: trial families see their trial, not a fee; v100: what is really still to pay
+            value: (llqaInTrial(stu) ? "trial" : !invoiceHistory.length ? "\u2014" : invoiceHistory.some((x) => x.status === "overdue") ? "overdue" : invText(invoiceHistory[0])).toUpperCase(),
+            color: llqaInTrial(stu) ? c.warn : !invoiceHistory.length ? c.textMuted : invoiceHistory.some((x) => x.status === "overdue") ? c.danger : invCol(invoiceHistory[0].status),
             sub: llqaInTrial(stu)
               ? llqaTrialInfo(stu).done + " of " + llqaTrialInfo(stu).target + " trial classes"
-              : (invoiceHistory[0] ? invoiceHistory[0].currency : "USD") +
-              " " +
-              (invoiceHistory[0] && invoiceHistory[0].amount !== null
-                ? invoiceHistory[0].amount.toLocaleString()
-                : "Not set") +
-              "/month",
+              : !invoiceHistory.length
+                ? "No fee is set yet"
+                : invOwed > 0
+                  ? invoiceHistory[0].currency + " " + invOwed.toLocaleString() + " to pay"
+                  : invoiceHistory[0].currency + " " + invoiceHistory[0].amount.toLocaleString() + "/month",
           }),
         ),
         myProgress[0]
@@ -2262,21 +2221,12 @@ const ParentMod = ({
               : totalLogged > 0
                 ? c.danger
                 : c.textMuted;
+        // v100: classes in a row, newest first. It counted days of the calendar: a child with classes on Monday, Wednesday
+        // and Friday who never missed one had a streak of 1. An excused class neither counts nor ends it
         let streak = 0;
-        for (let i = 0; i < 180; i++) {
-          const _d = new Date(Date.now() - i * 86400000);
-          const d =
-            _d.getFullYear() +
-            "-" +
-            String(_d.getMonth() + 1).padStart(2, "0") +
-            "-" +
-            String(_d.getDate()).padStart(2, "0");
-          const r = llqaDayRec(myProgress, d); // v73: every class of the day
-          if (r) {
-            if (r.attended === "present" || r.attended === "late") streak++;
-            else break;
-          } else if (streak === 0 && i < 2) continue;
-          else break;
+        for (const p of myProgress) {
+          if (p.attended === "present" || p.attended === "late") streak++;
+          else if (p.attended === "absent") break;
         }
         const todayObj = new Date();
         const year = todayObj.getFullYear();
@@ -2675,7 +2625,7 @@ const ParentMod = ({
                     marginTop: 6,
                   },
                 },
-                streak === 1 ? "day in a row" : "days in a row",
+                streak === 1 ? "class in a row" : "classes in a row",
               ),
             ),
           ),
@@ -3244,6 +3194,7 @@ const ParentMod = ({
           React.createElement(
             "tbody",
             null,
+            !invoiceHistory.length ? React.createElement("tr", null, React.createElement("td", { colSpan: 5, style: { padding: "14px 12px", color: c.textSec, fontSize: 12 } }, llqaInTrial(stu) ? "No invoices during the trial. The first one comes after enrolling." : "No invoices yet.")) : null, // v100
             invoiceHistory.map((inv) =>
               React.createElement(
                 "tr",
@@ -3265,7 +3216,7 @@ const ParentMod = ({
                       fontWeight: 600,
                     },
                   },
-                  "INV-" + inv.id,
+                  inv.no,
                 ),
                 React.createElement(
                   "td",
@@ -3292,23 +3243,13 @@ const ParentMod = ({
                         fontSize: 9,
                         padding: "3px 8px",
                         borderRadius: 10,
-                        background:
-                          llqaAlpha((inv.status === "paid"
-                            ? c.success
-                            : inv.status === "overdue"
-                              ? c.danger
-                              : c.warn), "22"),
-                        color:
-                          inv.status === "paid"
-                            ? c.success
-                            : inv.status === "overdue"
-                              ? c.danger
-                              : c.warn,
+                        background: llqaAlpha(invCol(inv.status), "22"),
+                        color: invCol(inv.status),
                         fontWeight: 600,
                         textTransform: "uppercase",
                       },
                     },
-                    inv.status,
+                    invText(inv),
                   ),
                 ),
                 React.createElement(
@@ -3321,11 +3262,8 @@ const ParentMod = ({
                       fontWeight: 600,
                     },
                   },
-                  inv.currency +
-                    " " +
-                    (inv.amount === null
-                      ? "Not set"
-                      : inv.amount.toLocaleString()),
+                  inv.currency + " " + inv.amount.toLocaleString(),
+                  inv.left > 0 && inv.paid > 0 ? React.createElement("div", { style: { color: c.warn, fontSize: 10 } }, inv.currency + " " + inv.left.toLocaleString() + " left") : null, // v100
                 ),
                 React.createElement(
                   "td",
