@@ -12,6 +12,7 @@ const FinanceMod = () => {
   const [fs, setFs] = useState("all");
   const [course, setCourse] = useState("all");
   const [conv, setConv] = useState({ amount: "100", from: "USD" });
+  const [flowN, setFlowN] = useState(120); // v100
   const R = llqaRates(ctx.appSettings);
   const ML = llqaMonthLabel(month);
   const ql = q.trim().toLowerCase();
@@ -271,7 +272,7 @@ const FinanceMod = () => {
     const out = [];
     llqaApAll(today).forEach((l) =>
       (l.pays || []).forEach((p) => {
-        if (p && String(p.date || "").slice(0, 7) === month) out.push({ l, p, pkr: llqaToPKR(p.amount, l.currency || "PKR", R).pkr });
+        if (p && String(p.date || "").slice(0, 7) === month) out.push({ l, p, pkr: llqaBpPKR(l, p, R).pkr });
       }),
     );
     (ctx.apLiabilities || []).forEach((l) => {
@@ -390,7 +391,7 @@ const FinanceMod = () => {
         llqaCard([llqaH("Monthly cash flow — last 6 months"), llqaTable(["Month", "In", "Out", "Net", "Closing"], six.slice().reverse().map((x) => React.createElement("tr", { key: x.ym }, llqaTd(llqaMonthLabel(x.ym), "m"), llqaTd(llqaPKR(x.inAll), "i", { color: c.success }), llqaTd(llqaPKR(x.outAll), "o", { color: c.warn }), llqaTd(llqaPKR(x.net), "n", { fontWeight: 700 }), llqaTd(closing(x.ym) == null ? "—" : llqaPKR(closing(x.ym)), "c"))))], { key: "m" }),
         llqaCard([llqaH("Cash flow forecast", "Fees falling due, bills due (repeating ones too) and salaries due."), llqaTable(["", "In", "Out", "Net"], ahead.map((a) => React.createElement("tr", { key: a.days }, llqaTd(a.days === 180 ? "Next 6 months" : "Next " + a.days + " days", "d"), llqaTd(llqaPKR(a.inPKR), "i", { color: c.success }), llqaTd(llqaPKR(a.outPKR), "o", { color: c.warn }), llqaTd(llqaPKR(a.net), "n", { fontWeight: 700, color: a.net >= 0 ? c.success : c.danger })))), owed.total ? llqaSmall("Not counted: " + llqaPKR(owed.total) + " families owe already (overdue) — Recovery may bring it in.", null, "o") : null], { key: "f" }),
       ),
-      llqaCard([llqaH("The next 30 days, day by day"), flow.length ? llqaTable(["Date", "What", "In", "Out"], flow.slice(0, 120).map((x, i) => React.createElement("tr", { key: i }, llqaTd(llqaDateLabel(x.date), "d", { whiteSpace: "nowrap" }), llqaTd(x.what, "w"), llqaTd(x.inn ? llqaPKR(x.inn) : "", "i", { color: c.success }), llqaTd(x.out ? llqaPKR(x.out) : "", "o", { color: c.warn })))) : empty("Nothing due in the next 30 days.")], { key: "d" }),
+      llqaCard([llqaH("The next 30 days, day by day"), flow.length ? llqaTable(["Date", "What", "In", "Out"], flow.slice(0, flowN).map((x, i) => React.createElement("tr", { key: i }, llqaTd(llqaDateLabel(x.date), "d", { whiteSpace: "nowrap" }), llqaTd(x.what, "w"), llqaTd(x.inn ? llqaPKR(x.inn) : "", "i", { color: c.success }), llqaTd(x.out ? llqaPKR(x.out) : "", "o", { color: c.warn })))) : empty("Nothing due in the next 30 days."), flow.length > flowN ? llqaMini("Show " + Math.min(120, flow.length - flowN) + " more of " + flow.length, () => setFlowN(flowN + 120), { key: "m" }) : null], { key: "d" }),
     ];
   } else if (tab === "reports") {
     const p = llqaFinPnl(cur);
@@ -405,7 +406,7 @@ const FinanceMod = () => {
     const exp = (name, rows) => llqaCsv(name, rows);
     const reports = [
       ["Fee collection", "Every payment received (receipts, families, months paid)", () => exp("Fee-Collection-" + today + ".csv", [["Receipt", "Family", "Type", "For", "Amount", "Currency", "PKR", "Date", "Paid by", "Reference", "Posted by"], ...pays.map((x) => [x.receiptNo || "", x.studentName || x.payer || "", x.type === "other" ? x.category : "Monthly fee", x.type === "other" ? "" : llqaPayFor(x, today), x.amount, x.currency, Math.round(pk(x)), x.paidDate, x.gateway || "", x.receipt || "", x.postedBy || ""])])],
-      ["Expense report", "Every payment out (bills and salaries)", () => exp("Expense-Report-" + today + ".csv", [["Date", "Paid to", "Category", "Amount", "Currency", "Paid by", "Reference", "By"], ...llqaApAll(today).flatMap((l) => (l.pays || []).map((x) => [x.date, l.vendor, l.category, x.amount, l.currency || "PKR", x.method || "", x.ref || "", x.by || ""]))])],
+      ["Expense report", "Every payment out (bills and salaries)", () => exp("Expense-Report-" + today + ".csv", [["Date", "Paid to", "Category", "Amount", "Currency", "Paid by", "Reference", "By", "PKR"], ...llqaApAll(today).flatMap((l) => (l.pays || []).map((x) => [x.date, l.vendor, l.category, x.amount, l.currency || "PKR", x.method || "", x.ref || "", x.by || "", Math.round(llqaBpPKR(l, x, R).pkr)]))])],
       ["Profit & loss (6 months)", "Revenue, expenses and net by month", () => exp("PnL-" + today + ".csv", [["Month", "Fees billed", "Other income", "Salaries", "Bills", "Written off", "Net", "Margin %"], ...months6.map((ym) => { const x = llqaFinPnl(ym); return [ym, Math.round(x.fees), Math.round(x.revenue - x.fees), Math.round(x.salaries), Math.round(Object.values(x.cost).reduce((a, v) => a + v, 0)), Math.round(x.wo), Math.round(x.net), x.margin == null ? "" : x.margin]; })])],
       ["Cash flow (6 months)", "Money in and out by month", () => exp("Cash-Flow-" + today + ".csv", [["Month", "In", "Out", "Net"], ...months6.map((ym) => { const x = llqaFinCash(ym); return [ym, Math.round(x.inAll), Math.round(x.outAll), Math.round(x.net)]; })])],
       ["Families owing", "Who owes what and for how long (with families who left)", () => exp("Families-Owing-" + today + ".csv", [["Student", "Parent", "Phone", "Status", "Owed", "Currency", "PKR", "Oldest due", "Days late"], ...owed.rows.map((r) => [llqaStuName(r.s), r.s.parent || "", r.s.phone || "", r.gone ? "Left" : "With the academy", r.left, r.cur, Math.round(r.pkr), r.oldest.due, r.days])])],

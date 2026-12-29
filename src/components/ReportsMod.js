@@ -52,7 +52,7 @@ const ReportsMod = ({
   };
   const inMonth = (d) => String(d || "").slice(0, 7) === month;
   // v71: this month's fees, for the line under each revenue total (what it is made of / what it leaves out)
-  const revSum = llqaSumPKR((arPayments || []).filter((p) => inMonth(p.paidDate)), RATES, (p) => ({ amount: p.amount, currency: p.currency, fallback: "USD", received: p.pkrReceived }));
+  const revSum = llqaSumPKR((arPayments || []).filter((p) => inMonth(p.paidDate)), RATES, llqaPayPick); // v100: each payment at the rate of its day, as in Finance
   const activeT = T.filter(
     (t) => t.status !== "resigned" && t.status !== "terminated",
   );
@@ -209,7 +209,9 @@ const ReportsMod = ({
     LIA.forEach((l) => {
       const m = String(l.paidDate || "").slice(0, 7);
       if (m) set[m] = 1;
+      (l.pays || []).forEach((p) => p && p.date && (set[String(p.date).slice(0, 7)] = 1)); // v100: a month with only a part payment, or only salaries, was left out
     });
+    llqaApPayroll().forEach((x) => (set[x.ym] = 1));
     return Object.keys(set)
       .sort((a, b) => (a < b ? 1 : -1))
       .map((m) => {
@@ -655,7 +657,7 @@ const ReportsMod = ({
         React.createElement(
           "span",
           null,
-          "Revenue from fee collections, expenses = staff salaries (Rs ",
+          "Revenue = fees and other income received, expenses = staff salaries (Rs ",
           fmt(monthlySalaries),
           "/mo) + paid liabilities. Fees in other currencies are counted in PKR: the PKR received for that payment, else your rate in Settings → Payment Gateways.", // v71
         ),
@@ -870,7 +872,7 @@ const ReportsMod = ({
         }),
       ),
       Table(
-        quitS,
+        quitS.slice().sort((a, b) => String(b.qDate || "").localeCompare(String(a.qDate || ""))), // v100: newest first, with the day and why
         [
           {
             h: "Student",
@@ -915,6 +917,8 @@ const ReportsMod = ({
                 color: "purple",
               }),
           },
+          { h: "Left on", render: (s) => (llqaIsDay(String(s.qDate || "").slice(0, 10)) ? llqaDateLabel(String(s.qDate).slice(0, 10)) : "\u2014") },
+          { h: "Reason", render: (s) => s.qReason || "\u2014" },
         ],
         "No students have left the academy.",
       ),
@@ -1085,7 +1089,7 @@ const ReportsMod = ({
       React.createElement("input", {
         type: "month",
         value: month,
-        onChange: (e) => setMonth(e.target.value),
+        onChange: (e) => /^\d{4}-\d{2}$/.test(e.target.value) && setMonth(e.target.value), // v100: emptied: the month stays
         style: {
           padding: "8px 10px",
           background: c.bgInput,

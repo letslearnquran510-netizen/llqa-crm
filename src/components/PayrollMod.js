@@ -20,7 +20,7 @@ const PayrollMod = ({
   const payHistory = savedPay && typeof savedPay === "object" && !Array.isArray(savedPay) ? savedPay : localPay;
   const setPayHistory = typeof setSavedPay === "function" ? setSavedPay : setLocalPay;
   const actor = (user && (user.name || user.username || (user.role === "superadmin" ? "Super Admin" : user.role))) || "Admin";
-  const [tab, setTab] = useState("current");
+  const [tab, setTab] = useState(() => llqaTakeTab("payroll", "current")); // v100: from Accounts Payable to the advances
   const [search, setSearch] = useState("");
   const [fStatus, setFStatus] = useState("all");
   const [fShift, setFShift] = useState("all");
@@ -30,6 +30,7 @@ const PayrollMod = ({
   React.useEffect(() => {
     const need = LLQAApp.ctx && LLQAApp.ctx.attNeed;
     if (typeof need === "function") need(String(selectedMonth || "").slice(0, 7));
+    setSelected([]); // v100: the ticks of one month stayed when another was chosen
   }, [selectedMonth]);
   const [modal, setModal] = useState(null);
   const [payForm, setPayForm] = useState({});
@@ -83,10 +84,11 @@ const PayrollMod = ({
     if (fShift !== "all") d = d.filter((t) => llqaHasShift(t, fShift));
     return d;
   }, [currentRecs, search, fStatus, fShift]);
+  const ytdYear = String(selectedMonth || todayPK()).slice(0, 4);
   const ytd = useMemo(() => {
     const y = {};
     teachers.forEach((t) => {
-      const recs = payHistory[t.id] || [];
+      const recs = (payHistory[t.id] || []).filter((r) => r && String(r.month || "").slice(0, 4) === ytdYear); // v100: of that year (it added up all the years)
       const totalEarned = recs
         .filter((r) => r.status === "paid")
         .reduce((s, r) => s + r.net, 0);
@@ -108,14 +110,15 @@ const PayrollMod = ({
       };
     });
     return y;
-  }, [teachers, payHistory]);
+  }, [teachers, payHistory, ytdYear]);
   const trendData = useMemo(() => {
     const months = {};
     teachers.forEach((t) => {
       (payHistory[t.id] || []).forEach((r) => {
         if (!months[r.month])
           months[r.month] = {
-            month: llqaTxt(r.month).substring(5),
+            ym: llqaTxt(r.month),
+            month: llqaYmName(r.month).slice(0, 3) + " " + llqaTxt(r.month).slice(2, 4), // v100: "Dec 26" (from January the months of two years stood mixed)
             gross: 0,
             net: 0,
             fines: 0,
@@ -127,7 +130,7 @@ const PayrollMod = ({
         months[r.month].bonuses += r.bonuses;
       });
     });
-    return Object.values(months).sort((a, b) => a.month.localeCompare(b.month));
+    return Object.values(months).sort((a, b) => a.ym.localeCompare(b.ym)).slice(-6);
   }, [teachers, payHistory]);
   const methodDist = useMemo(() => {
     const m = {};
@@ -140,75 +143,92 @@ const PayrollMod = ({
       value,
     }));
   }, [teachers]);
+  // v100: a month still pending is saved with what the screen shows. The CRM writes last month's pay as pending on the 1st:
+  // approved later, the numbers of the 1st were taken, so a fine let off, a class logged or a salary changed since then
+  // stood on the screen and not in the pay (the same after "Back to pending"). An approved month keeps its numbers
   const updateRec = (id, updater) => {
+    const live = (currentRecs.find((t) => t.id === id) || {}).pay || null;
     setPayHistory((prev) => {
-      const arr = prev[id] || [];
-      const idx = arr.findIndex((r) => r.month === selectedMonth);
-      if (idx >= 0) {
-        const next = [...arr];
-        next[idx] = updater(next[idx]);
-        return { ...prev, [id]: next };
-      } else {
-        const teacher = currentRecs.find((t) => t.id === id);
-        if (teacher && teacher.pay) {
-          return { ...prev, [id]: [...arr, updater(teacher.pay)] };
-        }
-        return prev;
-      }
+      const arr = Array.isArray((prev || {})[id]) ? prev[id] : [];
+      const idx = arr.findIndex((r) => r && r.month === selectedMonth);
+      const cur = idx >= 0 ? arr[idx] : null;
+      const from = cur && cur.status && cur.status !== "pending" ? cur : live || cur;
+      if (!from) return prev;
+      const { fineNow, extraNow, classNow, ...rec } = updater(from);
+      return { ...prev, [id]: idx >= 0 ? arr.map((r, k) => (k === idx ? rec : r)) : [...arr, rec] };
     });
   };
 
+  // v100: only a pending month is approved, only an approved one paid (another computer may have done it a moment ago)
   const approvePayment = (id) =>
-    updateRec(id, (r) => ({
-      ...r,
-      status: "approved",
-      approvedBy: actor, approvedAt: new Date().toISOString() /* v71: who approved, and when */,
-    }));
+    updateRec(id, (r) =>
+      r.status && r.status !== "pending"
+        ? r
+        : {
+            ...r,
+            status: "approved",
+            approvedBy: actor, approvedAt: new Date().toISOString() /* v71: who approved, and when */,
+          },
+    );
 
   const markAsPaid = (id) =>
-    updateRec(id, (r) => ({
-      ...r,
-      status: "paid",
-      paidDate: todayPK(),
-      paymentMethod: String((teachers.find((t) => t.id === id) || {}).bank || "").split(" - ")[0] || "Not set", // v71: a teacher with no bank set made this throw
-      paidBy: actor, // v71
-      paidAt: new Date().toISOString(),
-    }));
+    updateRec(id, (r) =>
+      r.status === "paid"
+        ? r
+        : {
+            ...r,
+            status: "paid",
+            paidDate: todayPK(),
+            paymentMethod: String((teachers.find((t) => t.id === id) || {}).bank || "").split(" - ")[0] || "Not set", // v71: a teacher with no bank set made this throw
+            paidBy: actor, // v71
+            paidAt: new Date().toISOString(),
+          },
+    );
 
   // v75: an approved month back to pending (worked out again: fines, advance installments)
   const reopenPay = (id) =>
     updateRec(id, (r) => {
-      const { approvedBy, approvedAt, fineNow, ...x } = r;
+      if (r.status !== "approved") return r;
+      const { approvedBy, approvedAt, ...x } = r;
       return { ...x, status: "pending", reopenedBy: actor, reopenedAt: new Date().toISOString() };
     });
-  const bulkApprove = () => {
-    selected.forEach((id) =>
-      updateRec(id, (r) =>
-        r.status === "pending"
-          ? { ...r, status: "approved", approvedBy: actor, approvedAt: new Date().toISOString() /* v71: who approved, and when */ }
-          : r,
-      ),
+  // v100: “Mark Paid” pressed by mistake could not be taken back: the month was paid and closed for good
+  const unpay = (t) =>
+    llqaConfirm(
+      t.name + "'s pay for " + llqaYmName(selectedMonth) + " (" + llqaRs(t.pay.net) + ") was marked paid" + (llqaIsDay(t.pay.paidDate) ? " on " + llqaDayMon(t.pay.paidDate) : "") + (t.pay.paidBy ? " by " + t.pay.paidBy : "") + ". Was it a mistake? It goes back to approved, with the same numbers. Money already sent does not come back by this.",
+      async () => {
+        if (!(await llqaCodeFor("pay", "taking back a salary marked as paid"))) return;
+        updateRec(t.id, (r) => {
+          if (r.status !== "paid") return r;
+          const { paidDate, paymentMethod, paidBy, paidAt, ...x } = r;
+          return { ...x, status: "approved", unpaidBy: actor, unpaidAt: new Date().toISOString() };
+        });
+        llqaToast({ kind: "info", ttl: 7000, text: "✓ " + t.name + " · " + llqaYmName(selectedMonth) + ": approved, not paid." });
+      },
+      { yes: "Not paid yet", title: "Marked paid by mistake?" },
     );
+  // several at once. v100: with the same code as one by one, and what was not done is said (“Mark Paid” on salaries not
+  // approved yet did nothing, without a word)
+  const picked = (st) => selected.map((id) => currentRecs.find((t) => t.id === id)).filter((t) => t && t.pay && t.pay.status === st);
+  const payNames = (l) => l.slice(0, 4).map((t) => t.name).join(", ") + (l.length > 4 ? " and " + (l.length - 4) + " more" : "");
+  const paySum = (l) => llqaRs(l.reduce((s, t) => s + (Number(t.pay.net) || 0), 0));
+  const bulkApprove = async () => {
+    const l = picked("pending");
+    if (!l.length) return llqaToast({ kind: "info", ttl: 7000, text: "Nothing to approve: these salaries are approved or paid already." });
+    if (!(await llqaCodeFor("pay", "approving salaries"))) return;
+    l.forEach((t) => approvePayment(t.id));
+    llqaToast({ kind: "info", ttl: 7000, text: "✓ " + l.length + " approved — " + paySum(l) + "." });
     setSelected([]);
   };
 
-  const bulkPay = () => {
-    selected.forEach((id) => {
-      const t = teachers.find((x) => x.id === id);
-      updateRec(id, (r) =>
-        r.status === "approved"
-          ? {
-              ...r,
-              status: "paid",
-              paidDate: todayPK(),
-              paymentMethod: String((t && t.bank) || "").split(" - ")[0] || "Not set", // v71
-              paidBy: actor,
-              paidAt: new Date().toISOString(),
-            }
-          : r,
-      );
-    });
-    setSelected([]);
+  const bulkPay = async () => {
+    const l = picked("approved"), no = picked("pending");
+    const why = no.length ? "Not approved yet, so not paid: " + payNames(no) + ". Approve first." : "";
+    if (!l.length) return llqaToast({ kind: "info", ttl: 9000, text: why || "These salaries are paid already." });
+    if (!(await llqaCodeFor("pay", "marking salaries as paid"))) return;
+    l.forEach((t) => markAsPaid(t.id));
+    llqaToast({ kind: "info", ttl: 9000, text: "✓ " + l.length + " marked paid — " + paySum(l) + "." + (why ? " " + why : "") });
+    setSelected(no.map((t) => t.id));
   };
   const openPayslip = (t) =>
     setModal({
@@ -239,6 +259,19 @@ const PayrollMod = ({
       data: t,
     });
   };
+  // v100: the history had room for 100 lines, which is one or two months of a whole team; older ones never showed. And a month
+  // the CRM had only written down (pending) stood there with the numbers of that day
+  const [histYm, setHistYm] = useState("all");
+  const [histQ, setHistQ] = useState("");
+  const [histN, setHistN] = useState(100);
+  const histYms = useMemo(() => [...new Set(teachers.flatMap((t) => (payHistory[t.id] || []).filter((r) => r && (r.status === "paid" || r.status === "approved")).map((r) => r.month)))].sort().reverse(), [teachers, payHistory]);
+  const histAll = useMemo(() => {
+    const q = histQ.trim().toLowerCase();
+    return teachers
+      .filter((t) => !q || llqaTxt(t.name).toLowerCase().includes(q) || llqaTxt(t.code).toLowerCase().includes(q))
+      .flatMap((t) => (payHistory[t.id] || []).filter((r) => r && (r.status === "paid" || r.status === "approved") && (histYm === "all" || r.month === histYm)).map((r) => ({ ...r, teacherName: t.name, code: t.code })))
+      .sort((a, b) => llqaTxt(b.month).localeCompare(llqaTxt(a.month)) || llqaTxt(a.teacherName).localeCompare(llqaTxt(b.teacherName)));
+  }, [teachers, payHistory, histYm, histQ]);
   const statusColor = (s) =>
     s === "paid"
       ? "success"
@@ -311,7 +344,7 @@ const PayrollMod = ({
         React.createElement("input", {
           type: "month",
           value: selectedMonth,
-          onChange: (e) => setSelectedMonth(e.target.value),
+          onChange: (e) => /^\d{4}-\d{2}$/.test(e.target.value) && setSelectedMonth(e.target.value), // v100: emptied: the month stays
           style: {
             padding: "8px 12px",
             background: c.bgInput,
@@ -1003,7 +1036,7 @@ const PayrollMod = ({
                       React.createElement(
                         "button",
                         {
-                          onClick: () => markAsPaid(t.id),
+                          onClick: async () => { if (await llqaCodeFor("pay", "marking a salary as paid")) markAsPaid(t.id); }, // v100: the same code as “Process Payroll”
                           title: "Mark Paid",
                           style: {
                             background: "none",
@@ -1027,6 +1060,12 @@ const PayrollMod = ({
                         },
                         React.createElement(llqaIcon("undo-2"), { size: 13 }),
                       ),
+                    t.pay.status === "paid" && t.pay.month >= LLQA_PAY_FROM &&
+                      React.createElement(
+                        "button",
+                        { onClick: () => unpay(t), title: "Marked paid by mistake", style: { background: "none", border: "none", cursor: "pointer", padding: 3, color: c.textSec } },
+                        React.createElement(llqaIcon("undo-2"), { size: 13 }),
+                      ), // v100
                     React.createElement(
                       "button",
                       {
@@ -1081,7 +1120,13 @@ const PayrollMod = ({
               fontSize: 11,
             },
           },
-          "Complete payment history across all months",
+          "Salaries approved or paid, newest first" + (histAll.length ? ": " + llqaMany(histAll.length, "payment") : ""),
+        ),
+        React.createElement(
+          "div",
+          { style: { display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 10 } },
+          llqaSearch(histQ, (v) => (setHistQ(v), setHistN(100)), "Search a teacher"),
+          llqaSel(histYm, (v) => (setHistYm(v), setHistN(100)), [["all", "All months"], ...histYms.map((m) => [m, llqaYmName(m)])], { key: "hm", title: "Month" }),
         ),
         React.createElement(
           "div",
@@ -1143,20 +1188,8 @@ const PayrollMod = ({
               "tbody",
               null,
               llqaEmptyRow("No salary payments recorded yet", "Salaries marked as paid show here, month by month."), // v70: shows only when the table is empty
-              teachers
-                .flatMap((t) =>
-                  (payHistory[t.id] || []).map((r) => ({
-                    ...r,
-                    teacherName: t.name,
-                    code: t.code,
-                  })),
-                )
-                .sort(
-                  (a, b) =>
-                    llqaTxt(b.month).localeCompare(llqaTxt(a.month)) ||
-                    llqaTxt(a.teacherName).localeCompare(llqaTxt(b.teacherName)),
-                )
-                .slice(0, 100)
+              histAll
+                .slice(0, histN)
                 .map((r, i) =>
                   React.createElement(
                     "tr",
@@ -1280,13 +1313,14 @@ const PayrollMod = ({
                           fontSize: 10,
                         },
                       },
-                      r.approvedBy ? r.approvedBy + (r.approvedAt ? " · " + llqaLocalDay(String(r.approvedAt).slice(0, 10)).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : "") : "—", // v71: and when
+                      r.approvedBy ? r.approvedBy + (r.approvedAt ? " · " + llqaLocalDay(llqaAtDay(r.approvedAt)).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : "") : "—", // v71: and when
                     ),
                   ),
                 ),
             ),
           ),
         ),
+        histAll.length > histN ? React.createElement("div", { style: { marginTop: 10 } }, llqaMini("Show " + Math.min(100, histAll.length - histN) + " more of " + histAll.length, () => setHistN(histN + 100), { key: "more", big: true })) : null, // v100
       ),
     tab === "bonuses" &&
       React.createElement(
@@ -1326,16 +1360,17 @@ const PayrollMod = ({
                 gap: 8,
               },
             },
-            [
-              ["Tenure 3+ years", "Rs 3,000", c.success],
-              ["Tenure 2 years", "Rs 2,000", c.success],
-              ["Tenure 1 year", "Rs 1,000", c.success],
-              ["Rating 4.5+", "Rs 3,000", c.purple],
-              ["Rating 4.2-4.4", "Rs 2,000", c.purple],
-              ["Rating 4.0-4.1", "Rs 1,000", c.purple],
-              ["12+ Students", "Rs 2,000", c.accent],
-              ["8+ Students", "Rs 1,000", c.accent],
-            ].map(([l, v, col]) =>
+            // v100: as set in Settings → HR & Attendance → Bonuses (the amounts of before v78 were written here for good)
+            (() => {
+              const R = llqaBonusRules(appSettings);
+              const row = (l, name, col) => l.slice().reverse().map(([min, amt]) => [name(min), llqaRs(amt), col]);
+              const all = [
+                ...row(R.ten, (n) => n + (n === 1 ? " year" : " years") + " or more with the academy", c.success),
+                ...(R.perfMode === "off" ? [] : row(R.perf, (n) => "Score " + n.toFixed(1) + " or more", c.purple)),
+                ...row(R.stu, (n) => n + " students or more", c.accent),
+              ];
+              return all.length ? all : [["No bonuses are set", "\u2014", c.textSec]];
+            })().map(([l, v, col]) =>
               React.createElement(
                 "div",
                 {
@@ -1501,7 +1536,7 @@ const PayrollMod = ({
                         fontWeight: 600,
                       },
                     },
-                    b.tenure > 0 ? "Rs " + b.tenure : "—",
+                    b.tenure > 0 ? llqaRs(b.tenure) : "—",
                   ),
                   React.createElement(
                     "td",
@@ -1515,16 +1550,15 @@ const PayrollMod = ({
                       {
                         style: {
                           color:
-                            t.rating >= 4.5
+                            b.rating >= 4.5
                               ? c.success
-                              : t.rating >= 4.0
+                              : b.rating >= 4.0
                                 ? c.accent
                                 : c.warn,
                           fontWeight: 600,
                         },
                       },
-                      t.rating,
-                      "\u2605",
+                      b.rating > 0 ? Number(b.rating).toFixed(1) + "\u2605" : "\u2014", // v100: the month's score (an old field was read: a star without a number)
                     ),
                   ),
                   React.createElement(
@@ -1536,7 +1570,7 @@ const PayrollMod = ({
                         fontWeight: 600,
                       },
                     },
-                    b.performance > 0 ? "Rs " + b.performance : "—",
+                    b.performance > 0 ? llqaRs(b.performance) : "—",
                   ),
                   React.createElement(
                     "td",
@@ -1558,7 +1592,7 @@ const PayrollMod = ({
                         fontWeight: 600,
                       },
                     },
-                    b.students > 0 ? "Rs " + b.students : "—",
+                    b.students > 0 ? llqaRs(b.students) : "—",
                   ),
                   React.createElement(
                     "td",
@@ -1921,7 +1955,7 @@ const PayrollMod = ({
               fontSize: 11,
             },
           },
-          "Year-to-date earnings, bonuses, taxes, and fines per teacher",
+          "Earnings, bonuses, taxes, and fines per teacher in " + ytdYear,
         ),
         React.createElement(
           "div",

@@ -252,15 +252,25 @@ const SubjectsMod = ({
       setModal(null);
       setCellModal(null);
     };
+    // v100: the subject the teacher does not teach is said (a new class, or another subject for one that is there)
+    const full = teachers.find((x) => x.id === f.teacherId), odd = f.sub && f.sub !== (f.editing && cell && cell.sub) ? llqaTeacherMisfit(full, "Subject", f.sub) : "";
+    if (odd) return say(full.name + " " + odd + ".");
     // v74: a student from Students is booked by the Timetable rules, so the class is theirs
     if (f.sid) {
-      const err = llqaBookFor(f.sid, t.id, CAP[f.day], hmOf(f.slotIdx), { gr: f.gr, replace: f.editing, seen: f.seen });
+      const err = llqaBookFor(f.sid, t.id, CAP[f.day], hmOf(f.slotIdx), { gr: f.gr, sub: f.sub, replace: f.editing, seen: f.seen });
       return err ? say(err) : done();
     }
     const need = [[f.s, "Student Name"], [f.sub, "Subject"]].filter(([v]) => !llqaClean(v)).map((x) => x[1]);
     if (need.length) return say("Fill in: " + need.join(", ") + ".");
+    const badTime = f.own ? "" : llqaFamTimeBad(f.t, cell && cell.t); // v100
+    if (badTime) return say(badTime);
     if (f.editing && f.own) {
       putCell(t, f.day, f.slotIdx, { ...cell, sub: f.sub, gr: f.gr || "" });
+      const too = llqaSubToo(f.own, f.sub); // v100
+      if (too.specificSubject) {
+        llqaStuPatch(f.own, too);
+        llqaToast({ kind: "info", ttl: 7000, text: "✓ " + f.sub + " is now one of " + f.own.name + "'s subjects." });
+      }
       return done();
     }
     if (!f.editing) {
@@ -3499,7 +3509,7 @@ const SubjectsMod = ({
                   ...f,
                   t: v,
                 }),
-              placeholder: "e.g. 0500 PM",
+              placeholder: "e.g. 5:00 PM",
             }),
           ),
           f.own || f.sid ? null : React.createElement(Inp, {

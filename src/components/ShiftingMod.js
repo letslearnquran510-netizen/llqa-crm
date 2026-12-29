@@ -124,7 +124,7 @@ const ShiftingMod = ({
       .sort()
       .slice(-12)
       .map(([m, n]) => ({
-        month: m.substring(5),
+        month: llqaYmName(m).slice(0, 3) + " " + m.slice(2, 4), // v100
         count: n,
       }));
   }, [shifts]);
@@ -160,7 +160,7 @@ const ShiftingMod = ({
   // v93: a move the CRM recorded itself says what happened in the Timetable (what was typed over it was dropped when saving)
   const locked = modal && modal.type === "edit" && modal.data && modal.data.auto ? "The CRM recorded this move from the Timetable: the student, the teachers and the times stay as they are." : "";
   const save = () => {
-    if (!f.student || !f.fromT || !f.toT) return;
+    if (!f.student || !f.fromT || !f.toT) return alert("Fill in the student, the teacher before and the new teacher."); // v100: Save did nothing, without a word
     // v74: classes are moved with Change classes and Move students; this window edits the record only. (v93: the code from
     // before that, which moved classes by the student's name, is gone.)
     // v93: only what was changed; a handover already conveyed stays conveyed (any edit put it back to "Pending")
@@ -180,6 +180,10 @@ const ShiftingMod = ({
     setShifts(shifts.filter((s) => s.id !== modal.data.id));
     setModal(null);
   };
+  // v100: newest first ("Recent" showed the oldest 25 once there were more), and the rest on request
+  const [moreN, setMoreN] = useState(24);
+  const newest = useMemo(() => shifts.slice().sort((a, b) => llqaTxt(b.date).localeCompare(llqaTxt(a.date)) || (Number(b.id) || 0) - (Number(a.id) || 0)), [shifts]);
+  const moreBtn = (n) => (n > moreN ? React.createElement("div", { key: "more", style: { margin: "10px 0" } }, llqaMini("Show " + Math.min(24, n - moreN) + " more of " + n, () => setMoreN(moreN + 24), { key: "b", big: true })) : null);
   const markSps = (id) =>
     setShifts(
       shifts.map((s) =>
@@ -1249,9 +1253,9 @@ const ShiftingMod = ({
                 gap: 10,
               },
             },
-            shifts
+            newest
               .filter((s) => s.sps !== "yes" && s.sps !== "na") // v74
-              .slice(0, 12)
+              .slice(0, moreN)
               .map((s) =>
                 React.createElement(
                   "div",
@@ -1357,6 +1361,7 @@ const ShiftingMod = ({
                 ),
               ),
           ),
+          moreBtn(newest.filter((x) => x.sps !== "yes" && x.sps !== "na").length), // v100
         ),
         React.createElement(
           "div",
@@ -1425,9 +1430,9 @@ const ShiftingMod = ({
                 "tbody",
                 null,
                 llqaEmptyRow("No feedback waiting", "Class shifts still waiting for the parent\u2019s feedback show here."), // v70: shows only when the table is empty
-                shifts
+                newest
                   .filter((s) => !s.feedback || s.feedback === "Pending")
-                  .slice(0, 15)
+                  .slice(0, moreN)
                   .map((s, i) =>
                     React.createElement(
                       "tr",
@@ -1554,6 +1559,7 @@ const ShiftingMod = ({
               ),
             ),
           ),
+          moreBtn(newest.filter((x) => !x.feedback || x.feedback === "Pending").length), // v100
         ),
       ),
     tab === "timeline" && !shifts.length && llqaEmptyState({ key: "shifts-none", icon: "arrow-right-left", title: "No class shifts yet", text: "When a student moves to another teacher or time (\u201cNew Shift\u201d), it is recorded here with the reason. The analytics, SPS and feedback lists and the timeline are built from those records." }), // v70
@@ -1591,7 +1597,7 @@ const ShiftingMod = ({
               background: c.border,
             },
           }),
-          shifts.slice(0, 25).map((s, i) =>
+          newest.slice(0, moreN).map((s, i) =>
             React.createElement(
               "div",
               {
@@ -1774,6 +1780,7 @@ const ShiftingMod = ({
             ),
           ),
         ),
+        moreBtn(newest.length), // v100
       ),
     modal &&
       (modal.type === "new" || modal.type === "edit") &&
@@ -2998,7 +3005,7 @@ const ShiftingMod = ({
       modal.type === "bulk" &&
       (() => {
         // v93: what the move will do, from the booking engine: every shift, student by student (see llqaBulkPlan)
-        const plan = llqaCached("bulk:" + f.bulkFromT + ">" + f.bulkToT, [teachers, LLQAApp.ctx.students], () => llqaBulkPlan(f.bulkFromT, f.bulkToT));
+        const plan = llqaCached("bulk:" + f.bulkFromT + ">" + f.bulkToT, [teachers, LLQAApp.ctx.students, LLQAApp.ctx.makeups, LLQAApp.ctx.covers, LLQAApp.ctx.leaves, LLQAApp.ctx.calendar], () => llqaBulkPlan(f.bulkFromT, f.bulkToT));
         const staying = new Map(plan.failed.map((x) => [String(x.s.id), x.why]));
         const fromBookings = f.bulkFromT ? plan.cells : [];
         const going = fromBookings.filter((b) => b.stu && !staying.has(String(b.stu.id))).length;

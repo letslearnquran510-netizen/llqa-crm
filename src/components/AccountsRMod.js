@@ -11,6 +11,7 @@ const AccountsRMod = ({ arPayments, appSettings }) => {
   const [q, setQ] = useState("");
   const [rf, setRf] = useState("all");
   const [showGone, setShowGone] = useState(false);
+  const [postN, setPostN] = useState(100); // v100
   const R = llqaRates(appSettings);
   const pays = (arPayments || []).filter(Boolean);
   const all = llqaAllCycles(today);
@@ -269,7 +270,7 @@ const AccountsRMod = ({ arPayments, appSettings }) => {
         list.length
           ? llqaTable(
               ["Receipt", "Paid by", "For", "Amount", "Date", "Posted", ""],
-              list.slice(0, 400).map((p) =>
+              list.slice(0, postN).map((p) =>
                 React.createElement(
                   "tr",
                   { key: p.id + (p.removedAt || "") },
@@ -280,8 +281,8 @@ const AccountsRMod = ({ arPayments, appSettings }) => {
                   llqaTd(llqaDateLabel(p.paidDate), "d", { whiteSpace: "nowrap" }),
                   llqaTd(
                     showGone
-                      ? [llqaSmall("Removed by " + (p.removedBy || "?") + " " + llqaDateLabel(String(p.removedAt || "").slice(0, 10)), c.danger, "a"), llqaSmall(p.removedWhy || "", null, "b")]
-                      : [llqaSmall((p.postedBy ? "by " + p.postedBy : p.source === "fee-cycle" ? "Fee Cycle" : "—") + (p.postedAt ? " · " + llqaDateLabel(String(p.postedAt).slice(0, 10)) : ""), null, "a"), p.editedBy ? llqaSmall("corrected by " + p.editedBy, c.warn, "b") : null],
+                      ? [llqaSmall("Removed by " + (p.removedBy || "?") + " " + llqaDateLabel(llqaAtDay(p.removedAt)), c.danger, "a"), llqaSmall(p.removedWhy || "", null, "b")]
+                      : [llqaSmall((p.postedBy ? "by " + p.postedBy : p.source === "fee-cycle" ? "Fee Cycle" : "—") + (p.postedAt ? " · " + llqaDateLabel(llqaAtDay(p.postedAt)) : ""), null, "a"), p.editedBy ? llqaSmall("corrected by " + p.editedBy, c.warn, "b") : null],
                     "p",
                   ),
                   llqaTd(
@@ -297,6 +298,7 @@ const AccountsRMod = ({ arPayments, appSettings }) => {
             )
           : React.createElement("div", { style: { color: c.textSec, fontSize: 12 } }, showGone ? "Nothing removed." : "No payments yet."),
       ),
+      list.length > postN ? React.createElement("div", { key: "more", style: { marginTop: 8 } }, llqaMini("Show " + Math.min(100, list.length - postN) + " more of " + list.length, () => setPostN(postN + 100), { key: "m", big: true })) : null, // v100: (older ones than 400 were left out without a word)
     ];
   } else if (tab === "defaulter") {
     const late = bills.filter((x) => x.m.left > 0 && x.m.due <= today);

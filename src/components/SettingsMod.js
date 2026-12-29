@@ -45,6 +45,7 @@ const SettingsMod = ({
     .sort((a, b) => (Date.parse(b.time) || 0) - (Date.parse(a.time) || 0));
   // v93: the filter of the sign-in log (days in Pakistan, who)
   const [logF, setLogF] = useState({ from: "", to: "", who: "Everyone" });
+  const [logN, setLogN] = useState(100); // v100
   const logOn = !!(logF.from || logF.to || logF.who !== "Everyone");
   const auditShown = !logOn
     ? auditLog
@@ -1484,7 +1485,7 @@ const SettingsMod = ({
               },
               React.createElement(Toggle, {
                 value: settings.workingSat !== false, // v72
-                onChange: (v) => update("workingSat", v),
+                onChange: (v) => setAppSettings((prev) => ({ ...(prev || {}), ...llqaWorkKeep(prev, "workingSat", v) })), // v100: the days before keep what they were
               }),
             ),
             React.createElement(
@@ -1495,7 +1496,7 @@ const SettingsMod = ({
               },
               React.createElement(Toggle, {
                 value: settings.workingSun !== false, // v72
-                onChange: (v) => update("workingSun", v),
+                onChange: (v) => setAppSettings((prev) => ({ ...(prev || {}), ...llqaWorkKeep(prev, "workingSun", v) })), // v100
               }),
             ),
             React.createElement(
@@ -1720,7 +1721,8 @@ const SettingsMod = ({
                 },
               },
               auditShown.length ? null : React.createElement("div", { key: "none", style: { color: c.textMuted, fontSize: 12, padding: 10 } }, "No sign-ins in this filter."),
-              auditShown.slice(0, 100).map((l, i) => React.createElement(LLQALogRow, { key: l._id || l.id || i, l })),
+              auditShown.slice(0, logN).map((l, i) => React.createElement(LLQALogRow, { key: l._id || l.id || i, l })),
+              auditShown.length > logN ? React.createElement("div", { key: "more" }, llqaMini("Show " + Math.min(100, auditShown.length - logN) + " more of " + auditShown.length, () => setLogN(logN + 100), { key: "b", big: true })) : null, // v100
             ),
           ),
           React.createElement(
@@ -2619,7 +2621,7 @@ const SettingsMod = ({
                       name: trimmed,
                       email: form.email || "",
                       phone: form.phone || "",
-                      group: form.group || "Other",
+                      group: form.group || "Male IBA", // v100: the group the box shows (it was saved as "Other" when the box was not touched)
                       createdAt: todayPK(),
                     },
                   ]);
@@ -2736,7 +2738,7 @@ const SettingsMod = ({
           }),
           React.createElement(Inp, {
             label: "Group / Oversees",
-            value: form.group || "",
+            value: form.group || "Other",
             onChange: (v) =>
               setForm({
                 ...form,
