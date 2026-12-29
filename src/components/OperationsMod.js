@@ -112,41 +112,8 @@ const OperationsMod = ({ setPage, teachers, students, shifts }) => {
               flexWrap: "wrap",
             },
           },
-          React.createElement("span", null, "Access: "),
-          React.createElement(
-            "span",
-            {
-              style: {
-                color: c.textSec,
-                fontWeight: 600,
-                padding: "2px 8px",
-                background: c.bgDeep,
-                borderRadius: 4,
-                border: "1px solid " + c.border,
-                fontSize: 10,
-              },
-            },
-            "Team Leads",
-          ),
-          React.createElement(
-            "span",
-            {
-              style: {
-                color: c.textMuted,
-              },
-            },
-            "\u00B7",
-          ),
-          React.createElement(
-            "span",
-            {
-              style: {
-                color: c.cyan,
-                fontWeight: 600,
-              },
-            },
-            "4 modules grouped",
-          ),
+          // v99: (it said "Access: Team Leads" to everybody)
+          React.createElement("span", { style: { color: c.cyan, fontWeight: 600 } }, llqaMany(cards.filter((x) => llqaCanOpen(x.id)).length, "page") + " open for you"),
         ),
       ),
     ),

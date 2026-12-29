@@ -13,6 +13,7 @@ const ParentMod = ({
   appSettings,
 }) => {
   const isParent = user && user.role === "parent";
+  const isT = !!user && user.role === "teacher"; // v99: the page "Families": their own students' families, to look at and to write to
   const allStudents = students || [];
   // v80: a family with several children sees each of them
   const myKids = isParent ? llqaFamKids(allStudents, user) : [];
@@ -25,7 +26,7 @@ const ParentMod = ({
   );
   const stu = isParent
     ? myStudent
-    : allStudents.find((s) => s.id === selectedStuId);
+    : allStudents.find((s) => String(s.id) === String(selectedStuId)) || allStudents[0]; // v99: (the first one, when the list came after the page)
   const [tab, setTab] = useState(() => (llqaLinkRequest() ? "requests" : "overview")); // v66: approval links open Requests
   const [noteText, setNoteText] = useState("");
   const [fbCat, setFbCat] = useState("Excellent Teaching");
@@ -44,7 +45,11 @@ const ParentMod = ({
         },
       },
       isParent
-        ? "No student linked to this parent ID. Contact administration."
+        ? LLQACloud.ready("students")
+          ? "No child is linked to this Parent ID yet. Please tell the academy."
+          : "Loading your child\u2019s page\u2026" // v99: (it said "no student linked" while the list was on its way)
+        : isT
+          ? llqaEmptyState({ icon: "users", title: "No students yet", text: "The families of your students show here." })
         : llqaEmptyState({ icon: "users", title: "No students yet", text: "Each family\u2019s portal (progress, attendance, invoices, notes) shows here once students are added." }), // v70
     );
   }
@@ -77,6 +82,7 @@ const ParentMod = ({
     isParent &&
     myFeedbacks.some(
       (f) =>
+        !(Number(f.rating) > 0) && // v99: the month's rating is not today's feedback (after it nothing could be written that day)
         new Date(f.createdAt).toLocaleDateString() === new Date().toLocaleDateString() &&
         String(f.author || "").startsWith("Parent") &&
         (tNames.length < 2 || f.teacherName === n),
@@ -975,13 +981,13 @@ const ParentMod = ({
               fontWeight: 600,
             },
           },
-          llqaLabel("\uD83D\uDC41 Admin View \u2014 Viewing as Parent of:"),
+          llqaLabel(isT ? "\uD83D\uDC41 The family of:" : "\uD83D\uDC41 Admin View \u2014 Viewing as Parent of:"),
         ),
         React.createElement(
           LLQASelect, // v70: the CRM's own list
           {
-            value: selectedStuId || "",
-            onChange: (e) => setSelectedStuId(Number(e.target.value)),
+            value: stu.id,
+            onChange: (e) => setSelectedStuId(e.target.value),
             style: {
               padding: "6px 10px",
               background: c.bgInput,
@@ -1746,7 +1752,10 @@ const ParentMod = ({
         ["reports", "Monthly Reports"], // v80
         ["feedback", "Teacher Feedback"],
         ["requests", "Requests" + (llqaParentAskCount(stu, user) ? " · " + llqaParentAskCount(stu, user) : "")], // v66 · v69: no emoji, like the other tabs
-      ].map(([k, l]) =>
+      ]
+        // v99: for a teacher: the fees only with "Accounts Receivable" switched on; requests go to the office
+        .filter(([k]) => !isT || (k !== "requests" && (k !== "invoices" || llqaCanOpen("ar"))))
+        .map(([k, l]) =>
         React.createElement(
           "button",
           {
@@ -2375,7 +2384,7 @@ const ParentMod = ({
                       lineHeight: 1,
                     },
                   },
-                  rate,
+                  totalLogged === 0 ? "—" : rate, // v99: (it said 0% before the first class)
                 ),
                 React.createElement(
                   "div",
@@ -2386,7 +2395,7 @@ const ParentMod = ({
                       color: rateColor,
                     },
                   },
-                  "%",
+                  totalLogged === 0 ? "" : "%",
                 ),
               ),
               React.createElement(
@@ -3354,6 +3363,7 @@ const ParentMod = ({
         "div",
         null,
         (() => {
+          if (isT) return null; // v99: feedback about them is the family's (and the office's) to write
           const hasFbToday = tNames.length < 2 ? fbGiven("") : !fbLeft.length; // v93: once a day for each teacher
           return hasFbToday
             ? React.createElement(
@@ -3471,7 +3481,7 @@ const ParentMod = ({
                   React.createElement("textarea", {
                     value: fbCustom,
                     onChange: (e) => setFbCustom(e.target.value),
-                    placeholder: "Write custom feedback for the parent...",
+                    placeholder: isParent ? "What would you like to say about the teacher?" : "Feedback about the teacher",
                     rows: 3,
                     style: {
                       width: "100%",
@@ -3594,7 +3604,7 @@ const ParentMod = ({
                         llqaWhenText(n.createdAt, true) + (tNames.length > 1 && n.teacherName ? " · about " + n.teacherName : ""),
                       ),
                     ),
-                    !isParent
+                    !isParent && !isT
                       ? React.createElement(
                           "button",
                           {
@@ -3623,7 +3633,8 @@ const ParentMod = ({
                         fontWeight: 600,
                       },
                     },
-                    n.text,
+                    Number(n.rating) > 0 ? React.createElement("span", { title: n.rating + " of 5", style: { color: c.warn, marginRight: 8 } }, llqaStars(n.rating)) : null, // v99
+                    llqaFbText(n),
                   ),
                 ),
               ),

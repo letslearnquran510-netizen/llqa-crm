@@ -63,7 +63,7 @@ const StudentsMod = ({
     setPf({
       id: s.id,
       lvType: "",
-      lvFrom: "",
+      lvFrom: llqaFamToday(s), // v99: today where the family lives
       lvTo: "",
       lvReason: "",
     });
@@ -78,7 +78,7 @@ const StudentsMod = ({
     // v93: what is missing is said; a leave that starts later is planned (the student stays active until its first day)
     const bad = !pf.lvType || !pf.lvFrom ? "Choose the leave type and the first day." : !llqaIsDay(pf.lvFrom) || (pf.lvTo && !llqaIsDay(pf.lvTo)) ? "Check the dates." : pf.lvTo && pf.lvTo < pf.lvFrom ? "The last day is before the first day." : "";
     if (bad) return alert(bad);
-    const later = pf.lvFrom > todayPK();
+    const later = pf.lvFrom > llqaFamToday(modal.data); // v99
     llqaLeaveOther(modal.data, { ...(later ? {} : { status: "leave" }), lvPlanned: later, lvType: pf.lvType, lvFrom: pf.lvFrom, lvTo: pf.lvTo, lvReason: pf.lvReason }); // v93: the child's other course
     setSts(
       sts.map((s) =>
@@ -1148,7 +1148,7 @@ const StudentsMod = ({
                         marginBottom: 3,
                       },
                     },
-                    "From: ",
+                    "From (their days): ",
                     React.createElement(
                       "span",
                       {
@@ -1567,7 +1567,7 @@ const StudentsMod = ({
               type: "date",
             }),
             React.createElement(Inp, {
-              label: "Return",
+              label: "Last day", // v99: (it said "Return", and the class of that day was off too)
               value: pf.lvTo || "",
               onChange: (v) =>
                 setPf({
@@ -1577,6 +1577,8 @@ const StudentsMod = ({
               type: "date",
             }),
           ),
+          // v99: the leave counts on the family's own days: which classes that is
+          React.createElement("div", { style: { color: c.textSec, fontSize: 11, lineHeight: 1.5, margin: "-2px 0 12px" } }, llqaLeaveClsText(modal.data, pf.lvFrom, pf.lvTo)),
           React.createElement(Inp, {
             label: "Reason",
             value: pf.lvReason || "",

@@ -595,6 +595,10 @@ function App() {
   // v65: what the automation screens and pop-ups read
   LLQAApp.set({ procInventory, setProcInventory, procPurchases, setProcPurchases, /* v83: procurement */ reportsDoc, setReportsDoc, /* v84: reports */ views, setViews, accounts, accountPins, autoAttendance, setAutoAttendance, /* v81 */ setUser, /* v94: one's own name */ trainingPrograms, setTrainingPrograms, parentNotes, setParentNotes, setTeacherFeedback, /* v80: training, families' messages and ratings */ teacherFeedback, hrHiring, setHrHiring, /* v78: parents' feedback (the score), new hires */ apLiabilities, setApLiabilities, finance, setFinance, /* v77: bills, the finance document */ user, setPage, page, teachers, setTeachers, students, setStudents, salesMasterData, upsertSalesMaster, dailyProgress, setDailyProgress, arPayments, waitlist, setWaitlist, messageLog, setMessageLog, messaging, setMessaging, automation, setAutomation, leaves, setLeaves, covers, setCovers, parentRequests: llqaReqsNow(parentRequests) /* v93: with the families' answers */, setParentRequests, calendar, setCalendar, setArPayments, teamLeads, setTeamLeads, setSalesMasterData, /* v95: the import */ makeups, setMakeups, leads, setLeads, rewards, setRewards, salesReferrals, setSalesReferrals, pages: visibleNav.map((n) => n.id), runnerInfo, setRunnerInfo, attendanceHistory, appSettings, attNeed, clsNeed, shifts, setShifts, payrollHistory, setPayrollHistory, qcViolations, setQcViolations, /* v93 */ setAppSettings, customRoles /* Sign-ins → + Staff sign-in (it never saw the roles: no staff member could get a sign-in) */ }); // v75: payroll (month close, reminders, My pay) // v74: shifts (handover, feedback) // v73: clsNeed (older months of class records) // v72: attNeed (older months on request) // v71: appSettings (exchange rates for the Autopilot) // v68: Dashboard "Teachers in today"
   const render = () => {
+    // v99: only a page that is open for this person. With "Block All" (or the last page switched off) the page they were on
+    // stayed there, and after a new sign-in the first page opened all the same
+    if (!visibleNav.some((n) => n.id === page)) return visibleNav.length ? null : llqaNoPages(user);
+    if (_isT && LLQA_T_PAGES[page]) return React.createElement(LLQA_T_PAGES[page], { key: "t-" + page, user, teachers: scTeachers, students: scStudents, dailyProgress, arPayments, teacherFeedback }); // v99: a teacher's own version
     switch (page) {
       case "dashboard":
         return React.createElement(DashMod, {
@@ -677,7 +681,7 @@ function App() {
           teacherFeedback: teacherFeedback,
           setTeacherFeedback: setTeacherFeedback,
           user: user,
-          students: students,
+          students: scStudents, // v99: a teacher: the families of their own students (not of those they once covered)
           setStudents: setStudents,
           teachers: teachers,
           dailyProgress: dailyProgress,
@@ -705,7 +709,7 @@ function App() {
         return React.createElement(OperationsMod, {
           setPage: setPage,
           teachers: teachers,
-          students: students,
+          students: scStudents, // v99
           shifts: shifts,
         });
       case "qc":
@@ -952,9 +956,7 @@ function App() {
                 fontSize: 11,
               },
             },
-            "No tabs allowed.",
-            React.createElement("br", null),
-            "Contact Super Admin.",
+            "No page is open for you yet.",
           ),
         visibleNav
           .filter(
@@ -1024,7 +1026,7 @@ function App() {
                           flex: 1,
                         },
                       },
-                      n.label,
+                      (_isT && LLQA_T_NAMES[n.id]) || n.label, // v99
                     ),
                   open &&
                     React.createElement(
@@ -1109,7 +1111,7 @@ function App() {
                       React.createElement(ch.icon, {
                         size: 14,
                       }),
-                      ch.label,
+                      (_isT && LLQA_T_NAMES[ch.id]) || ch.label,
                     ),
                   ),
               );
@@ -1143,7 +1145,7 @@ function App() {
               React.createElement(n.icon, {
                 size: 15,
               }),
-              open && n.label,
+              open && ((_isT && LLQA_T_NAMES[n.id]) || n.label),
             );
           }),
       ),
@@ -1274,7 +1276,7 @@ function App() {
                 color: c.text,
               },
             },
-            NAV.find((n) => n.id === page)?.label || "Portal",
+            !visibleNav.some((n) => n.id === page) ? "Portal" : (_isT && LLQA_T_NAMES[page]) || NAV.find((n) => n.id === page)?.label || "Portal", // v99
           ),
         ),
         React.createElement(

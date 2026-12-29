@@ -1074,13 +1074,15 @@ const TeachMod = ({
                       },
                     },
                     React.createElement(Badge, {
-                      text: l.status + (l.status === "approved" && l.pay ? " · " + l.pay : ""), // v76
+                      text: l.status === "cancelled" ? "taken back" : l.status + (l.status === "approved" && l.pay ? " · " + l.pay : ""), // v76; v99: by the teacher
                       color:
                         l.status === "approved"
                           ? "success"
                           : l.status === "pending"
                             ? "warn"
-                            : "danger",
+                            : l.status === "cancelled"
+                              ? "cyan"
+                              : "danger",
                     }),
                   ),
                   React.createElement(
@@ -1250,9 +1252,10 @@ const TeachMod = ({
                   React.createElement(
                     "div",
                     {
-                      style: { color: c.text, fontSize: 12, fontWeight: 500 },
+                      style: { color: c.text, fontSize: 12, fontWeight: 500, display: "flex", gap: 8, flexWrap: "wrap", alignItems: "baseline" },
                     },
-                    f.text,
+                    Number(f.rating) > 0 ? React.createElement("span", { title: f.rating + " of 5", style: { color: c.warn, whiteSpace: "nowrap" } }, llqaStars(f.rating)) : null, // v99: (a rating with a comment showed the comment only)
+                    llqaFbText(f),
                   ),
                 ),
               ),
