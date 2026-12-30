@@ -225,7 +225,6 @@ const LLQA_LGN_CSS = `
 #llqa-login .lgn-ic{flex:none;display:grid;place-items:center;width:22px;color:#8D97BE;transition:color .2s}
 #llqa-login .lgn-field:focus-within .lgn-ic{color:#E5BE62}
 #llqa-login .lgn-field input{flex:1 1 0;width:0 !important;min-width:0;height:100% !important;margin:0 !important;padding:21px 0 5px !important;border:0 !important;border-radius:0 !important;outline:0 !important;background:transparent !important;background-color:transparent !important;box-shadow:none !important;color:#F4F6FF !important;-webkit-text-fill-color:#F4F6FF;caret-color:#E5BE62;font:500 15.5px/1.2 var(--font) !important;letter-spacing:.1px;text-overflow:ellipsis;transition:none !important}
-@media (max-width:420px){#llqa-login .lgn-tag{max-width:31%}}
 #llqa-login .lgn-field input:-webkit-autofill{-webkit-box-shadow:0 0 0 40px #0B1030 inset !important;-webkit-text-fill-color:#F4F6FF}
 #llqa-login .lgn-field label{position:absolute;left:46px;top:50%;transform:translateY(-50%);color:#A3ACCE;font-size:15px;font-weight:500;pointer-events:none;white-space:nowrap;transition:top .18s ease,font-size .18s ease,color .18s ease,letter-spacing .18s ease}
 #llqa-login .lgn-field.is-up label,#llqa-login .lgn-field:focus-within label{top:15px;font-size:11.5px;letter-spacing:.3px;color:#C9B27A}
@@ -233,6 +232,7 @@ const LLQA_LGN_CSS = `
 #llqa-login .lgn-ava{flex:none;display:grid;place-items:center;width:30px;height:30px;border-radius:50%;color:#0B1030;font-size:12px;font-weight:800;letter-spacing:.3px}
 #llqa-login .lgn-t0{background:#7FE3C4}#llqa-login .lgn-t1{background:#A9C1FF}#llqa-login .lgn-t2{background:#F1D592}#llqa-login .lgn-t3{background:#CDB3FF}#llqa-login .lgn-t4{background:#FFB9AE}#llqa-login .lgn-t5{background:#A8E9F5}
 #llqa-login .lgn-tag{flex:none;max-width:38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:5px 10px;border-radius:999px;background:rgba(229,190,98,.14);border:1px solid rgba(229,190,98,.34);color:#F1D592;font-size:11.5px;font-weight:600}
+@media (max-width:430px){#llqa-login .lgn-tag{position:absolute;width:1px;height:1px;padding:0;border:0;overflow:hidden;clip-path:inset(50%)}}
 #llqa-login .lgn-x,#llqa-login .lgn-eye{flex:none;display:grid;place-items:center;width:34px;height:34px;padding:0;border:0;border-radius:50%;background:transparent;color:#AEB7D9;cursor:pointer;transition:background-color .2s,color .2s}
 #llqa-login .lgn-x:hover,#llqa-login .lgn-eye:hover{background:rgba(255,255,255,.08);color:#FFFFFF}
 #llqa-login .lgn-x:focus-visible,#llqa-login .lgn-eye:focus-visible,#llqa-login .lgn-link:focus-visible,#llqa-login .lgn-opt:focus-visible{outline:2px solid #F1D592;outline-offset:2px}
@@ -691,7 +691,7 @@ const LLQA_LGN_DAWN_CSS = `
 #llqa-login.lgn-dawn .lgn-ava{flex:none;display:grid;place-items:center;width:30px;height:30px;border-radius:50%;color:#0F1A2E;font-size:12px;font-weight:800}
 #llqa-login.lgn-dawn .lgn-t0{background:#BFEBDD}#llqa-login.lgn-dawn .lgn-t1{background:#CFDCFB}#llqa-login.lgn-dawn .lgn-t2{background:#F6E2B4}#llqa-login.lgn-dawn .lgn-t3{background:#E2D6FA}#llqa-login.lgn-dawn .lgn-t4{background:#FBD5CF}#llqa-login.lgn-dawn .lgn-t5{background:#CDEFF6}
 #llqa-login.lgn-dawn .lgn-tag{flex:none;max-width:38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:5px 10px;border-radius:999px;background:rgba(14,124,102,.09);border:1px solid rgba(14,124,102,.26);color:#0B5F4F;font-size:11.5px;font-weight:600}
-@media (max-width:420px){#llqa-login.lgn-dawn .lgn-tag{max-width:31%}}
+@media (max-width:430px){#llqa-login.lgn-dawn .lgn-tag{position:absolute;width:1px;height:1px;padding:0;border:0;overflow:hidden;clip-path:inset(50%)}}
 #llqa-login.lgn-dawn .lgn-x,#llqa-login.lgn-dawn .lgn-eye{flex:none;display:grid;place-items:center;width:34px;height:34px;padding:0;border:0;border-radius:50%;background:transparent;color:#5B6880;cursor:pointer;transition:background-color .2s,color .2s}
 #llqa-login.lgn-dawn .lgn-x:hover,#llqa-login.lgn-dawn .lgn-eye:hover{background:#EEF2F7;color:#0F1A2E}
 #llqa-login.lgn-dawn .lgn-x:focus-visible,#llqa-login.lgn-dawn .lgn-eye:focus-visible,#llqa-login.lgn-dawn .lgn-link:focus-visible{outline:2px solid #0E7C66;outline-offset:2px}
@@ -866,7 +866,8 @@ const LLQA_LGN_PEARL_CSS = `
 #llqa-login.lgn-pearl .lgn-shake-1{animation:lgnPShakeB .45s cubic-bezier(.36,.07,.19,.97) both}
 @keyframes lgnPShakeA{20%,80%{transform:translateX(-2px)}40%,60%{transform:translateX(4px)}50%{transform:translateX(-4px)}}
 @keyframes lgnPShakeB{20%,80%{transform:translateX(-2px)}40%,60%{transform:translateX(4px)}50%{transform:translateX(-4px)}}
-@media (max-width:420px){#llqa-login.lgn-pearl .lgn-tag{max-width:31%}#llqa-login.lgn-pearl .lgn-pin{gap:8px}}
+@media (max-width:430px){#llqa-login.lgn-pearl .lgn-tag{position:absolute;width:1px;height:1px;padding:0;border:0;overflow:hidden;clip-path:inset(50%)}}
+@media (max-width:420px){#llqa-login.lgn-pearl .lgn-pin{gap:8px}}
 @media (max-width:900px){
  #llqa-login .lgn-pwrap{--ph:min(34vh,300px);grid-template-columns:minmax(0,1fr);align-content:start}
  #llqa-login .lgn-pcol{display:contents}
@@ -1390,7 +1391,8 @@ const LLQA_LGN_MERI_CSS = `
 #llqa-login.lgn-meri .lgn-shake-1{animation:lgnMShakeB .42s cubic-bezier(.36,.07,.19,.97) both}
 @keyframes lgnMShakeA{20%,80%{transform:translateX(-2px)}40%,60%{transform:translateX(4px)}50%{transform:translateX(-4px)}}
 @keyframes lgnMShakeB{20%,80%{transform:translateX(-2px)}40%,60%{transform:translateX(4px)}50%{transform:translateX(-4px)}}
-@media (max-width:420px){#llqa-login.lgn-meri .lgn-tag{max-width:31%}#llqa-login.lgn-meri .lgn-pin{gap:6px}}
+@media (max-width:430px){#llqa-login.lgn-meri .lgn-tag{position:absolute;width:1px;height:1px;padding:0;border:0;overflow:hidden;clip-path:inset(50%)}}
+@media (max-width:420px){#llqa-login.lgn-meri .lgn-pin{gap:6px}}
 @media (max-width:900px){
  #llqa-login .lgn-mwrap{grid-template-columns:minmax(0,1fr);align-content:start}
  #llqa-login .lgn-mpanel{order:-1;padding:22px 16px 20px;gap:16px;animation:none}
@@ -1425,6 +1427,7 @@ const LoginScreen = ({ onLogin, appSettings: llqaSet0 }) => {
   const [error, setError] = useState("");
   // v87: one sign-in page — who (a name from the list, a teacher's code or a Parent ID), then the password or PIN
   const [who, setWho] = useState(llqaLgnStart);
+  const lgnKept = React.useRef(who ? who.key : "").current; // v101: whose name the page opened with (the last one on this computer)
   const [whoText, setWhoText] = useState("");
   const [secret, setSecret] = useState("");
   const [lgnNote, setLgnNote] = useState("");
@@ -1632,7 +1635,10 @@ const LoginScreen = ({ onLogin, appSettings: llqaSet0 }) => {
     }
     if (!r.ok) {
       v81Set({ busy: false });
-      return setError(r.error === "none" ? p.none : r.error);
+      // v101: on a computer that several people use, the page still has the last person's name: whose password was wrong is said
+      const w = over && over.who;
+      const last = w && w.key === lgnKept && w.name && /^Wrong (PIN|password)\.$/.test(r.error || "");
+      return setError(r.error === "none" ? p.none : last ? r.error.slice(0, -1) + " for " + w.name + ". Not you? Press \u2715 beside the name." : r.error);
     }
     return v81In(role, over, p, r);
   };
@@ -1801,6 +1807,11 @@ const LoginScreen = ({ onLogin, appSettings: llqaSet0 }) => {
       } catch (e) {}
     }, 40);
   };
+  // v101: "Wrong password" goes when the next one is typed (it stood there as if the new one were wrong, too)
+  const lgnType = (v) => {
+    setSecret(v);
+    if (error && v) setError("");
+  };
   const lgnPick = (p) => {
     setWho(p);
     setWhoText("");
@@ -1909,8 +1920,8 @@ const LoginScreen = ({ onLogin, appSettings: llqaSet0 }) => {
         React.createElement(LLQALgnPass, { key: "n2", id: "lgn-new2", label: "The same password again", value: v81.secret2, onChange: (v) => v81Set({ secret2: v }), autoComplete: "new-password" }),
       ]
     : pinKind
-      ? [React.createElement(LLQALgnPinField, { key: "pin", value: secret, onChange: setSecret, inputRef: lgnSecRef })]
-      : [React.createElement(LLQALgnPass, { key: "pw", id: "lgn-pass", label: who ? "Password" : "Password or PIN", value: secret, onChange: setSecret, inputRef: lgnSecRef })];
+      ? [React.createElement(LLQALgnPinField, { key: "pin", value: secret, onChange: lgnType, inputRef: lgnSecRef })]
+      : [React.createElement(LLQALgnPass, { key: "pw", id: "lgn-pass", label: who ? "Password" : "Password or PIN", value: secret, onChange: lgnType, inputRef: lgnSecRef })];
   // v88: the card is the same in both designs; around it, Night (as v87 made it) or Dawn
   const lgnDawn = lgnLook === "dawn";
   const lgnPearl = lgnLook === "pearl"; // v89

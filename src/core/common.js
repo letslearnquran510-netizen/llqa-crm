@@ -846,6 +846,58 @@ const LLQAPatch = (() => {
   return { TT, is, isMap, isCell, diff, apply, merge, less, args, flat, booked, sameClass, taken, cells: (patch) => patch.e.some((en) => isCell(en.p)) };
 })();
 
+// v101: changes to a teacher's month of attendance, day by day: {put: {date: record}, del: dates, fresh: dates that were empty on
+// this computer}. The month is one list in the cloud. A sign-in and a change by the office in the same second (or by a computer
+// without internet) wrote over each other: the sign-in was gone, and the day became an absence with its fine. Now only the days
+// that changed wait, and they are laid on the list as it is in the cloud at that moment
+const LLQADays = (() => {
+  const by = (l) => Object.fromEntries((Array.isArray(l) ? l : []).filter((r) => r && r.date).map((r) => [r.date, r]));
+  const make = (put, del, fresh) => ({ __llqaDays: 1, put, del: [...del], fresh: [...fresh] });
+  // what two versions of a list differ in
+  const of = (was, now) => {
+    const b = by(was), n = by(now), put = {}, fresh = [];
+    Object.keys(n).forEach((d) => {
+      if (b[d] && llqaStable(b[d]) === llqaStable(n[d])) return;
+      put[d] = n[d];
+      if (!b[d]) fresh.push(d);
+    });
+    return make(put, Object.keys(b).filter((d) => !n[d]), fresh);
+  };
+  // two changes, one after the other, as one
+  const plus = (a, b) => {
+    if (!a || !b) return a || b;
+    const put = { ...a.put }, del = new Set(a.del), fresh = new Set(a.fresh);
+    Object.keys(b.put).forEach((d) => {
+      if (b.fresh.includes(d) && !(d in a.put) && !del.has(d)) fresh.add(d);
+      del.delete(d);
+      put[d] = b.put[d];
+    });
+    b.del.forEach((d) => {
+      delete put[d];
+      fresh.delete(d);
+      del.add(d);
+    });
+    return make(put, del, fresh);
+  };
+  // what is left of a change after "gone" was saved (a day changed again while it was on its way) → null: nothing
+  const less = (now, gone) => {
+    const put = {}, del = now.del.filter((d) => !gone.del.includes(d));
+    Object.keys(now.put).forEach((d) => {
+      if (!gone.put[d] || llqaStable(gone.put[d]) !== llqaStable(now.put[d])) put[d] = now.put[d];
+    });
+    return Object.keys(put).length || del.length ? make(put, del, now.fresh.filter((d) => put[d] && !gone.put[d] && !gone.del.includes(d))) : null;
+  };
+  // the list with the change (nothing left: undefined)
+  const lay = (list, ch) => {
+    const there = by(list), put = {};
+    Object.keys(ch.put).forEach((d) => (put[d] = there[d] && ch.fresh.includes(d) ? llqaAttMeet(there[d], ch.put[d]) : ch.put[d]));
+    return llqaAttApply({ l: list }, { l: { put, del: ch.del } }).l;
+  };
+  // the list has it already
+  const holds = (list, ch) => llqaStable(lay(list, ch) || []) === llqaStable(llqaAttApply({ l: list }, { l: { put: {}, del: [] } }).l || []);
+  return { is: (v) => !!(v && v.__llqaDays === 1), of, plus, less, lay, holds };
+})();
+
 // v98: what a plan changed (was: the list it was made from, now: what it made of it), laid on the newest list, field by field
 // and box by box. Whole teachers were put back: a class another computer had booked with them a moment before was gone
 const llqaOnto = (was, now) => {
@@ -870,7 +922,7 @@ const LLQAPending = (() => {
   let uid = "", all = null, saveT = null, dirty = false, gone = false, kept = false, beat = Date.now();
   const some = () => !!all && Object.keys(all).length > 0;
   // had: what waits already for a record, doc: a change on top of it
-  const onTop = (had, doc) => (LLQAPatch.is(doc) && had !== undefined ? (had === null ? null : LLQAPatch.is(had) ? LLQAPatch.merge(had, doc) : LLQAPatch.apply(had, doc)) : doc);
+  const onTop = (had, doc) => (LLQADays.is(doc) && LLQADays.is(had) ? LLQADays.plus(had, doc) : LLQAPatch.is(doc) && had !== undefined ? (had === null ? null : LLQAPatch.is(had) ? LLQAPatch.merge(had, doc) : LLQAPatch.apply(had, doc)) : doc);
   // what closed tabs of this person left on this computer → true when there was something
   const take = () => {
     const parts = [];
@@ -1021,6 +1073,17 @@ const LLQAPending = (() => {
       ops.forEach((o) => {
         m[o.id] = onTop(m[o.id], o.doc); // v93: a change on top of one that still waits
       });
+      save();
+    },
+    // v101: exactly this waits (null: nothing any more)
+    put: (name, ops) => {
+      const a = load();
+      const m = (a[name] = a[name] || {});
+      ops.forEach((o) => {
+        if (o.doc) m[o.id] = o.doc;
+        else delete m[o.id];
+      });
+      if (!Object.keys(m).length) delete a[name];
       save();
     },
     // v93: the waiting fields of a settings document (a field, or a path inside one: LLQACloud's NEST)
@@ -1716,7 +1779,9 @@ const LLQACloud = (() => {
     s.replay = async () => {
       const pend = LLQAPending.get(name);
       if (!pend || s.busy || !llqaCollWritable(name)) return;
-      await sendTracked(Object.keys(pend).map((id) => ({ id, doc: pend[id] })));
+      const ops = Object.keys(pend).map((id) => ({ id, doc: pend[id] }));
+      if (name === "teachers" && typeof LLQAMine !== "undefined") LLQAMine.book(ops); // v101: what was booked before a reload, or without internet
+      await sendTracked(ops);
     };
     const rescueOnce = (docs) => {
       if (doneMap()[name]) return;
@@ -1781,6 +1846,7 @@ const LLQACloud = (() => {
     // v81: a teacher's or a family's records (several queries, merged), and what their view adds (read-only)
     const onScoped = (docs, done) => {
       if (done) s.server = true;
+      if (done) s.soon = 0; // v101
       s.tries = 0;
       s.loading = !done;
       s.error = null;
@@ -1789,6 +1855,14 @@ const LLQACloud = (() => {
       if (done && LLQAPending.get(name) && llqaCollWritable(name)) s.replay();
     };
     const onErr = (err) => {
+      // v101: a student has just left this teacher or family (another teacher, a substitute's class over): the lists that
+      // still asked for that student are refused, and asked again at once without them. For 15 seconds the page said
+      // "Saves are NOT reaching the cloud"; said only when it goes on
+      if (err && err.code === "permission-denied" && (s.soon || 0) < 4 && llqaScopedRole()) {
+        s.soon = (s.soon || 0) + 1;
+        s.timer = setTimeout(listen, [150, 700, 2000, 5000][s.soon - 1]);
+        return;
+      }
       console.error("Firestore error (" + name + "):", err);
       s.loading = false;
       s.error = err;
@@ -1843,9 +1917,11 @@ const LLQACloud = (() => {
         ops.forEach((o) => LLQAPatch.is(o.doc) && o.doc.e.forEach((en) => LLQAPatch.isCell(en.p) && (own.delete(slotKey(o.id, en.p)), own.set(slotKey(o.id, en.p), seqN))));
         while (own.size > 3000) own.delete(own.keys().next().value);
       }
+      if (ops.length) s.mineAt = Date.now(); // v101
       if (!initFirebase()) return;
       if (!ops.length) return;
       LLQAPending.add(name, ops);
+      if (name === "teachers" && typeof LLQAMine !== "undefined") LLQAMine.book(ops); // v101
       llqaViewsSoon(name); // v99
       await sendTracked(ops);
     };
@@ -1870,9 +1946,36 @@ const LLQACloud = (() => {
     const [coll, docId] = path.split("/");
     const base0 = lsRead(path, fallback || {});
     const own0 = lsHas(path) && !(firebaseConfig && LLQAAuth.get().status !== "in") ? base0 : null; // built-in defaults are not "this computer's data" (v82: nor what was not read)
+    // v101: a teacher's month of attendance is one list: the days that changed wait and are sent, not the list (see LLQADays)
+    const byDay = /^attendance\//.test(path), dpid = pid + "~days";
+    const sent = new Map(); // teacher → days saved a moment ago, until the cloud's answer shows them
+    const isList = (o) => String(o.id)[0] !== NEST && (isDel(o.doc) || Array.isArray(o.doc));
+    const daysWait = () => (byDay && LLQAPending.get(dpid)) || {};
+    // what the screens see: the cloud's newest with what waits on this computer
+    const view = (v) => {
+      const out = applyFields(v, LLQAPending.get(pid)), on = (uid, ch) => {
+        const l = LLQADays.lay(out[uid], ch);
+        if (l) out[uid] = l;
+        else delete out[uid];
+      };
+      sent.forEach((x, uid) => (LLQADays.holds(out[uid], x.ch) || Date.now() - x.at > 4500 ? sent.delete(uid) : on(uid, x.ch)));
+      const w = daysWait();
+      Object.keys(w).forEach((uid) => on(uid, w[uid]));
+      return out;
+    };
+    // whole lists kept by the versions before
+    const daysOld = () => {
+      const old = byDay && LLQAPending.get(pid);
+      const l = old ? Object.keys(old).map((k) => ({ id: k, doc: old[k] })).filter((o) => isList(o) && !isDel(o.doc)) : [];
+      if (!l.length) return;
+      const had = daysWait();
+      LLQAPending.put(dpid, l.map((o) => ({ id: o.id, doc: LLQADays.plus({ ...LLQADays.of([], o.doc), fresh: [] }, had[o.id]) })));
+      LLQAPending.done(pid, l);
+    };
+    daysOld();
     const s = {
       path,
-      data: applyFields(base0, LLQAPending.get(pid)),
+      data: view(base0),
       loading: true,
       subs: new Set(),
       started: false,
@@ -1896,6 +1999,64 @@ const LLQACloud = (() => {
       sigs.set(v, s.sig);
       lsWrite(path, v);
       emit();
+    };
+    // v101: one save after the other; each takes along every day that waits by then
+    let going = null;
+    const sendDays = () => {
+      if (going) return going;
+      going = (async () => {
+        let counted = false;
+        try {
+          if (!initFirebase()) return false;
+          await fbSignIn();
+          await epochReady();
+          if (llqaFrozen) return false;
+          s.busy++;
+          LLQASync.set((st) => ({ sending: st.sending + 1 }));
+          counted = true;
+          const ref = fb.db.collection(coll).doc(docId);
+          for (;;) {
+            const mine = JSON.parse(JSON.stringify(daysWait())), ids = Object.keys(mine);
+            if (!ids.length) break;
+            const args = (lists) => {
+              const k = Object.keys(lists);
+              return [Object.fromEntries(k.map((x) => [x, lists[x] ? LLQAPatch.flat(lists[x]) : firebase.firestore.FieldValue.delete()])), { mergeFields: k.map((x) => new firebase.firestore.FieldPath(x)) }];
+            };
+            try {
+              await fb.db.runTransaction(async (tx) => {
+                const snap = await tx.get(ref), have = snap.exists ? snap.data() || {} : {}, lists = {};
+                ids.forEach((uid) => {
+                  if (!LLQADays.holds(have[uid], mine[uid])) lists[uid] = LLQADays.lay(have[uid], mine[uid]);
+                });
+                if (Object.keys(lists).length) tx.set(ref, ...args(lists));
+              });
+            } catch (e) {
+              if (!llqaQuotaOut(e)) throw e;
+              // Google's free limit is used up: a look at the cloud is refused, a plain save still goes
+              await ref.set(...args(Object.fromEntries(ids.map((uid) => [uid, s.data[uid]]))));
+            }
+            sentAt = Date.now();
+            const now = daysWait();
+            ids.forEach((uid) => sent.set(uid, { ch: mine[uid], at: Date.now() }));
+            LLQAPending.put(dpid, ids.filter((uid) => now[uid]).map((uid) => ({ id: uid, doc: LLQADays.less(now[uid], mine[uid]) })));
+            setTimeout(() => sent.size && s.cloud && show(view(s.cloud)), 5000); // (by then the cloud's answer counts)
+          }
+          LLQASync.set({ writeError: "" });
+          if (s.cloud) show(view(s.cloud));
+          return true;
+        } catch (e) {
+          console.error("Cloud save failed (" + path + "):", e);
+          LLQASync.set({ writeError: (e && (e.code || e.message)) || "save failed" });
+          return false;
+        } finally {
+          going = null;
+          if (counted) {
+            s.busy--;
+            LLQASync.set((st) => ({ sending: Math.max(0, st.sending - 1) }));
+          }
+        }
+      })();
+      return going;
     };
     const sendFields = async (ops) => {
       if (!ops.length) return true;
@@ -1923,6 +2084,10 @@ const LLQACloud = (() => {
       }
     };
     s.replay = async () => {
+      if (byDay && llqaDocWritable(path)) {
+        daysOld();
+        if (LLQAPending.get(dpid)) await sendDays();
+      }
       const pend = LLQAPending.get(pid);
       if (!pend || s.busy || !llqaDocWritable(path)) return;
       await sendFields(Object.keys(pend).map((k) => ({ id: k, doc: pend[k] })));
@@ -1942,9 +2107,10 @@ const LLQACloud = (() => {
       s.loading = false;
       markLive(id);
       const pend = LLQAPending.get(pid);
+      s.cloud = snap.exists ? snap.data() || {} : null; // v101
       if (snap.exists) {
         s.sure = false;
-        const v = snap.data() || {};
+        const v = s.cloud;
         if (first && !doneMap()[id]) {
           const mine = without(own0, pend);
           if (llqaIsStaffSignIn() && own0 && hasData(mine) && llqaStable(mine) !== llqaStable(without(v, pend))) // v93: the office's computers only
@@ -1956,7 +2122,7 @@ const LLQACloud = (() => {
             });
           else markChecked(id);
         }
-        show(applyFields(v, pend));
+        show(view(v));
       } else if ((!first || doneMap()[id]) && (hasData(s.data) || pend)) {
         // v93: "not there" is asked once more before the screen lets go of it: in the middle of many saves the live
         // stream said so about a document that had just been saved, and the settings were gone from the screen until a reload
@@ -1979,9 +2145,10 @@ const LLQACloud = (() => {
         // v67: this computer has seen the document in the cloud before, so its
         // copy is only a cache — the document was deleted elsewhere on purpose.
         // It is not brought back; only this computer's unsent changes are sent.
-        const back = applyFields(fallback || {}, pend);
+        const back = view(fallback || {});
         if (first) markChecked(id);
         show(back);
+        if (LLQAPending.get(dpid)) s.replay();
         if (pend) sendFields(Object.keys(pend).map((k) => ({ id: k, doc: pend[k] })));
         return;
       } else if ((hasData(fallback) || hasData(base0) || pend) && llqaDocWritable(path)) {
@@ -1996,7 +2163,7 @@ const LLQACloud = (() => {
       } else {
         emit();
       }
-      if (pend) s.replay();
+      if (pend || LLQAPending.get(dpid)) s.replay();
     };
     const listen = async () => {
       s.timer = null;
@@ -2066,6 +2233,12 @@ const LLQACloud = (() => {
       show(next);
       if (!ops.length || !initFirebase()) return;
       if (!llqaDocWritable(path)) return; // v81: e.g. a teacher's colours stay on their computer
+      if (byDay && ops.every(isList)) {
+        LLQAPending.add(dpid, ops.map((o) => ({ id: o.id, doc: LLQADays.of(JSON.parse(prevSig.get(o.id) || "[]"), isDel(o.doc) ? [] : o.doc) })));
+        llqaViewsSoon(id);
+        await sendDays();
+        return;
+      }
       LLQAPending.addFields(pid, ops);
       llqaViewsSoon(id); // v99
       await sendFields(ops);
@@ -2074,7 +2247,7 @@ const LLQACloud = (() => {
       s.subs.add(f);
       return () => s.subs.delete(f);
     };
-    s.fill = (v) => show(applyFields(v, LLQAPending.get(pid))); // v81.4: the sign-in's direct answer (unsent changes on top)
+    s.fill = (v) => show(view(v)); // v81.4: the sign-in's direct answer (unsent changes on top)
     seedFill(id);
     return s;
   };
@@ -4883,6 +5056,18 @@ const llqaAttDiff = (base, next) => {
   return out;
 };
 // one document with the changes made (other days and other people exactly as they are now in the cloud)
+// v101: a day this computer took for empty has a record by now (two in the same second) → the one that stays. "theirs" is there
+const llqaAttMeet = (theirs, ours) => {
+  if (ours.auto) return theirs; // an automatic absence never takes the place of anything
+  if (theirs.auto) return ours;
+  const inn = (h) => h.via === "portal";
+  if (inn(theirs)) return inn(ours) ? (String(theirs.checkIn) <= String(ours.checkIn) ? theirs : ours) : theirs; // the teacher came: that stays
+  if (!inn(ours)) return ours;
+  // they came while the office marked the day by hand: as if the office had been first (see the sign-in)
+  if (llqaIsLeaveDay(theirs)) return theirs.lateIn ? theirs : { ...theirs, lateIn: ours.checkIn };
+  if (!llqaIsOpen(theirs) && llqaHm2m(theirs.checkOut) == null) return { ...theirs, checkIn: llqaHm2m(theirs.checkIn) != null ? theirs.checkIn : ours.checkIn, checkOut: "?", via: "portal", portalIn: ours.checkIn };
+  return theirs;
+};
 const llqaAttApply = (data, changes) => {
   const next = { ...(data || {}) };
   Object.keys(changes || {}).forEach((uid) => {
@@ -5025,7 +5210,7 @@ const useLLQAAttendance = (user, legacy) => {
     const id = setInterval(() => {
       const b = llqaAttBaseMonths();
       setMonths((m) => (b.every((x) => m.includes(x)) ? m : [...new Set([...m, ...b])].sort()));
-    }, 300000);
+    }, 60000); // v101: within a minute (it was five: at midnight on the 1st the night shift signs in)
     return () => clearInterval(id);
   }, []);
   paths.forEach((p) => {
@@ -5736,6 +5921,7 @@ const LLQACls = (() => {
     const fromCache = !!(snap.metadata && snap.metadata.fromCache);
     if (fromCache && !q.server) return; // never show an offline cache as the cloud's answer
     if (!fromCache) q.server = true;
+    if (!fromCache) q.soon = 0; // v101
     q.tries = 0;
     const seen = new Set();
     (snap.docs || []).forEach((d) => {
@@ -5757,6 +5943,12 @@ const LLQACls = (() => {
   };
   const onErr = (q, err) => {
     if (q.dead) return;
+    // v101: refused for the moment after a student has left this teacher or family: asked again at once (LLQACloud's lists too)
+    if (err && err.code === "permission-denied" && (q.soon || 0) < 4 && llqaScopedRole()) {
+      q.soon = (q.soon || 0) + 1;
+      q.timer = setTimeout(() => listen(q), [150, 700, 2000, 5000][q.soon - 1]);
+      return;
+    }
     console.error("Firestore error (" + LLQA_CLS_COLL + " " + q.ym + "):", err);
     const code = (err && err.code) || "";
     if (code === "permission-denied") LLQASync.set((st) => ({ denied: { ...st.denied, [LLQA_CLS_COLL]: true } }));
@@ -6097,7 +6289,7 @@ const useLLQAClasses = (user, legacy, setLegacy, teachers, students, covers, mak
     const id = setInterval(() => {
       const b = llqaClsBaseMonths();
       setMonths((m) => (b.every((x) => m.includes(x)) ? m : [...new Set([...m, ...b])].sort()));
-    }, 300000);
+    }, 60000); // v101
     return () => clearInterval(id);
   }, []);
   LLQACls.drawn();
@@ -13139,8 +13331,25 @@ const llqaLoginGet = async (key) => {
   const snap = await fb.db.collection("logins").doc(String(key)).get();
   return snap.exists ? snap.data() || {} : null;
 };
+// v101: Google's free plan takes 50,000 reads and 20,000 writes a day. When they are used up, lists and saves are refused until
+// the day ends there (midnight in California). It is said in plain words (it was "resource-exhausted")
+const llqaQuotaOut = (e) => /resource-exhausted|quota exceeded/i.test(e && typeof e === "object" ? String(e.code || "") + " " + String(e.message || "") : String(e || ""));
+const llqaQuotaText = (at) => {
+  const now = at || new Date();
+  let when = "";
+  try {
+    const p = {};
+    new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", hour12: false, hour: "2-digit", minute: "2-digit" }).formatToParts(now).forEach((x) => (p[x.type] = x.value));
+    const left = 1440 - ((Number(p.hour) % 24) * 60 + Number(p.minute));
+    when = new Date(now.getTime() + left * 60000).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  } catch (x) {}
+  // teachers and families, and before a sign-in: only what it means for them
+  if (!llqaIsStaffSignIn()) return "The CRM can't load or save anything just now. " + (when ? "It works again after " + when + " (this device's time)." : "Please try again later.");
+  return "Google's daily limit for this database is used up." + (when ? " It starts anew at " + when + " (this computer's time)." : "") + " For more a day, the Super Admin can switch the Firebase project to the Blaze plan (paid by use).";
+};
 const llqaAuthMsg = (e) => {
   const c = String((e && e.code) || "");
+  if (llqaQuotaOut(e)) return llqaQuotaText(); // v101
   if (/wrong-password|invalid-credential|invalid-login|user-not-found|invalid-email/.test(c)) return "wrong";
   if (/too-many-requests/.test(c)) return "Too many tries — wait a few minutes, then try again.";
   if (/network-request-failed|unavailable/.test(c)) return "No connection to the cloud — check the internet.";
@@ -13240,8 +13449,20 @@ const llqaSignIn = async (key, secret, what, mail) => {
   }
   if (!L || !L.email) return { error: "none" };
   llqaSignMark("name");
+  const pw = String(secret == null ? "" : secret);
   try {
-    await fb.auth.signInWithEmailAndPassword(L.email, String(secret == null ? "" : secret));
+    try {
+      await fb.auth.signInWithEmailAndPassword(L.email, pw);
+    } catch (e) {
+      if (mail || llqaAuthMsg(e) !== "wrong") throw e;
+      // v101: the office has just given a new PIN or password: that is a new sign-in, and the one looked up ahead is the
+      // old one. It is asked for again; the right new password was "wrong" for up to 5 minutes
+      llqaLoginAhead.delete(String(key));
+      const L2 = await llqaLoginGet(key).catch(() => null);
+      if (!L2 || !L2.email || L2.email === L.email) throw e;
+      L = L2;
+      await fb.auth.signInWithEmailAndPassword(L.email, pw);
+    }
     llqaSignMark("auth");
   } catch (e) {
     const m = llqaAuthMsg(e);
@@ -13973,6 +14194,7 @@ const llqaViewsAll = (ctx) => {
 const llqaViewPlain = (v) => {
   const o = { ...(v || {}) };
   delete o.at;
+  Object.keys(o).forEach((k) => o[k] == null && delete o[k]); // v101: an emptied part and one that was never there are the same
   return o;
 };
 // staff computers: the views follow the data (only the ones that changed are written)
@@ -13987,10 +14209,17 @@ const llqaViewsRun = () => {
   const next = [];
   want.forEach((v, id) => {
     const h = have.get(id);
-    if (h && llqaStable(llqaViewPlain(h)) === llqaStable(v)) next.push(h);
+    if (h && llqaStable(llqaViewPlain(h)) === llqaStable(llqaViewPlain(v))) next.push(h);
     else {
       changed = true;
-      next.push({ ...v, at: now });
+      // v101: a part the view has no more (the last discount taken away, the last quality case deleted, a score set by hand
+      // cleared) is emptied in the cloud too. It stayed there: the family still saw the discount, and every office computer
+      // wrote all these views again every 10 seconds
+      const gone = {};
+      Object.keys(h || {}).forEach((k) => {
+        if (k !== "at" && !(k in v)) gone[k] = null;
+      });
+      next.push({ ...gone, ...v, at: now });
     }
   });
   have.forEach((h, id) => {
