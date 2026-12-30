@@ -924,6 +924,50 @@ const LLQATwinsWin = ({ onClose }) => {
   );
 };
 Object.assign(LLQA_MODALS3, { twins: LLQATwinsWin });
+// v101: the same payment saved by two people in the same moment (neither had the other's yet, so nobody was asked "Already
+// saved?"): both count, and the next month looks paid. The office is asked; nothing is taken out by itself
+const llqaPayTold = new Set();
+let llqaPayWait = null;
+const llqaPayTwins = () => {
+  const ctx = LLQAApp.ctx || {};
+  if (LLQA_RUNNER || typeof ctx.setArPayments !== "function" || !llqaCanChase()) return;
+  const later = () => {
+    if (!llqaPayWait) llqaPayWait = setTimeout(() => ((llqaPayWait = null), llqaPayTwins()), 3500);
+  };
+  if (!llqaReadyFor(["arPayments"])) return later(); // something is on its way (the new receipt number above)
+  const from = new Date(Date.now() - 3 * 864e5).toISOString(), by = new Map();
+  (ctx.arPayments || []).forEach((p) => {
+    if (!p || !(String(p.postedAt || "") >= from) || !(Number(p.amount) > 0)) return;
+    const k = [p.type, p.studentId == null ? p.payer : p.studentId, p.month || p.category || "", p.currency, Number(p.amount).toFixed(2), p.paidDate].join("|");
+    by.set(k, (by.get(k) || []).concat(p));
+  });
+  const open = new Set();
+  by.forEach((g) => {
+    if (g.length < 2) return;
+    g.sort((a, b) => String(a.postedAt).localeCompare(String(b.postedAt)) || String(a.id).localeCompare(String(b.id)));
+    g.forEach((b, i) => {
+      const a = g[i - 1];
+      if (!a || b.twinOk || Date.parse(b.postedAt) - Date.parse(a.postedAt) > 90000) return;
+      const key = "paytwin-" + b.id;
+      open.add(key);
+      if (llqaPayTold.has(key)) return;
+      llqaPayTold.add(key);
+      const no = (p) => (p.receiptNo || "no receipt number") + " by " + (p.postedBy || "someone");
+      llqaToast({
+        kind: "fees", key, sticky: true,
+        text: "\u26A0 The same payment was saved twice in the same moment: " + llqaAmt(b.amount, b.currency) + " from " + (b.studentName || b.payer || "a family") + (b.month ? " for " + llqaMonthLabel(b.month) : "") + " (" + no(a) + ", " + no(b) + "). Is it one payment?",
+        actions: [
+          { label: "One payment: take " + (b.receiptNo || "the second") + " out", run: () => llqaPayRemove((LLQAApp.ctx.arPayments || []).find((x) => x && x.id === b.id), "The same payment saved twice in the same moment") },
+          { label: "Both came in", run: () => LLQAApp.ctx.setArPayments((prev) => (prev || []).map((x) => (x && x.id === b.id ? { ...x, twinOk: true } : x))) },
+        ],
+      });
+    });
+  });
+  // answered (here or on another computer): the question goes
+  const asked = LLQAUI.toasts.filter((x) => /^paytwin-/.test(x.key || ""));
+  asked.filter((x) => !open.has(x.key)).forEach((x) => llqaDismiss(x.id));
+  if (asked.some((x) => open.has(x.key))) later();
+};
 // Two offices that save in the same second take the same next number (a receipt, a purchase order). The later one gets
 // a new number within seconds, and the office is told. Only what is new (three days); every computer finds the same answer
 const llqaNoTwice = () => {
@@ -954,6 +998,7 @@ const llqaNoTwice = () => {
   const sent = told.slice();
   // a teacher's S/No in the list (their number is made of the moment they were added)
   run("teachers", "sno", (t) => (llqaNumMs(t.id) ? new Date(llqaNumMs(t.id)).toISOString() : ""), (l) => llqaNextSno(l), ctx.setTeachers, () => true);
+  llqaPayTwins();
   if (sent.length)
     llqaToast({ kind: "info", key: "numbers", ttl: 30000, text: "🧾 Two computers gave the same number in the same moment. Now: " + sent.slice(0, 4).map((x) => x.no + " — " + (x.p.studentName || x.p.payer || x.p.vendor || "") + " (was " + x.was + ")").join("; ") + ". If it was sent already, send it again." });
   return told.length;
@@ -1121,6 +1166,97 @@ const llqaSlotsLost = (tid, list) => {
     });
   });
 };
+
+/* ---------- v101: two people change the same student in the same moment ---------- */
+// A student's classes stand in two places: box by box in the teachers' Timetables, and as one list in the student's record.
+// Two computers saving in the same second (or one that was without internet) both kept their boxes, and the list was the
+// later one's: the student was booked with two teachers at the same time, or had a class their record did not know. The
+// computer that booked a box looks after it. Everything saved and the class still not in the record: the box is given back
+// when the record has another teacher or another class at that time, else the class is written into the record
+const LLQAMine = (() => {
+  const all = new Map(); // "teacher|day|slot" → {tid, day, slot, sid, is (the box as it was booked), at, miss (since when it is not in the record)}
+  const did = []; // what was put right
+  const YOUNG = 60000, OLD = 12 * 3600000;
+  let tm = null;
+  const plan = () => {
+    if (tm || !all.size) return;
+    let young = false;
+    all.forEach((e) => (young = young || e.miss > 0 || Date.now() - e.at < YOUNG));
+    tm = setTimeout(look, young ? 2500 : 30000);
+  };
+  // ops: what this computer is saving in the Timetables
+  const book = (ops) => {
+    if (!llqaIsStaffSignIn()) return;
+    (ops || []).forEach((o) => {
+      if (!o || !LLQAPatch.is(o.doc)) return;
+      o.doc.e.forEach((en) => {
+        if (!LLQAPatch.isCell(en.p)) return;
+        const k = o.id + "|" + en.p[1] + "|" + en.p[2], v = en.x ? null : en.v;
+        all.delete(k);
+        if (LLQAPatch.booked(v) && v.sid != null && v.sid !== "") all.set(k, { tid: String(o.id), day: en.p[1], slot: en.p[2], sid: String(v.sid), is: llqaStable(v), at: Date.now(), miss: 0 });
+      });
+    });
+    while (all.size > 2000) all.delete(all.keys().next().value);
+    if (tm) clearTimeout(tm);
+    tm = null;
+    plan();
+  };
+  const look = () => {
+    tm = null;
+    try {
+      const ctx = LLQAApp.ctx || {}, B = LLQABooking, now = Date.now();
+      if (!llqaIsStaffSignIn() || LLQAUI.stale) return all.clear();
+      const T = new Map((ctx.teachers || []).filter(Boolean).map((t) => [String(t.id), t])), S = new Map((ctx.students || []).filter(Boolean).map((s) => [String(s.id), s]));
+      const waitT = LLQAPending.get("teachers") || {}, waitS = LLQAPending.get("students") || {};
+      const sure = !LLQASync.get().sending && LLQACloud.ready("teachers") && LLQACloud.ready("students");
+      const names = new Set([...T.values()].map((t) => t.name));
+      const off = new Map(); // student → their boxes that the record does not have
+      all.forEach((e, k) => {
+        const t = T.get(e.tid), s = S.get(e.sid), v = t && B.rawCell(t, e.day, e.slot);
+        // the box is somebody else's by now, or was changed on purpose: nothing to look after
+        if (!LLQAPatch.booked(v) || String(v.sid) !== e.sid || now - e.at > OLD || (now - e.at > YOUNG && llqaStable(v) !== e.is)) return all.delete(k);
+        const here = !!s && s.status !== "quit", tz = here ? B.timezoneFor(s.country, s.state) || s.tz || "" : "";
+        if ((here && !tz) || (s && !here && now - e.at > YOUNG)) return all.delete(k); // (a student who quits may keep the times: the office chooses)
+        if (!sure || waitT[e.tid] !== undefined || waitS[e.sid] !== undefined) return void (e.miss = 0); // not everything is saved yet
+        if (here && B.hasClass(s, { teacher: t.name, day: e.day, slot: e.slot })) return void (e.miss = 0);
+        if (here && llqaRowsSafe(s).some((r) => !names.has(r.teacher))) return void (e.miss = 0); // a teacher is just being renamed
+        if (!e.miss) e.miss = now;
+        if (now - e.miss < 7000) return;
+        if (!off.has(e.sid)) off.set(e.sid, []);
+        off.get(e.sid).push({ ...e, k, t, tz, name: v.s, pktDay: here ? B.pktDayOf(e.day, e.slot, tz).pktDay : "" });
+      });
+      off.forEach((l, sid) => right(S.get(sid), l));
+    } catch (e) {
+      console.error("The classes booked here could not be looked after:", e);
+    }
+    plan();
+  };
+  // s: the student as the record has them (none: deleted on another computer), l: their boxes that are not in it
+  const right = (s, l) => {
+    const ctx = LLQAApp.ctx, B = LLQABooking, left = !s || s.status === "quit", rows = left ? [] : llqaRowsSafe(s);
+    const there = (e) => rows.some((r) => B.pktOptions(r.day, r.time, e.tz).some((o) => o.slot === e.slot && o.pktDay === e.pktDay));
+    const back = l.filter((e) => !rows.length || there(e) || (s.course !== "Subject" && rows.some((r) => r.teacher !== e.t.name))), add = l.filter((e) => !back.includes(e));
+    const fam = (e) => String(B.pktDayOf(e.day, e.slot, e.tz).famTime || "");
+    l.forEach((e) => all.delete(e.k));
+    if (back.length) ctx.setTeachers((p) => B.release(p, back.map((e) => ({ teacherId: e.t.id, day: e.day, slot: e.slot }))));
+    if (add.length) {
+      add.forEach((e) => all.set(e.k, { tid: e.tid, day: e.day, slot: e.slot, sid: e.sid, is: e.is, at: Date.now(), miss: 0 })); // (looked after further on)
+      llqaSaveClasses(s, llqaClassFields([...rows, ...add.map((e) => ({ day: e.day, time: fam(e).replace(":", ""), teacher: e.t.name, pktDay: e.pktDay, pktSlot: e.slot }))]), null, "");
+    }
+    did.push({ sid: l[0].sid, back: back.length, add: add.length, at: Date.now() });
+    const out = back.map((e) => (left ? e.day + " " + B.fmt12(e.slot) + " PKT" : e.day + " " + fam(e)) + " with " + e.t.name).join(", ");
+    llqaToast({
+      kind: "info", key: "both-" + l[0].sid, ...(back.length ? { sticky: true } : { ttl: 12000 }),
+      text: left
+        ? "\u26A0 " + l[0].name + (s ? " quit" : " was deleted") + " on another computer in the same moment. The class booked here is taken out again: " + out + "."
+        : back.length
+          ? "\u26A0 " + s.name + "'s classes were changed on two computers in the same moment. " + (rows.length ? "What stays: " + rows.map((r) => r.day + " " + B.timeLabel(r.time) + " with " + r.teacher).join(", ") : "No class stays") + ". Taken out again: " + out + "."
+          : s.name + "'s classes were changed on two computers in the same moment. All of them stand now: " + llqaWeekText(rows.length + add.length) + ".",
+      actions: back.length && !left ? [{ label: "Change classes", run: () => llqaOpen("reschedule", { studentId: s.id }) }] : [],
+    });
+  };
+  return { book, look, all, did };
+})();
 
 /* ---------- the check that runs by itself ---------- */
 // staff computers, every few minutes: records that name a teacher who was renamed before v93 take the teacher's name

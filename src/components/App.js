@@ -250,6 +250,8 @@ function App() {
     const a = llqaAcct();
     return !a || llqaStaffRole(a.role);
   };
+  const llqaMasterT = React.useRef({ t: null, late: false }); // v101
+  const [llqaMasterN, llqaMasterGo] = useState(0);
   useEffect(() => {
     if (!llqaOfficePc()) return;
     if (!students) return;
@@ -311,9 +313,23 @@ function App() {
         });
       }
     });
-    if (toWrite.length === 0) return;
+    // v101: the computer a change was made on writes the archive's copy at once; the others only what is still missing some
+    // seconds later (every open office computer wrote it: one change, as many saves as computers)
+    const L = llqaMasterT.current;
+    if (toWrite.length === 0) {
+      clearTimeout(L.t);
+      L.t = null;
+      L.late = false;
+      return;
+    }
+    const st = LLQACloud.stores(), here = Math.max((st.students && st.students.mineAt) || 0, (st.salesMasterData && st.salesMasterData.mineAt) || 0);
+    if (!L.late && Date.now() - here > 3000) {
+      if (!L.t) L.t = setTimeout(() => { L.t = null; L.late = true; llqaMasterGo((n) => n + 1); }, 5000 + Math.random() * 10000);
+      return;
+    }
+    L.late = false;
     upsertSalesMaster(toWrite);
-  }, [students, salesMasterData]);
+  }, [students, salesMasterData, llqaMasterN]);
   useEffect(() => {
     if (!llqaOfficePc()) return;
     if (!students || !students.length) return;

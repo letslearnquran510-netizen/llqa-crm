@@ -4689,6 +4689,7 @@ const llqaRecordPayment = (s, f) => {
     type: "regular",
     notes: f.notes || "",
     source: "fee-cycle",
+    ...(f.twinOk ? { twinOk: true } : {}),
     feeAmount: Number(s.fee_amount) || 0, // the monthly fee when this was paid
     ...(llqaFeeThen(s)(String(f.month || f.paidDate || todayPK()).slice(0, 7)) ? { feeFor: llqaFeeThen(s)(String(f.month || f.paidDate || todayPK()).slice(0, 7)) } : {}), // v100: and of its month, when that one was another
     ...llqaPayStamp(f.currency || s.currency || "USD", f.paidDate || todayPK(), f.pkrReceived), // v77: receipt, who, when, rate
@@ -5550,6 +5551,7 @@ const LLQAPaymentModal = ({ studentId, month, prefill, reqId, onClose }) => { //
     }
     const { _year, id: _id, ...pay } = f;
     if (reqId) pay.id = "rq-" + reqId;
+    if (dupe) pay.twinOk = true; // v101: "Save anyway"
     const yr = !!year && _year && Number(f.amount) === year.sum && f.currency === cy.cur; // v95
     const rec = llqaRecordPayment(s, yr ? { ...pay, notes: [pay.notes, "A whole year: 12 months for 11"].filter(Boolean).join(" · ") } : pay);
     if (rec && yr) ctx.setRewards((prev) => [...(prev || []), { id: "yr-" + rec.id, kind: "year", referrerId: s.id, referrer: s.name || "", amount: cy.amt, currency: cy.cur, month: llqaMonthAdd(rec.month, 11), status: "applied", at: new Date().toISOString(), by: llqaPayActor() }]);
@@ -10146,6 +10148,7 @@ const llqaRecordIncome = (f) => {
     receipt: f.receipt || "",
     notes: f.notes || "",
     source: "income",
+    ...(f.twinOk ? { twinOk: true } : {}),
     ...llqaPayStamp(cur, paidDate, f.pkrReceived),
   };
   ctx.setArPayments((prev) => [...(prev || []), rec]);
@@ -10708,7 +10711,7 @@ const LLQAIncomeWin = ({ onClose }) => {
     if (!(Number(f.amount) > 0)) return alert("Enter the amount received.");
     if (!f.studentId && !String(f.payer).trim()) return alert("Enter who paid, or choose the student.");
     if (twin && sure !== twin.id) return setSure(twin.id);
-    const rec = llqaRecordIncome(f);
+    const rec = llqaRecordIncome(twin ? { ...f, twinOk: true } : f);
     if (!rec) return alert("Income can't be saved from here.");
     onClose();
     llqaToast({ kind: "info", ttl: 8000, text: "✓ " + rec.category + " recorded: " + llqaAmt(rec.amount, rec.currency) + " from " + (rec.payer || rec.studentName) + " — receipt " + rec.receiptNo + "." });

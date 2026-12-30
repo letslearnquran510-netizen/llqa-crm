@@ -23,6 +23,15 @@ const llqaSyncView = (st, online) => {
       title: "Firebase not configured",
       text: "Data stays on this computer only.",
     };
+  // v101: the free plan's reads or writes of the day are used up
+  if (llqaQuotaOut(st.writeError) || errs.some((k) => llqaQuotaOut(st.errors[k])))
+    return {
+      key: "quota",
+      col: c.danger,
+      label: llqaIsStaffSignIn() ? "Daily limit used up" : "Saving is paused",
+      title: llqaIsStaffSignIn() ? "Google takes no more saves today" : "Saving is paused",
+      text: llqaQuotaText() + " Changes are kept on this computer and sent by themselves afterwards." + waitText,
+    };
   if (denied.length) {
     const why =
       st.auth === "failed"
@@ -400,7 +409,7 @@ const ConnectionBadge = (props) => {
   }, []);
   const v = llqaSyncView(sync, online);
   const isAdmin = !!user && user.role === "superadmin";
-  const bad = v.key === "denied" || v.key === "writefail";
+  const bad = v.key === "denied" || v.key === "writefail" || v.key === "quota";
   const notLive = Object.keys(sync.denied || {}).concat(Object.keys(sync.errors || {}));
   const pill = React.createElement(
     "div",
