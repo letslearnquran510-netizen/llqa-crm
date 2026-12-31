@@ -23,9 +23,12 @@ const SalesMod = ({
   const masterActive = master.filter(
     (m) => m.status === "active" && m._inSystem !== false,
   );
-  const masterLeave = master.filter((m) => m.status === "leave");
-  const masterQuit = master.filter((m) => m.status === "quit");
-  const masterRemoved = master.filter((m) => m._inSystem === false);
+  // v103: one deleted from the system stood under their last status too ("active" in green, On Leave, Quit): each student counts once
+  const gone = (m) => m._inSystem === false;
+  const wasText = (m) => (m.status === "leave" ? "was on leave" : m.status === "quit" ? "had quit" : "was " + (m.status || "active"));
+  const masterLeave = master.filter((m) => m.status === "leave" && !gone(m));
+  const masterQuit = master.filter((m) => m.status === "quit" && !gone(m));
+  const masterRemoved = master.filter(gone);
   const teacherOpts = [
     "all",
     ...Array.from(new Set([...master, ...current].flatMap((m) => [m.teacher, ...llqaTeachersOf(m)]).filter(Boolean))).sort(), // v93: each teacher of a subject student
@@ -42,8 +45,8 @@ const SalesMod = ({
     if (fStatus !== "all")
       d =
         fStatus === "removed"
-          ? d.filter((m) => m._inSystem === false)
-          : d.filter((m) => m.status === fStatus);
+          ? d.filter(gone)
+          : d.filter((m) => m.status === fStatus && !gone(m));
     if (fTeacher !== "all") d = d.filter((m) => m.teacher === fTeacher || llqaTeachesStu({ name: fTeacher }, m));
     if (search) {
       const ql = search.toLowerCase();
@@ -91,7 +94,7 @@ const SalesMod = ({
       const quit = ef.status === "quit" && before.status !== "quit";
       const back = before.status === "quit" && ef.status === "active";
       const res = llqaStudentEdit(id, { ...ef, status: quit || back ? before.status : ef.status });
-      if (res.error) alert(res.error);
+      if (res.error) llqaSay(res.error);
       if (!res.ok) return;
       setModal(null);
       if (quit) setTimeout(() => llqaOpen("quit", { studentId: id }), 50); // the reason, and their slots are freed
@@ -178,7 +181,7 @@ const SalesMod = ({
   // v93: the shared rules (people.js), the same as on the Students page
   const saveNewSales = () => {
     const res = llqaStudentAdd(pf, { refId: pf._refId, waitId: pf._waitId, leadId: pf._leadId });
-    if (res.error) alert(res.error);
+    if (res.error) llqaSay(res.error);
     if (res.ok) setModal(null);
   };
   const REF_STATUSES = [
@@ -223,7 +226,7 @@ const SalesMod = ({
   };
   const saveRef = () => {
     if (!refForm.studentName || !refForm.studentName.trim()) {
-      alert("Please enter the referred student's name.");
+      llqaSay("Please enter the referred student's name.", ["New Student Name"]);
       return;
     }
     if (modal.type === "refEdit") {
@@ -341,8 +344,8 @@ const SalesMod = ({
         r.country,
         r.state,
         r.dor,
-        r.status,
-        r._inSystem === false ? "Removed" : "Yes",
+        gone(r) ? wasText(r) : r.status,
+        gone(r) ? "Removed" + (llqaIsDay(r._removedDate) ? " " + r._removedDate : "") : "Yes",
       ];
     } else {
       cols = [
@@ -484,7 +487,7 @@ const SalesMod = ({
                 ),
               )
             : rows.map((r, i) => {
-                const removed = r._inSystem === false;
+                const removed = gone(r);
                 return React.createElement(
                   "tr",
                   {
@@ -606,6 +609,7 @@ const SalesMod = ({
                           ? React.createElement(
                               "span",
                               {
+                                title: llqaIsDay(r._removedDate) ? "Deleted on " + llqaDateYear(r._removedDate) : "Deleted from the CRM",
                                 style: {
                                   color: c.danger,
                                   fontSize: 10,
@@ -646,10 +650,12 @@ const SalesMod = ({
                     {
                       style: tdStyle,
                     },
-                    React.createElement(Badge, {
-                      text: r.status || "\u2014",
-                      color: statusColor(r.status),
-                    }),
+                    removed
+                      ? React.createElement("span", { style: { color: c.textSec, fontSize: 11 }, title: "Deleted from the CRM. This was the last status before." }, wasText(r)) // v103
+                      : React.createElement(Badge, {
+                          text: r.status || "\u2014",
+                          color: statusColor(r.status),
+                        }),
                   ),
                   React.createElement(
                     "td",
@@ -1758,6 +1764,8 @@ const SalesMod = ({
         React.createElement(
           "div",
           {
+            role: "dialog",
+            "aria-modal": "true",
             style: {
               background: c.bgCard,
               backdropFilter: "blur(16px)",
@@ -1835,8 +1843,8 @@ const SalesMod = ({
                   modal.data.code,
                   " \xB7 ",
                   modal.data.country || "\u2014",
-                  modal.data._inSystem === false
-                    ? " \xB7 Removed from system"
+                  gone(modal.data)
+                    ? " \xB7 Removed from system" + (llqaIsDay(modal.data._removedDate) ? " on " + llqaDateYear(modal.data._removedDate) : "")
                     : "",
                 ),
               ),
@@ -1868,7 +1876,7 @@ const SalesMod = ({
                 marginBottom: 16,
               },
             },
-            llqaStudentRows(modal.data).map(([l, v]) =>
+            llqaStudentRows(gone(modal.data) ? { ...modal.data, status: "removed (" + wasText(modal.data) + ")" } : modal.data).map(([l, v]) =>
               React.createElement(
                 "div",
                 {
@@ -1995,6 +2003,8 @@ const SalesMod = ({
         React.createElement(
           "div",
           {
+            role: "dialog",
+            "aria-modal": "true",
             style: {
               background: c.bgCard,
               backdropFilter: "blur(16px)",
@@ -2118,7 +2128,7 @@ const SalesMod = ({
                 }),
             }),
             React.createElement(Inp, {
-              label: "Status",
+              label: gone(modal.data) ? "Status before it was removed" : "Status",
               value: editForm.status || "",
               onChange: (v) =>
                 setEditForm({
@@ -2267,6 +2277,8 @@ const SalesMod = ({
         React.createElement(
           "div",
           {
+            role: "dialog",
+            "aria-modal": "true",
             style: {
               background: c.bgCard,
               backdropFilter: "blur(16px)",
@@ -2455,6 +2467,8 @@ const SalesMod = ({
         React.createElement(
           "div",
           {
+            role: "dialog",
+            "aria-modal": "true",
             style: {
               background: c.bgCard,
               backdropFilter: "blur(16px)",
@@ -2688,6 +2702,8 @@ const SalesMod = ({
         React.createElement(
           "div",
           {
+            role: "dialog",
+            "aria-modal": "true",
             style: {
               background: c.bgCard,
               backdropFilter: "blur(16px)",

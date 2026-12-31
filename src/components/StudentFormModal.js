@@ -477,7 +477,10 @@ const LLQAScheduleBuilder = ({ pf, setPf, appTeachers, own }) => {
                   llqaCanManage()
                     ? chip(
                         "⏳ Waitlist " + r.day + " " + B.timeLabel(r.time),
-                        () => setNotice(llqaAddWaitlist(pf, r, own)),
+                        () => {
+                          const m = llqaAddWaitlist(pf, r, own);
+                          setNotice(/^⏳ Added/.test(m) ? m : llqaBad(m)); // v103
+                        },
                         false,
                       )
                     : null,

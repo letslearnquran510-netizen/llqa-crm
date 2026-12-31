@@ -608,7 +608,7 @@ const LLQAImportWin = ({ kind, onClose }) => {
   const plan = useMemo(() => (rows && head && m && !done ? llqaImpPlan(k, rows, head.at, m, o) : null), [rows, head, m, k, o, done, ctx.teachers, ctx.students, ctx.teamLeads]);
   const take = (sheets, name) => {
     const list = (sheets || []).filter((s) => s.rows.some((r) => r.some((x) => llqaClean(x))));
-    if (!list.length) return setErr("Nothing is written in this " + (name ? "file" : "text") + ".");
+    if (!list.length) return setErr(llqaBad("Nothing is written in this " + (name ? "file" : "text") + ".", name ? [] : ["Cells copied from a sheet"])); // v103
     // the sheet whose headings fit best; and teachers or students, whichever its headings say
     const score = (s, kd) => {
       const h = llqaImpHeads(s.rows, kd);

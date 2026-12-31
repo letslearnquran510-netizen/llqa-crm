@@ -410,7 +410,7 @@ const llqaSecureSave = async (patch) => {
 const llqaBeside = async (pw, then) => {
   const u = fb.auth && fb.auth.currentUser;
   if (!u) return { error: "Not signed in." };
-  if (!pw) return { error: "Enter your current password." };
+  if (!pw) return { error: llqaAt("Enter your current password.", ["Your current password|Current password"]) };
   const A = llqaMaker();
   try {
     const r = await A.signInWithEmailAndPassword(u.email, String(pw));
@@ -418,7 +418,7 @@ const llqaBeside = async (pw, then) => {
     return { ok: true };
   } catch (e) {
     const m = llqaAuthMsg(e);
-    return { error: m === "wrong" ? "The current password is wrong." : m };
+    return { error: m === "wrong" ? llqaAt("The current password is wrong.", ["Your current password|Current password"]) : m };
   } finally {
     try {
       await A.signOut();
@@ -474,9 +474,11 @@ const llqaMailConfirm = async () => {
 const llqaMailChange = async (mail, pw) => {
   const to = llqaMailNorm(mail);
   const now = llqaMyMail();
-  if (!llqaMailOk(to)) return { error: "Write the whole email address." };
-  if (llqaMailMadeUp(to)) return { error: "Use an address you can open." };
-  if (to === llqaMailNorm(now.mail)) return { error: "That is your email already." };
+  const miss = llqaNeed([[!to, "New email", "Write the new email."], [!pw, "Your current password", "Enter your current password."]]); // v103
+  if (miss) return { error: miss };
+  if (!llqaMailOk(to)) return { error: llqaAt("Write the whole email address.", ["New email"]) };
+  if (llqaMailMadeUp(to)) return { error: llqaAt("Use an address you can open.", ["New email"]) };
+  if (to === llqaMailNorm(now.mail)) return { error: llqaAt("That is your email already.", ["New email"]) };
   const r = await llqaBeside(pw);
   if (!r.ok) return r;
   if (!(await llqaAskCode("changing your email"))) return { error: "" };
@@ -515,8 +517,8 @@ const llqaPassChange = async (oldS, newS) => {
   const a = llqaAcct();
   if (!a) return { error: "Not signed in." };
   const bad = llqaPassProblem(newS, false);
-  if (bad) return { error: bad };
-  if (String(oldS) === String(newS)) return { error: "Choose a password you don't use now." };
+  if (bad) return { error: llqaAt(bad, ["New password"]) };
+  if (String(oldS) === String(newS)) return { error: llqaAt("Choose a password you don't use now.", ["New password"]) };
   const r = await llqaBeside(oldS);
   if (!r.ok) return r;
   if (!(await llqaAskCode("changing your password"))) return { error: "" };
@@ -642,14 +644,14 @@ const llqaLoginNameSet = async (name) => {
   const a = s.acct || {};
   const n = String(name || "").trim();
   const k = n ? llqaLoginNameKey(n) : "";
-  if (n && (n.length < 4 || k === "u-x" || !/^[a-z0-9][a-z0-9._ -]{3,29}$/i.test(n))) return { error: "Use 4 to 30 letters or numbers." };
-  if (n && llqaLgnPid(n)) return { error: "That looks like a family's Parent ID. Choose another name." };
+  if (n && (n.length < 4 || k === "u-x" || !/^[a-z0-9][a-z0-9._ -]{3,29}$/i.test(n))) return { error: llqaAt("Use 4 to 30 letters or numbers.", ["Login name#2|Login name"]) };
+  if (n && llqaLgnPid(n)) return { error: llqaAt("That looks like a family's Parent ID. Choose another name.", ["Login name#2|Login name"]) };
   if (!(await llqaAskCode("your login name"))) return { error: "" };
   try {
     const old = a.login ? llqaLoginNameKey(a.login) : "";
     if (k && k !== old) {
       const taken = await llqaLoginGet(k);
-      if (taken && taken.uid !== s.uid) return { error: "Someone else signs in with that name." };
+      if (taken && taken.uid !== s.uid) return { error: llqaAt("Someone else signs in with that name.", ["Login name#2|Login name"]) };
     }
     const b = fb.db.batch();
     if (k) b.set(fb.db.collection("logins").doc(k), { id: k, email: llqaMyMail().mail, uid: s.uid, at: new Date().toISOString() });
@@ -676,10 +678,10 @@ const llqaSpareMake = async (mail, pw) => {
   const a = s.acct || {};
   const to = llqaMailNorm(mail);
   if (a.key !== "owner") return { error: "Only the owner can make it." };
-  if (!llqaMailOk(to) || llqaMailMadeUp(to)) return { error: "Write the whole email address." };
-  if (to === llqaMailNorm(llqaMyMail().mail)) return { error: "That is your own sign-in. Use another email for this one." };
+  if (!llqaMailOk(to) || llqaMailMadeUp(to)) return { error: llqaAt("Write the whole email address.", ["Email"]) };
+  if (to === llqaMailNorm(llqaMyMail().mail)) return { error: llqaAt("That is your own sign-in. Use another email for this one.", ["Email"]) };
   const weak = llqaSpareWeak(pw, llqaSpareWords(to));
-  if (weak) return { error: weak };
+  if (weak) return { error: llqaAt(weak, ["Password"]) };
   if (!(await llqaAskCode("an emergency sign-in"))) return { error: "" };
   const A = llqaMaker();
   let made = null;
@@ -696,7 +698,7 @@ const llqaSpareMake = async (mail, pw) => {
     try {
       if (made) await made.user.delete();
     } catch (x) {}
-    return { error: /email-already-in-use/.test(String((e && e.code) || "")) ? "This email has a sign-in already. Use another one." : llqaAuthMsg(e) };
+    return { error: /email-already-in-use/.test(String((e && e.code) || "")) ? llqaAt("This email has a sign-in already. Use another one.", ["Email"]) : llqaAuthMsg(e) };
   } finally {
     try {
       await A.signOut();
@@ -705,8 +707,10 @@ const llqaSpareMake = async (mail, pw) => {
 };
 // its password: the present one, then the new one
 const llqaSparePass = async (sp, old, pw) => {
+  const miss = llqaNeed([[!old, "Present password", "Enter its present password."], [!pw, "New password", "Write the new password."]]); // v103
+  if (miss) return { error: miss };
   const weak = llqaSpareWeak(pw, llqaSpareWords(sp.mail));
-  if (weak) return { error: weak };
+  if (weak) return { error: llqaAt(weak, ["New password"]) };
   if (!(await llqaAskCode("the emergency password"))) return { error: "" };
   const A = llqaMaker();
   try {
@@ -715,7 +719,7 @@ const llqaSparePass = async (sp, old, pw) => {
     return { ok: true };
   } catch (e) {
     const m = llqaAuthMsg(e);
-    return { error: m === "wrong" ? "Its present password is wrong." : m };
+    return { error: m === "wrong" ? llqaAt("Its present password is wrong.", ["Present password"]) : m };
   } finally {
     try {
       await A.signOut();
@@ -852,8 +856,8 @@ const llqaServiceMake = async () => {
 // the address Google gave the script: asked for a sign of life, then a test code
 const llqaServiceTest = async (url) => {
   const u = String(url || "").trim();
-  if (/\/dev$/.test(u)) return { error: "url", say: "That is the test address (it ends in /dev). Copy the Web app URL that ends in /exec." };
-  if (!LLQAGuard.urlOk(u)) return { error: "url", say: "Paste the Web app URL. It starts with https://script.google.com/macros/s/ and ends in /exec." };
+  if (/\/dev$/.test(u)) return { error: "url", say: llqaAt("That is the test address (it ends in /dev). Copy the Web app URL that ends in /exec.", ["Web app URL"]) };
+  if (!LLQAGuard.urlOk(u)) return { error: "url", say: llqaAt("Paste the Web app URL. It starts with https://script.google.com/macros/s/ and ends in /exec.", ["Web app URL"]) };
   return LLQAGuard.call({ a: "send", w: "test" }, u);
 };
 const llqaServiceDone = async (url, code) => {

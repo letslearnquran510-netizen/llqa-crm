@@ -378,6 +378,8 @@ const ParentMod = ({
             "div",
             {
               onClick: (e) => e.stopPropagation(),
+              role: "dialog",
+              "aria-modal": "true",
               style: {
                 background: c.bgCard,
                 border: "1px solid " + llqaAlpha(color, "44"),

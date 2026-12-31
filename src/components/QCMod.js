@@ -53,25 +53,19 @@ const QCMod = ({ teachers, qcViolations, setQcViolations }) => {
     });
   };
   const save = () => {
-    if (!form.teacher) {
-      alert("Please select the teacher this violation applies to.");
-      return;
-    }
-    if (!form.vtype) {
-      alert("Please select a violation type.");
-      return;
-    }
+    const miss = llqaNeed([[!form.teacher, "Teacher", "Please select the teacher this violation applies to."], [!form.vtype, "Violation Type", "Please select a violation type."], [!llqaIsDay(form.date), "Date", "Choose the day of the violation."]]);
+    if (miss) return llqaSay(miss);
     const cur = modal.type === "edit" ? viols.find((v) => v.id === form.id) : null;
     if (modal.type === "edit" && !cur) return alert(LLQA_GONE_TEXT);
     const now = llqaFormNow(form, cur); // v93: "Resolved" on another computer meanwhile stays
     const rec = { ...now, fine: num(now.fine) };
     // v100: without a day, or on a day of a month already paid, the fine was in nobody's pay, and nothing said so
-    if (!llqaIsDay(rec.date)) return alert("Choose the day of the violation.");
+    if (!llqaIsDay(rec.date)) return llqaSay("Choose the day of the violation.", ["Date"]);
     const who = (teachers || []).find((t) => t && (rec.teacherId != null && rec.teacherId !== "" ? String(t.id) === String(rec.teacherId) : t.name === rec.teacher));
     const counts = (v) => (v && v.status !== "Waived" && v.collect !== "cash" ? num(v.fine) : 0);
     const had = cur && String(cur.date).slice(0, 7) === String(rec.date).slice(0, 7) && cur.teacher === rec.teacher ? counts(cur) : 0;
     const paid = who && llqaPayLock(who.id, rec.date) === "paid" ? llqaYmName(rec.date) + " is already paid for " + who.name : "";
-    if (paid && counts(rec) > had) return alert(paid + ", so this fine would never be cut. Choose a day of a month not paid yet, and write the real day in the notes.");
+    if (paid && counts(rec) > had) return llqaSay(paid + ", so this fine would never be cut. Choose a day of a month not paid yet, and write the real day in the notes.", ["Date"]);
     if (paid && had > 0 && rec.status === "Waived") llqaToast({ kind: "info", key: "qc-paid", ttl: 12000, text: paid + ": this fine of " + llqaRs(had) + " was cut then. To give it back, add a bonus to the next pay in Payroll." });
     if (cur) setQcViolations((prev) => (prev || []).map((v) => (v.id === rec.id ? { ...v, ...rec } : v)));
     else setQcViolations((prev) => [...(prev || []), { ...rec, id: llqaNewNum() }]);
@@ -1172,6 +1166,8 @@ const QCMod = ({ teachers, qcViolations, setQcViolations }) => {
         React.createElement(
           "div",
           {
+            role: "dialog",
+            "aria-modal": "true",
             style: {
               background: c.bgCard,
               backdropFilter: "blur(16px)",
@@ -1460,6 +1456,8 @@ const QCMod = ({ teachers, qcViolations, setQcViolations }) => {
         React.createElement(
           "div",
           {
+            role: "dialog",
+            "aria-modal": "true",
             style: {
               background: c.bgCard,
               backdropFilter: "blur(16px)",
