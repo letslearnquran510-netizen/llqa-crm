@@ -2608,9 +2608,9 @@ const SettingsMod = ({
               {
                 onClick: () => {
                   const trimmed = llqaClean(form.name);
-                  const bad = llqaLeadNameBad(trimmed, teamLeads); // v93: spaces and capitals too, and names that give one sign-in
+                  const bad = llqaLeadNameBad(trimmed, teamLeads) || llqaReachBad(form); // v93: spaces and capitals too, and names that give one sign-in
                   if (bad) {
-                    alert(bad);
+                    llqaSay(bad);
                     return;
                   }
                   const newId = llqaNewNum(); // v93
@@ -2794,9 +2794,9 @@ const SettingsMod = ({
               {
                 onClick: () => {
                   const was = (teamLeads || []).find((t) => t.id === form.id);
-                  const bad = was && llqaClean(form.name) && llqaNameKey(was.name) === llqaNameKey(form.name) ? "" : llqaLeadNameBad(form.name, teamLeads, form.id); // v93: two leads with one name share teachers
+                  const bad = (was && llqaClean(form.name) && llqaNameKey(was.name) === llqaNameKey(form.name) ? "" : llqaLeadNameBad(form.name, teamLeads, form.id)) || llqaReachBad(form, was); // v93: two leads with one name share teachers
                   if (bad) {
-                    alert(bad);
+                    llqaSay(bad);
                     return;
                   }
                   (() => {
@@ -3203,7 +3203,7 @@ const SettingsMod = ({
                 icon: Check,
                 onClick: () => {
                   if (!form.roleName || !String(form.roleName).trim()) {
-                    notice("Role name is required.");
+                    llqaSay("Role name is required.", ["Role Name"]);
                     return;
                   }
                   const trimmedName = llqaClean(form.roleName);
@@ -3211,7 +3211,7 @@ const SettingsMod = ({
                   // v93: checked when a role is edited too (two roles with one name: the sign-ins find the wrong one)
                   const twin = rolesList.find((r) => r.id !== editingId && llqaNameKey(r.name) === llqaNameKey(trimmedName));
                   if (twin) {
-                    notice('A role named "' + twin.name + '" already exists. Pick a different name.');
+                    llqaSay('A role named "' + twin.name + '" already exists. Pick a different name.', ["Role Name"]);
                     return;
                   }
                   if (editingId) {

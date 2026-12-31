@@ -3577,9 +3577,9 @@ const AttendanceMod = ({
                   // v100: the shared rule (llqaCorrectDay): a day without a mark is saved too, leave and absence with their
                   // day's pay, and what is missing is said
                   const why = String(regForm.reason || "").trim();
-                  const bad = (text) => setRegForm({ ...regForm, _err: text });
-                  if (!regForm.newStatus) return bad("Choose the new status.");
-                  if (!why) return bad("Write the reason for the change.");
+                  const bad = (text) => setRegForm({ ...regForm, _err: llqaBad(text) });
+                  const miss = llqaNeed([[!regForm.newStatus, "New Status", "Choose the new status."], [!why, "Reason for Change", "Write the reason for the change."]]);
+                  if (miss) return bad(miss);
                   const t = teachers.find((x) => x.id === regForm.teacherId);
                   const st = regForm.newStatus === "On Leave" ? regForm.pay || "paid" : regForm.newStatus;
                   const e = llqaCorrectDay(t, regForm.date, st, regForm.inTime, why);

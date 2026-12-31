@@ -202,6 +202,218 @@ const llqaDismiss = (id) => {
   llqaUIChanged();
 };
 
+/* ---------- v103: the box that is missing or wrong is red ----------
+   "Fill in: Student Name, Phone." stood at the bottom of the window (or in a browser pop-up), and the person looked for the
+   box. Now the box itself is red with the reason under it, the window goes to the first one, and the red goes as soon as it
+   is changed. A check says which boxes it is about with llqaAt("…", ["Label"]); a text like "Fill in: A, B." or
+   "Label: reason" says it by itself. "A|B" is the first of them that is there, "Time#2" the second Time, "@Student" the
+   box named so itself (not the one after such a label). [label, reason, true]: one of these is enough, the red of all goes
+   with the first one filled in ("~label": this one is not red itself) */
+const LLQABad = (() => {
+  const CTL = "input:not([type=hidden]),textarea,select,[role=combobox],[data-llqa-group]";
+  const clean = (t) => String(t == null ? "" : t).replace(/\s+/g, " ").replace(/\s*\*\s*$/, "").trim();
+  const low = (t) => clean(t).toLowerCase();
+  const seen = (e) => !!e && e.getClientRects().length > 0;
+  const words = (e) => [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(" ");
+  const about = new Map(); // a check's text → the boxes it is about
+  let marks = [], timer = null, soon = null, btn = null, seq = 0, note = "", line = null, hid = null;
+  const at = (text, names) => {
+    if (about.size > 200) about.delete(about.keys().next().value);
+    about.set(text, names);
+    return text;
+  };
+  // the window (or the part of the page) that the pressed button belongs to
+  const root = () => {
+    const here = btn && btn.isConnected;
+    const w = here ? btn.closest("[role=dialog]") : null;
+    if (seen(w)) return w;
+    for (let x = here ? btn.parentElement : null, i = 0; x && x.tagName !== "MAIN" && x !== document.body && i < 9; x = x.parentElement, i++) if (x.querySelector(CTL)) return x;
+    return [...document.querySelectorAll("[role=dialog]")].filter(seen).pop() || document.querySelector("main") || document.body;
+  };
+  const boxesOf = (w) => [...w.querySelectorAll(CTL)].filter(seen);
+  const tagsOf = (w) => [...w.querySelectorAll("label,div,span,b,strong,small,p,h4,h5")].filter((e) => e.textContent.length < 180 && !e.querySelector(CTL) && seen(e));
+  // the box a label stands for: the next one after it, with no other label between
+  const after = (w, l, boxes) => {
+    if (l.htmlFor) return document.getElementById(l.htmlFor);
+    const e = boxes.find((c) => l.compareDocumentPosition(c) & 4);
+    return e && ![...w.querySelectorAll("label")].some((x) => x !== l && !x.contains(e) && !x.contains(l) && l.compareDocumentPosition(x) & 4 && x.compareDocumentPosition(e) & 4) ? e : null;
+  };
+  // the box with this name: "A|B" = the first of them that is there
+  const find1 = (w, name) => {
+    const boxes = boxesOf(w), tags = tagsOf(w);
+    for (const one of String(name).split("|")) {
+      const nth = Number((/#(\d+)$/.exec(one) || [])[1]) || 1, want = low(one.replace(/^@|#\d+$/g, ""));
+      const g = boxes.find((e) => e.hasAttribute("data-llqa-group") && low(e.getAttribute("data-llqa-group")) === want);
+      if (g) return { e: g, l: null };
+      if (one[0] !== "@")
+        for (const same of [(e) => low(words(e)) === want || (e.tagName === "LABEL" && low(e.textContent) === want), (e) => low(words(e)).startsWith(want)]) {
+          const hits = tags.filter(same).map((l) => ({ e: after(w, l, boxes), l })).filter((x) => x.e);
+          if (hits[nth - 1]) return hits[nth - 1];
+        }
+      const e = nth < 2 && boxes.find((c) => low(c.getAttribute("aria-label") || c.placeholder || c.title || (c.parentElement && c.parentElement.title)).startsWith(want));
+      if (e) return { e, l: null };
+    }
+    return null;
+  };
+  // the same thing under another label (Sales → Edit has shorter ones than the student form)
+  const ALSO = { "student name": "Name", "parent / guardian name": "Parent / Guardian", "custom course name": "Course", "date of registration": "Enrolled Date" };
+  const find = (w, name) => {
+    for (let x = w; x && x !== document.body; x = x.parentElement) {
+      const hit = find1(x, name) || (ALSO[low(name)] ? find1(x, ALSO[low(name)]) : null);
+      if (hit || x.tagName === "MAIN" || x.getAttribute("role") === "dialog") return hit;
+    }
+    return null;
+  };
+  const own = (e) => e.matches("input,textarea,select");
+  const empty = (e) => (own(e) ? !String(e.value || "").trim() : e.hasAttribute("data-llqa-empty"));
+  const need = (e) => (e.matches("[data-llqa-group]") ? "Choose at least one." : e.matches("select,[role=combobox]") ? "Choose one from the list." : /^(date|month|time)$/.test(e.type || "") ? "Choose the " + (e.type === "date" ? "day" : e.type) + "." : "Fill this in.");
+  // what the box holds: when that changes, its red goes
+  const holds = (e) => (own(e) ? e.value : e.textContent + [...e.querySelectorAll("input,[aria-pressed],[aria-checked],button")].map((x) => (x.checked ? 1 : 0) + (x.getAttribute("aria-pressed") || "") + (x.getAttribute("aria-checked") || "") + (x.getAttribute("style") || "")).join());
+  const off = (m) => {
+    if (m.still) return;
+    [m.f, m.c].forEach((e) => ["data-llqa-bad", "aria-invalid", "aria-describedby"].forEach((k) => e.removeAttribute(k)));
+    if (m.l) m.l.removeAttribute("data-llqa-badl");
+    m.n.remove();
+  };
+  // the window's own red line ("Fill in: …" at the bottom) goes with the last red box. The window still has it: it is only
+  // put out of sight, and is there again when the window writes anything into it
+  const show = () => {
+    if (hid) hid.eye.disconnect(), (hid.e.style.display = hid.was);
+    hid = null;
+  };
+  const hide = () => {
+    const e = line && line.w.isConnected && [...line.w.querySelectorAll("div,span,p")].find((x) => x.textContent.trim() === line.text && !x.classList.contains("llqa-why") && !x.querySelector(CTL + ",button"));
+    if (!e) return;
+    show();
+    hid = { e, was: e.style.display, eye: new MutationObserver(show) };
+    e.style.display = "none";
+    hid.eye.observe(e, { childList: true, characterData: true, subtree: true });
+  };
+  const look = () => {
+    const done = new Set(marks.filter((m) => !m.c.isConnected || holds(m.c) !== m.v));
+    const said = new Set([...done].map((m) => m.t).filter(Boolean)); // two boxes and one reason (the first and the last day): both
+    if (done.size) marks = marks.filter((m) => !(done.has(m) || said.has(m.t)) || off(m));
+    if (marks.some((m) => !m.still)) return;
+    marks = [];
+    if (done.size) hide();
+    line = null;
+    if (timer) timer = clearInterval(timer) || null;
+    if (note) llqaDismiss(note); // “Not saved” stood there after the next Save went through
+    note = "";
+  };
+  const clear = () => {
+    marks.forEach(off);
+    marks = [];
+    look();
+  };
+  const tell = (text) => (note = llqaToast({ kind: "info", key: "last-look", ttl: 12000, text }));
+  const put = (w, hit, why, t, still) => {
+    const c = hit.e;
+    if (marks.some((m) => m.c === c)) return;
+    if (still) return void marks.push({ c, still, t, v: holds(c) }); // not red itself: once it is filled in, the red of its pair goes
+    const f = /border(-style)?:\s*none/.test(c.getAttribute("style") || "") && c.parentElement ? c.parentElement : c; // a box inside a frame: the frame
+    const n = document.createElement("div");
+    n.className = "llqa-why";
+    n.id = "llqa-why-" + ++seq;
+    n.textContent = why;
+    // under the box: at the end of the part with this label and this box only, else straight after the box
+    let p = hit.l;
+    while (p && p !== w && !p.contains(c)) p = p.parentElement;
+    if (p && p !== w && p.querySelectorAll(CTL).length === 1) {
+      if (p.tagName === "LABEL" && p.parentElement && getComputedStyle(p.parentElement).display === "block") p.insertAdjacentElement("afterend", n); // not into the label's own words
+      else p.appendChild(n);
+    } else {
+      let x = c;
+      while (x.parentElement && x.parentElement !== p && x.parentElement !== w && x.parentElement.querySelectorAll(CTL).length === 1 && !(hit.l && x.parentElement.contains(hit.l))) x = x.parentElement;
+      x.insertAdjacentElement("afterend", n);
+    }
+    f.setAttribute("data-llqa-bad", "");
+    c.setAttribute("aria-invalid", "true");
+    c.setAttribute("aria-describedby", n.id);
+    if (hit.l) hit.l.setAttribute("data-llqa-badl", "");
+    marks.push({ c, f, l: hit.l, n, t, v: holds(c) });
+    if (!timer) timer = setInterval(look, 250);
+  };
+  // the window goes to the first red box, and the cursor into it
+  const go = () => {
+    if (!marks.length) return;
+    const m = marks.filter((x) => !x.still).sort((a, b) => (a.c.compareDocumentPosition(b.c) & 4 ? -1 : 1))[0];
+    try {
+      m.f.scrollIntoView({ block: "center", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+      ((m.c.matches("[data-llqa-group]") && m.c.querySelector("button,input,[tabindex]")) || m.c).focus({ preventScroll: true });
+    } catch (e) {}
+  };
+  const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+  // which boxes a text names by itself
+  const read = (text) => {
+    const t = String(text || "").trim();
+    let m = /Fill in: ([^.]+)\.?$/.exec(t);
+    if (m) return m[1].split(/, | and /);
+    m = /^“([^”]{2,60})”:? (.+)$/s.exec(t) || /^([A-Z][^:.!?“”]{1,44}): (.+)$/s.exec(t);
+    return m ? [[m[1], cap(m[2])]] : [];
+  };
+  // what has a * and is still empty is shown with the rest: all that is missing at once, not one more at every press
+  const stars = (w) => {
+    const boxes = boxesOf(w);
+    tagsOf(w).filter((l) => /\*\s*$/.test(words(l))).forEach((l) => {
+      const e = after(w, l, boxes);
+      if (e && empty(e) && !e.disabled && e.getAttribute("aria-disabled") !== "true") put(w, { e, l }, need(e));
+    });
+  };
+  const paint = (names, text) => {
+    clear();
+    show();
+    const w = root(), said = String(text).replace(/^[^\p{L}\p{N}“"]+/u, "");
+    const all = (names || []).map((x) => (Array.isArray(x) ? { hit: find(w, x[0].replace("~", "")), why: x[1], pair: x[2], still: x[0][0] === "~" } : { hit: find(w, x), why: "" })), l = all.filter((x) => x.hit);
+    if (!l.some((x) => !x.still)) return 0;
+    const open = l.filter((x) => !x.why), some = open.some((x) => empty(x.hit.e));
+    // several boxes and one text: the ones that are empty (all of them when none is)
+    l.filter((x) => x.why || open.length < 2 || !some || empty(x.hit.e)).forEach((x) => {
+      const own = x.why || (empty(x.hit.e) && (open.length > 1 || /Fill in: /.test(text)) ? need(x.hit.e) : "");
+      put(w, x.hit, own || said, x.pair || !own ? own || said : "", x.still);
+    });
+    stars(w);
+    line = { w, text: String(text).trim() };
+    go();
+    return l.length === all.length ? 2 : 1; // 2: every box it is about is red
+  };
+  const names = (text, l) => l || about.get(text) || read(text);
+  document.addEventListener("click", (e) => { btn = (e.target && e.target.closest && e.target.closest("button,[role=button]")) || btn; }, true);
+  document.addEventListener("input", () => marks.length && setTimeout(look, 0), true);
+  return {
+    at,
+    clear,
+    // the window says the text itself (its red line): the boxes a moment later, when the window is drawn again
+    point: (text, l) => {
+      clearTimeout(soon);
+      if (text) soon = setTimeout(() => paint(names(text, l), text), 30);
+      return text;
+    },
+    // the text was a browser pop-up: the boxes, and the text as a notice. No box of that name: the pop-up
+    say: (text, l) => {
+      const n = paint(names(text, l), text), list = String(text).search(/:\s*\n+• /);
+      if (!n) return void alert(text);
+      const t = n > 1 && list > 0 ? text.slice(0, list) + "." : text; // each line of the list stands at its box
+      tell(/^[^a-z]*(student )?not (saved|changed)/i.test(t) ? "⚠ " + t.replace(/^\W+/, "") : "⚠ Not saved. " + t);
+    },
+    // [box, why] found by the last look
+    show: (w, list) => {
+      clear();
+      list.forEach(([e, why]) => put(w, { e, l: null }, why.replace(/^“[^”]*”:? (?:(\p{L})|(?=“))/u, (_, x) => (x || "").toUpperCase())));
+      stars(w);
+      go();
+      tell((!w.matches("[role=dialog]") && w.closest(".llqa-set") ? "⚠ Look at this box again. " : "⚠ Nothing was saved. ") + list[0][1]); // (Settings keeps what is typed at once)
+    },
+  };
+})();
+const llqaAt = LLQABad.at, llqaBad = LLQABad.point, llqaSay = LLQABad.say;
+// several boxes looked at together: [[missing?, "Label", "what to say when it is the only one", its name in a list], …]
+// → "" or the text. ["Label", "Label 2"]: one of them is enough
+const llqaNeed = (list) => {
+  const m = list.filter((x) => x[0]), name = (x) => x[3] || (Array.isArray(x[1]) ? x[1][0] : x[1]).replace(/^@|[|#].*$/g, "");
+  return !m.length ? "" : llqaAt(m.length > 1 ? "Fill in: " + m.map(name).join(", ") + "." : m[0][2], m.flatMap((x) => (Array.isArray(x[1]) ? x[1].map((l) => [l, x[2], true]) : [x[1]])));
+};
+
 /* ---------- v100: the last look before anything is saved ----------
    A leave until 31 Dec 2999, a payment dated 1900, a salary with twelve digits, a child of −5 years: one wrong key, and
    it was saved without a word. Now the press on Save stops there, the box is named and gets the cursor; nothing is written */
@@ -216,12 +428,41 @@ const llqaBoxName = (e) => {
   }
   return clean(e.placeholder || e.title);
 };
+// v103: “abc” as a phone number, “ali@gmail” as an email, “zoom.us/j/12” as the link of a class (families had no Join button) were
+// saved without a word. Only what is typed now is looked at: an old record with such a one can still be changed
+const llqaTyped = new WeakSet();
+const llqaIsLinkBox = (name) => /\b(link|url)\b/i.test(name) && !/\bor\b|note|web app|search/i.test(name);
+// a link without its https:// gets it; of a whole invitation that was pasted, the link in it
+const llqaLinkFull = (v) => {
+  const s = String(v || "").trim(), m = /\s/.test(s) && /https?:\/\/\S+/i.exec(s);
+  return m ? m[0] : /^[\w-]+(\.[\w-]+)+\/\S+$/.test(s) ? "https://" + s : s;
+};
+const llqaBoxWrong = (name, v) => {
+  const said = "“" + v.slice(0, 40) + "” ";
+  if (/^((their|parent's|family's) )?(phone|whats ?app|mobile|cell|telephone|emergency contact)( ?(\/|number|no\b|\().*)?$/i.test(name)) {
+    const n = (v.match(/\p{Nd}/gu) || []).length; // (a company's short number, like 1218, is one)
+    return n < 3 || (n < 7 && /\p{L}/u.test(v)) ? said + "isn't a phone number. Write it with the country code, for example +92 300 1234567." : "";
+  }
+  if (/^((new|second|their|parent's) )?e-?mail( address)?( ?\(.*)?$/i.test(name)) return llqaMailBad(v) ? said + "isn't an email address." : "";
+  if (/\biban\b/i.test(name)) {
+    const i = v.replace(/[\s-]/g, "").toUpperCase(); // an IBAN tells by itself that a digit is wrong (a plain account number is fine)
+    if (!/^(PK\d{2}|[A-Z]{2}\d{2}[A-Z0-9]{11})[A-Z0-9]*$/.test(i)) return "";
+    let r = 0;
+    for (const x of i.slice(4) + i.slice(0, 4)) for (const d of String(parseInt(x, 36))) r = (r * 10 + Number(d)) % 97;
+    return r === 1 && (i.slice(0, 2) !== "PK" || i.length === 24) ? "" : said + "isn't a right IBAN: something in it is wrong or missing. Copy it again.";
+  }
+  if (/^website$/i.test(name)) return /^\S+\.\S{2,}$/.test(v) ? "" : said + "isn't a website address.";
+  if (!llqaIsLinkBox(name) || (/dialer/i.test(name) ? /^[a-z][\w+.-]*:\S/i : /^https?:\/\/[^\s/]{3,}\S*$/i).test(v)) return "";
+  return said + "isn't a link. Copy the whole link: it starts with https://";
+};
 // what can't be right in a box, or ""
 const llqaBoxOdd = (e) => {
   const v = String(e.value || "").trim();
   if (e.disabled || e.readOnly || !String(e.value || "")) return "";
   const name = llqaBoxName(e), q = "“" + (name || "This box") + "”", today = todayPK(), now = +today.slice(0, 4);
   if (!v) return e.required ? q + " has only spaces in it." : "";
+  const wrong = llqaTyped.has(e) && !e.closest("#llqa-login") ? llqaBoxWrong(name, v) : "";
+  if (wrong) return q + ": " + wrong;
   if (e.type === "date" || e.type === "month") {
     const y = +v.slice(0, 4);
     if (/birth|\bdob\b/i.test(name)) return y < now - 100 || v > today ? q + ": " + v + " can't be a date of birth." : "";
@@ -244,17 +485,18 @@ const llqaLastLook = (ev) => {
   // the boxes that belong to this button: its window, else the nearest part of the page that has boxes
   let w = b.closest("[role=dialog]");
   for (let x = b.parentElement, i = 0; !w && x && x.tagName !== "MAIN" && x !== document.body && i < 7; x = x.parentElement, i++) if (x.querySelector("input")) w = x;
+  LLQABad.clear();
   if (!w) return;
+  const bad = [];
   for (const e of w.querySelectorAll("input")) {
     let t = "";
     try { t = e.getClientRects().length ? llqaBoxOdd(e) : ""; } catch (x) {}
-    if (!t) continue;
-    ev.stopPropagation();
-    ev.preventDefault();
-    llqaToast({ kind: "info", key: "last-look", ttl: 12000, text: "⚠ Nothing was saved. " + t });
-    try { e.focus(); e.scrollIntoView({ block: "center" }); } catch (x) {}
-    return;
+    if (t) bad.push([e, t]);
   }
+  if (!bad.length) return;
+  ev.stopPropagation();
+  ev.preventDefault();
+  LLQABad.show(w, bad); // v103: every such box is red with its reason (only the first was named), and what is still empty and needed
 };
 // the spaces before and after what was typed go when the box is left (a phone's keyboard adds one after every word): “Ali ”
 // and “Ali” were two references, two banks, two places
@@ -262,10 +504,15 @@ const llqaBoxLeft = (ev) => {
   const e = ev.target;
   if (!e || (e.tagName !== "TEXTAREA" && !(e.tagName === "INPUT" && /^(text|tel|email|url)?$/.test(e.getAttribute("type") || "")))) return;
   if (!document.hasFocus() || e.readOnly || e.disabled || e.getAttribute("role") === "combobox" || (e.closest && e.closest("#llqa-login"))) return; // another program came to the front: still typing
-  const v = e.value, t = v.trim();
+  const v = e.value, t = e.tagName === "INPUT" && llqaTyped.has(e) && llqaIsLinkBox(llqaBoxName(e)) ? llqaLinkFull(v) : v.trim();
   if (v === t) return;
   Object.getOwnPropertyDescriptor(e.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, "value").set.call(e, t);
-  e.dispatchEvent(new Event("input", { bubbles: true }));
+  llqaTyped.own = true; // (not typed: only made clean)
+  try {
+    e.dispatchEvent(new Event("input", { bubbles: true }));
+  } finally {
+    llqaTyped.own = false;
+  }
 };
 // a window with boxes is being filled in: the line for saving is opened now, so Save doesn't wait for it (see LLQACloud.warm)
 const llqaWarmLine = (ev) => {
@@ -273,6 +520,7 @@ const llqaWarmLine = (ev) => {
   if (e && e.closest && /^(INPUT|TEXTAREA|SELECT)$|^combobox$/.test(e.getAttribute("role") === "combobox" ? "combobox" : e.tagName) && e.closest("[role=dialog]")) LLQACloud.warm();
 };
 if (typeof document !== "undefined") {
+  document.addEventListener("input", (ev) => ev.target && !llqaTyped.own && llqaTyped.add(ev.target), true); // v103
   document.addEventListener("click", llqaLastLook, true);
   document.addEventListener("focusout", llqaBoxLeft, true);
   document.addEventListener("focusin", llqaWarmLine, true);
@@ -1064,7 +1312,9 @@ const llqaAddWaitlist = (pf, row, own) => {
   const set = LLQAApp.ctx.setWaitlist;
   if (typeof set !== "function") return "The waitlist isn't available here.";
   if (!String(pf.name || "").trim() || !String(pf.parent || "").trim())
-    return "Enter the student's and parent's names first, then add them to the waitlist.";
+    return llqaAt("Enter the student's and parent's names first, then add them to the waitlist.", ["Student name", "Parent name|Parent / Guardian Name"]);
+  const odd = llqaReachBad(pf, null, "Phone / WhatsApp"); // v103
+  if (odd) return odd;
   const B = LLQABooking;
   const tz = B.timezoneFor(pf.country, pf.state);
   const dup = (LLQAApp.ctx.waitlist || []).some(
@@ -1074,7 +1324,7 @@ const llqaAddWaitlist = (pf, row, own) => {
       w.wantDay === row.day &&
       w.wantTime === row.time,
   );
-  if (dup) return "⏳ " + pf.name + " is already on the waitlist for " + row.day + " " + B.timeLabel(row.time) + ".";
+  if (dup) return llqaAt("⏳ " + pf.name + " is already on the waitlist for " + row.day + " " + B.timeLabel(row.time) + ".", ["Wanted time"]);
   const u = LLQAApp.ctx.user || {};
   set((prev) => [
     ...(prev || []),
@@ -1442,7 +1692,7 @@ const llqaMini = (label, onClick, opt) => {
         fontWeight: 700,
         cursor: o.disabled ? "not-allowed" : "pointer",
         opacity: o.disabled ? 0.45 : 1,
-        whiteSpace: "nowrap",
+        whiteSpace: o.wrap ? "normal" : "nowrap", // v103: wrap: a long one goes on in the next line
       },
     },
     kids,
@@ -1706,7 +1956,7 @@ const LLQARescheduleModal = ({ studentId, want, onDone, onClose }) => {
     const rows = Array.isArray(pf.schedule) ? pf.schedule : [];
     const pl = B.plan({ rows, country: pf.country, state: pf.state, teachers, isQuran: isQ, master: isQ ? (rows[0] && rows[0].teacher) || "" : "", own: s, fit: (t) => llqaTeacherMisfit(t, pf.course, pf.specificSubject) });
     if (pl.problems.length) {
-      alert("Not saved — please fix the classes first:\n\n• " + pl.problems.join("\n• "));
+      llqaSay("Not saved — please fix the classes first:\n\n• " + pl.problems.join("\n• "), pl.at);
       return;
     }
     if (!pl.items.length && !confirm("No class time is chosen. Remove all of " + s.name + "'s classes from the Timetable?")) return;
@@ -1798,7 +2048,7 @@ const LLQAConvertModal = ({ studentId, onClose }) => {
     if (s.status === "quit") return alert(s.name + " is marked as quit" + (s.qDate ? " since " + llqaDateLabel(s.qDate) : "") + ". Bring them back first (Students, Re-enroll), then enroll them.");
     // v93: no fee written: the payment that was ticked was dropped without a word, and no bill is ever made
     if (!(Number(f.fee_amount) > 0)) {
-      if (f.received) return alert("Write the fee amount first: the payment can't be recorded without it.");
+      if (f.received) return llqaSay("Write the fee amount first: the payment can't be recorded without it.", ["Fee amount"]);
       if (!confirm(s.name + " has no fee amount, so no bill is made for them. Enroll them anyway?")) return;
     }
     const fields = {
@@ -1956,6 +2206,7 @@ const LLQAToasts = () => {
             width: "100%",
             boxSizing: "border-box",
             pointerEvents: "auto",
+            ...(t.key === "last-look" && llqaIsPhone() && !LLQAUI.open ? { position: "fixed", top: 10, left: 12, right: 12, width: "auto" } : {}), // v103: “Not saved” lay on the window's Save on a phone
           },
         },
         // v69: an icon tile for the kind of notice, then the words (no leading emoji)
@@ -1964,10 +2215,10 @@ const LLQAToasts = () => {
           { style: { display: "flex", gap: 10, alignItems: "flex-start", marginBottom: 8 } },
           React.createElement(
             "span",
-            { style: { width: 26, height: 26, borderRadius: 8, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", background: c.accentBg, boxShadow: "inset 0 0 0 1px " + llqaAlpha(c.accent, "33") } },
-            React.createElement(llqaIcon(llqaNoticeIcon(t.text)), { size: 14, color: c.accent }),
+            { style: { width: 26, height: 26, borderRadius: 8, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", background: t.key === "last-look" ? c.dangerBg : c.accentBg, boxShadow: "inset 0 0 0 1px " + llqaAlpha(t.key === "last-look" ? c.danger : c.accent, "33") } },
+            React.createElement(llqaIcon(llqaNoticeIcon(t.text)), { size: 14, color: t.key === "last-look" ? c.danger : c.accent }),
           ),
-          React.createElement("div", { style: { fontSize: 12, color: c.text, lineHeight: 1.45, flex: 1, minWidth: 0, paddingTop: 3 } }, llqaStripEmoji(t.text)),
+          React.createElement("div", { style: { fontSize: 12, color: c.text, lineHeight: 1.45, flex: 1, minWidth: 0, paddingTop: 3, whiteSpace: /\n/.test(t.text) ? "pre-line" : undefined } }, llqaStripEmoji(t.text)),
         ),
         React.createElement(
           "div",
@@ -3226,8 +3477,10 @@ const LLQAWaitlistTab = (props) => {
     if (add.id) {
       const cur = list.find((x) => x.id === add.id);
       if (!cur || cur.status !== "waiting") return alert("This family is no longer waiting. Nothing was saved.");
-      if (!llqaClean(add.name) || !llqaClean(add.parent)) return alert("Write the student's and the parent's names.");
-      if (waiting.some((x) => x.id !== add.id && llqaNameKey(x.name) === llqaNameKey(add.name) && x.wantDay === add.wantDay && x.wantTime === add.wantTime)) return alert(add.name + " is already waiting for " + add.wantDay + " " + B.timeLabel(add.wantTime) + ".");
+      if (!llqaClean(add.name) || !llqaClean(add.parent)) return llqaSay("Write the student's and the parent's names.", ["Student name", "Parent name"]);
+      const odd = llqaReachBad(add, cur, "Phone / WhatsApp"); // v103
+      if (odd) return llqaSay(odd);
+      if (waiting.some((x) => x.id !== add.id && llqaNameKey(x.name) === llqaNameKey(add.name) && x.wantDay === add.wantDay && x.wantTime === add.wantTime)) return llqaSay(add.name + " is already waiting for " + add.wantDay + " " + B.timeLabel(add.wantTime) + ".", ["Wanted time"]);
       const { id, ...x } = add;
       setW(id, { name: llqaClean(x.name), parent: llqaClean(x.parent), phone: x.phone || "", country: x.country || "USA", state: x.state || "", tz: B.timezoneFor(x.country, x.state) || "", course: x.course || "Quran", wantDay: x.wantDay, wantTime: x.wantTime, notes: x.notes || "", ...(x.course === "Subject" ? {} : { specificSubject: [] }) });
       setAdd(null);
@@ -3236,8 +3489,9 @@ const LLQAWaitlistTab = (props) => {
     }
     const r = { day: add.wantDay, time: add.wantTime, teacher: "" };
     const msg = llqaAddWaitlist({ ...add }, r, null);
+    if (!/^⏳ Added/.test(msg)) return llqaSay(msg);
     alert(msg);
-    if (/^⏳ Added/.test(msg)) setAdd(null);
+    setAdd(null);
   };
   const states = (typeof COUNTRY_STATES !== "undefined" && add && COUNTRY_STATES[add.country]) || [];
   const form = add
@@ -5535,14 +5789,8 @@ const LLQAPaymentModal = ({ studentId, month, prefill, reqId, onClose }) => { //
   // v95: a year paid at once costs 11 months, the 12th is free (Settings → Fees & Pricing → Annual Payment Discount)
   const year = cy && !gone && cy.amt > 0 && llqaSetOn("annualDiscount") && typeof ctx.setRewards === "function" ? { sum: Math.round(cy.amt * 1100) / 100, to: llqaMonthLabel(llqaMonthAdd(f.month, 11)) } : null;
   const save = () => {
-    if (!s) {
-      alert("Choose the family.");
-      return;
-    }
-    if (!(Number(f.amount) > 0)) {
-      alert("Enter the amount received.");
-      return;
-    }
+    const miss = llqaNeed([[!s, "Family", "Choose the family."], [!(Number(f.amount) > 0), "Amount received", "Enter the amount received."]]);
+    if (miss) return llqaSay(miss);
     if (dupe && !dupeOk) {
       setDupeOk(true);
       return;
@@ -5587,11 +5835,11 @@ const LLQAPaymentModal = ({ studentId, month, prefill, reqId, onClose }) => { //
     React.createElement(
       "div",
       null,
-      fams.length ? React.createElement(Inp, { label: "Family", value: sid, onChange: pickFamily, options: fams }) : null,
+      fams.length ? React.createElement(Inp, { label: "Family *", value: sid, onChange: pickFamily, options: fams }) : null,
       React.createElement(
         "div",
         { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "0 10px" } },
-        React.createElement(Inp, { label: "Amount received", type: "number", value: f.amount, onChange: (v) => (setF({ ...f, amount: v }), setDupeOk(false)) }),
+        React.createElement(Inp, { label: "Amount received *", type: "number", value: f.amount, onChange: (v) => (setF({ ...f, amount: v }), setDupeOk(false)) }),
         React.createElement(Inp, { label: "Currency", value: f.currency, onChange: (v) => setF({ ...f, currency: v }), options: ["USD", "CAD", "GBP", "EUR", "AED", "AUD", "SAR", "PKR"] }),
         React.createElement(Inp, { label: "For month", value: f.month, onChange: (v) => setF({ ...f, month: v }), options: opts }),
         React.createElement(Inp, { label: "Date received", type: "date", value: f.paidDate, onChange: (v) => (setF({ ...f, paidDate: v }), setDupeOk(false)) }),
@@ -5656,18 +5904,9 @@ const LLQALogRequestModal = ({ studentId, source, onClose }) => {
     setF({ ...f, sid: v, ...(f.from === a && f.to === a ? { from: b, to: b } : {}) });
   };
   const save = () => {
-    if (!s) {
-      alert("Choose the student.");
-      return;
-    }
-    if (f.type === "leave" && (!f.from || (f.to && f.to < f.from))) {
-      alert("Check the leave dates.");
-      return;
-    }
-    if (f.type === "message" && !f.text.trim()) {
-      alert("Write what the parent asked.");
-      return;
-    }
+    const miss = llqaNeed([[!s, "Student", "Choose the student."], [f.type === "message" && !f.text.trim(), "What the parent said", "Write what the parent asked.", "what the parent said"]]);
+    if (miss) return llqaSay(miss);
+    if (f.type === "leave" && (!f.from || (f.to && f.to < f.from))) return llqaSay("Check the leave dates.", ["From", "To"]);
     const data = { type: f.type, source: f.source, text: f.text.trim() };
     if (f.type === "leave") Object.assign(data, { from: f.from, to: f.to || f.from });
     if (f.type === "time") Object.assign(data, { wantDay: f.wantDay, wantTime: f.wantTime });
@@ -5681,7 +5920,7 @@ const LLQALogRequestModal = ({ studentId, source, onClose }) => {
     React.createElement(
       "div",
       null,
-      React.createElement(Inp, { label: "Student", value: f.sid, onChange: choose, options: llqaStudentOptions() }),
+      React.createElement(Inp, { label: "Student *", value: f.sid, onChange: choose, options: llqaStudentOptions() }),
       React.createElement(
         "div",
         { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0 10px" } },
@@ -5727,14 +5966,8 @@ const LLQAAskModal = ({ studentId, text, onClose }) => {
   const [t, setT] = useState(text || "");
   const s = llqaFindStudent(sid);
   const send = () => {
-    if (!s) {
-      alert("Choose the student.");
-      return;
-    }
-    if (!t.trim() || /___/.test(t)) {
-      alert("Fill in the blanks (___) in the message first.");
-      return;
-    }
+    const miss = llqaNeed([[!s, "Student", "Choose the student."], [!t.trim() || /___/.test(t), "What should the parent approve?", t.trim() ? "Fill in the blanks (___) in the message first." : "Write what the parent should approve.", "the message"]]);
+    if (miss) return llqaSay(miss);
     const rec = llqaAddRequest(s, { type: "proposal", text: t.trim(), source: "academy" });
     if (!rec) return;
     onClose();
@@ -5751,7 +5984,7 @@ const LLQAAskModal = ({ studentId, text, onClose }) => {
     React.createElement(
       "div",
       null,
-      React.createElement(Inp, { label: "Student", value: sid, onChange: setSid, options: llqaStudentOptions() }),
+      React.createElement(Inp, { label: "Student *", value: sid, onChange: setSid, options: llqaStudentOptions() }),
       s && !s.parentId
         ? React.createElement("div", { style: { color: c.warn, fontSize: 11, marginTop: -6, marginBottom: 8 } }, llqaLabel("⚠ This family has no Parent ID yet, so the link can't open their portal — they can still reply on WhatsApp."))
         : null,
@@ -5953,11 +6186,11 @@ const LLQAHolidaysTab = (props) => {
   const done = list.filter((d) => (d.to || d.from) < today).reverse();
   const save = () => {
     if (!String(f.name).trim()) {
-      setMsg("Give it a name (e.g. Eid ul Fitr).");
+      setMsg(llqaBad("Give it a name (e.g. Eid ul Fitr).", ["Name"]));
       return;
     }
     if (!f.from || (f.to && f.to < f.from)) {
-      setMsg("Check the dates — the last day can't be before the first.");
+      setMsg(llqaBad("Check the dates — the last day can't be before the first.", ["First day", "Last day"]));
       return;
     }
     if (typeof ctx.setCalendar !== "function") {
@@ -5967,7 +6200,7 @@ const LLQAHolidaysTab = (props) => {
     {
       const clash = llqaCalClash(f); // v79
       if (clash) {
-        setMsg(llqaCalClashText(clash));
+        setMsg(llqaBad(llqaCalClashText(clash)));
         return;
       }
     }
@@ -6049,7 +6282,7 @@ const LLQAHolidaysTab = (props) => {
           React.createElement(
             "div",
             { key: "f", style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "0 10px" } },
-            React.createElement(Inp, { label: "Name", value: f.name, onChange: (v) => setF({ ...f, name: v }), placeholder: "e.g. Eid ul Fitr" }),
+            React.createElement(Inp, { label: "Name *", value: f.name, onChange: (v) => setF({ ...f, name: v }), placeholder: "e.g. Eid ul Fitr" }),
             React.createElement(Inp, { label: "First day", type: "date", value: f.from, onChange: (v) => setF({ ...f, from: v, to: !f.to || f.to < v ? v : f.to }) }),
             React.createElement(Inp, { label: "Last day", type: "date", value: f.to, onChange: (v) => setF({ ...f, to: v }) }),
             React.createElement(Inp, { label: "Type", value: f.kind, onChange: (v) => setF({ ...f, kind: v }), options: LLQA_DAY_KINDS.map(([k, l]) => ({ value: k, label: l })) }),
@@ -6575,11 +6808,11 @@ const LLQAParentRequests = ({ stu, user }) => {
   const send = () => {
     if (!s) return;
     if (type === "leave" && (!f.from || (f.to && f.to < f.from))) {
-      setMsg("Please check the dates.");
+      setMsg(llqaBad("Please check the dates.", ["From", "To"]));
       return;
     }
     if (type === "message" && !f.text.trim()) {
-      setMsg("Please write your message.");
+      setMsg(llqaBad("Please write your message.", ["Your message"]));
       return;
     }
     const data = { type, text: f.text.trim(), source: isParent ? "portal" : "academy" };
@@ -6731,7 +6964,7 @@ const LLQABillingModal = ({ studentId, onClose }) => {
   const preview = llqaFeeCycle({ ...s, billDay: parseInt(f.day, 10), billStart: f.start }, ctx.arPayments);
   const save = () => {
     if (!f.start) {
-      alert("Choose the first billed day.");
+      llqaSay("Choose the first billed day.", ["First billed day"]);
       return;
     }
     const fields = { billDay: Math.min(28, Math.max(1, parseInt(f.day, 10) || 1)), billStart: f.start };
@@ -6750,7 +6983,7 @@ const LLQABillingModal = ({ studentId, onClose }) => {
         "div",
         { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0 10px" } },
         React.createElement(Inp, { label: "Due day each month", value: f.day, onChange: (v) => setF({ ...f, day: v }), options: Array.from({ length: 28 }, (_, i) => ({ value: String(i + 1), label: "Day " + (i + 1) })) }),
-        React.createElement(Inp, { label: "First billed day", type: "date", value: f.start, onChange: (v) => setF({ ...f, start: v }) }),
+        React.createElement(Inp, { label: "First billed day *", type: "date", value: f.start, onChange: (v) => setF({ ...f, start: v }) }),
       ),
       React.createElement(
         "div",
@@ -6828,14 +7061,14 @@ const LLQATeacherLeaveModal = ({ onClose }) => {
     });
   const send = () => {
     if (!f.from || (f.to && f.to < f.from)) {
-      llqaToast({ kind: "info", ttl: 7000, text: "⚠ Please check the dates — the last day can't be before the first." }); // v79: a notice, not a browser pop-up
+      llqaSay("Please check the dates — the last day can't be before the first.", ["From", "To"]); // v79: a notice, not a browser pop-up
       return;
     }
     {
       // v79: days they already asked for (or have) are refused
       const bad = llqaLeaveCheck(t.id, "You", f).replace(/^You already has /, "You already have ");
       if (bad) {
-        llqaToast({ kind: "info", ttl: 9000, key: "lvclash", text: "⚠ " + bad });
+        llqaSay(bad, ["From", "To"]);
         return;
       }
     }
@@ -8574,13 +8807,13 @@ const LLQAMakeupModal = ({ studentId, missed: missed0, moving, onClose }) => {
   const opts = (ctx.students || []).filter((x) => x && x.status !== "quit" && llqaRowsOf(x).length).sort((a, b) => String(a.name).localeCompare(String(b.name)));
   const book = () => {
     const x = res.list[sel];
-    if (!x) {
-      setErr("Pick a time first.");
+    if (!s || !x) {
+      setErr(llqaBad(s ? "Pick a time first." : "Choose the student.", [s ? "Times" : "Student"]));
       return;
     }
     const r = llqaBookMakeup(s, x, missed || null, note);
     if (r.error) {
-      setErr(r.error);
+      setErr(llqaBad(r.error));
       return;
     }
     if (moving) llqaSetMakeup(moving.id, { status: "cancelled", cancelledAt: new Date().toISOString(), missedKey: "", movedTo: r.rec.id });
@@ -8604,7 +8837,7 @@ const LLQAMakeupModal = ({ studentId, missed: missed0, moving, onClose }) => {
       "div",
       null,
       studentId == null
-        ? React.createElement(Inp, { label: "Student", value: sid, onChange: (v) => { setSid(v); setSel(-1); setErr(""); }, options: opts.map((x) => ({ value: String(x.id), label: llqaStuName(x) + (x.teacher ? " — " + llqaTeacherText(x) : "") })) })
+        ? React.createElement(Inp, { label: "Student *", value: sid, onChange: (v) => { setSid(v); setSel(-1); setErr(""); }, options: opts.map((x) => ({ value: String(x.id), label: llqaStuName(x) + (x.teacher ? " — " + llqaTeacherText(x) : "") })) })
         : null,
       s
         ? React.createElement(
@@ -8622,7 +8855,7 @@ const LLQAMakeupModal = ({ studentId, missed: missed0, moving, onClose }) => {
                 ? React.createElement("div", { style: { color: c.warn, fontSize: 12 } }, "No free time in the next week" + (anyT ? "." : " with " + (res.own || "the usual teacher") + " — tick “Any free teacher”."))
                 : React.createElement(
                     "div",
-                    { style: { display: "flex", flexDirection: "column", gap: 6, maxHeight: 320, overflowY: "auto" } },
+                    { "data-llqa-group": "Times", style: { display: "flex", flexDirection: "column", gap: 6, maxHeight: 320, overflowY: "auto" } },
                     res.list.map((x, i) =>
                       React.createElement(
                         "button",
@@ -8645,7 +8878,7 @@ const LLQAMakeupModal = ({ studentId, missed: missed0, moving, onClose }) => {
         : React.createElement("div", { style: { color: c.textSec, fontSize: 12 } }, "Choose the student."),
       err ? React.createElement("div", { style: { color: c.danger, fontSize: 12, marginTop: 8 } }, err) : null,
     ),
-    [llqaMini("Cancel", onClose, { key: "x", big: true }), llqaMini(moving ? "✓ Move make-up" : "✓ Book make-up", book, { key: "ok", big: true, solid: true, tone: "success", disabled: !s || sel < 0 })],
+    [llqaMini("Cancel", onClose, { key: "x", big: true }), llqaMini(moving ? "✓ Move make-up" : "✓ Book make-up", book, { key: "ok", big: true, solid: true, tone: "success" })],
     { onClose, width: 640 },
   );
 };
@@ -9012,16 +9245,19 @@ const LLQALeadModal = ({ leadId, onClose }) => {
     if (leadId && !old) return setErr(LLQA_GONE_TEXT);
     const g = llqaFormNow(f, old); // v93: a follow-up note written on another computer meanwhile stays
     if (!String(g.parent || "").trim() && !String(g.name || "").trim()) {
-      setErr("Enter the parent's or the student's name.");
+      const t = "Enter the parent's or the student's name.";
+      setErr(llqaBad(t, [["Student name", t, true], ["Parent / guardian", t, true]]));
       return;
     }
     if (!String(g.phone || "").trim()) {
-      setErr("Enter a phone / WhatsApp number — follow-ups need it.");
+      setErr(llqaBad("Enter a phone / WhatsApp number — follow-ups need it.", ["Phone / WhatsApp"]));
       return;
     }
+    const odd = llqaReachBad(g, old, "Phone / WhatsApp"); // v103
+    if (odd) return setErr(llqaBad(odd));
     const dupe = llqaLeadDupe({ ...g, id: old ? old.id : undefined }); // v79
     if (dupe) {
-      setErr("This number is already " + (llqaLeadStatus(dupe) === "trial" ? "a lead with a trial booked: " : "an open lead: ") + (dupe.parent || dupe.name || "a family") + (dupe.next ? " (follow-up " + llqaDateLabel(dupe.next) + ")" : "") + ". Add a note to that lead instead.");
+      setErr(llqaBad("This number is already " + (llqaLeadStatus(dupe) === "trial" ? "a lead with a trial booked: " : "an open lead: ") + (dupe.parent || dupe.name || "a family") + (dupe.next ? " (follow-up " + llqaDateLabel(dupe.next) + ")" : "") + ". Add a note to that lead instead.", ["Phone / WhatsApp"]));
       return;
     }
     const rec = llqaSaveLead({ ...g, status: old ? old.status : "new" });
@@ -10713,8 +10949,8 @@ const LLQAIncomeWin = ({ onClose }) => {
   const twin = llqaIncomeTwin(f); // v100
   const stu = [{ value: "", label: "— none —" }, ...(ctx.students || []).filter((x) => x && x.status !== "quit").sort((a, b) => String(a.name).localeCompare(String(b.name))).map((x) => ({ value: String(x.id), label: llqaStuName(x) + (x.parent ? " — " + x.parent : "") }))];
   const save = () => {
-    if (!(Number(f.amount) > 0)) return alert("Enter the amount received.");
-    if (!f.studentId && !String(f.payer).trim()) return alert("Enter who paid, or choose the student.");
+    const miss = llqaNeed([[!f.studentId && !String(f.payer).trim(), ["Received from", "~Student (optional)"], "Enter who paid, or choose the student."], [!(Number(f.amount) > 0), "Amount received", "Enter the amount received."]]); // v103: all at once
+    if (miss) return llqaSay(miss);
     if (twin && sure !== twin.id) return setSure(twin.id);
     const rec = llqaRecordIncome(twin ? { ...f, twinOk: true } : f);
     if (!rec) return alert("Income can't be saved from here.");
@@ -10731,7 +10967,7 @@ const LLQAIncomeWin = ({ onClose }) => {
         React.createElement(Inp, { key: "t", label: "Type", value: f.category, onChange: (v) => setF({ ...f, category: v }), options: LLQA_INCOME_TYPES }),
         React.createElement(Inp, { key: "p", label: "Received from", value: f.payer, onChange: (v) => setF({ ...f, payer: v }), placeholder: "Name" }),
         React.createElement(Inp, { key: "s", label: "Student (optional)", value: f.studentId, onChange: (v) => setF({ ...f, studentId: v }), options: stu }),
-        React.createElement(Inp, { key: "a", label: "Amount received", type: "number", value: f.amount, onChange: (v) => setF({ ...f, amount: v }) }),
+        React.createElement(Inp, { key: "a", label: "Amount received *", type: "number", value: f.amount, onChange: (v) => setF({ ...f, amount: v }) }),
         React.createElement(Inp, { key: "c", label: "Currency", value: f.currency, onChange: (v) => setF({ ...f, currency: v }), options: ["PKR", "USD", "CAD", "GBP", "EUR", "AED", "AUD", "SAR"] }),
         React.createElement(Inp, { key: "d", label: "Date received", type: "date", value: f.paidDate, onChange: (v) => setF({ ...f, paidDate: v }) }),
         React.createElement(Inp, { key: "g", label: "Paid by", value: f.gateway, onChange: (v) => setF({ ...f, gateway: v }), options: LLQA_GATEWAYS }),
@@ -10805,7 +11041,7 @@ const LLQAChaseWin = ({ studentId, onClose }) => {
             React.createElement(
               "div",
               { key: "b", style: { display: "flex", gap: 8 } },
-              llqaMini("✓ Save date", () => (llqaIsDay(date) && date >= today ? done(llqaChasePromise(s, date, note), s.name + " will pay by " + llqaDateLabel(date) + " — reminders wait until then.") : alert("Choose today or a later date.")), { key: "ok", tone: "accent", solid: true }),
+              llqaMini("✓ Save date", () => (llqaIsDay(date) && date >= today ? done(llqaChasePromise(s, date, note), s.name + " will pay by " + llqaDateLabel(date) + " — reminders wait until then.") : llqaSay("Choose today or a later date.", ["Will pay by"])), { key: "ok", tone: "accent", solid: true }),
               ch.promise ? llqaMini("Clear the date", () => done(llqaChasePromise(s, ""), "Pay-by date cleared for " + s.name + "."), { key: "cl" }) : null,
             ),
           ])
@@ -10825,7 +11061,7 @@ const LLQAChaseWin = ({ studentId, onClose }) => {
       can && open.length
         ? sec("✖ Write off what is owed", [
             React.createElement(Inp, { key: "w", label: "Reason (needed)", value: woWhy, onChange: setWoWhy, placeholder: "e.g. family can't pay, agreed with the admin" }),
-            llqaMini("✖ Write off " + llqaOwedText(cy), () => (String(woWhy).trim() ? done(llqaChaseWriteOff(s, cy, woWhy), "Written off for " + s.name + ": " + llqaOwedText(cy) + ".") : alert("Write the reason first.")), { key: "wo", tone: "danger" }),
+            llqaMini("✖ Write off " + llqaOwedText(cy), () => (String(woWhy).trim() ? done(llqaChaseWriteOff(s, cy, woWhy), "Written off for " + s.name + ": " + llqaOwedText(cy) + ".") : llqaSay("Write the reason first.", ["Reason (needed)"])), { key: "wo", tone: "danger", wrap: true }),
             llqaSmall("Reminders stop. If the family pays later, record it against the month: the write-off shrinks by what was paid.", null, "h"),
           ])
         : null,
@@ -10848,8 +11084,8 @@ const LLQAPayEditWin = ({ payId, onClose }) => {
   const other = p.type === "other";
   const save = () => {
     const g = llqaFormNow(f, formOf(p)); // v93
-    if (!(Number(g.amount) > 0)) return alert("Enter the amount.");
-    if (!llqaIsDay(g.paidDate)) return alert("Choose the day it was received."); // v100: emptied, it was in no month's income any more
+    const miss = llqaNeed([[!(Number(g.amount) > 0), "Amount", "Enter the amount."], [!llqaIsDay(g.paidDate), "Date received", "Choose the day it was received."]]);
+    if (miss) return llqaSay(miss); // v100: emptied, it was in no month's income any more
     const patch = { amount: llqaR2(g.amount), currency: g.currency, paidDate: g.paidDate, gateway: g.gateway, receipt: g.receipt, notes: g.notes, pkrReceived: llqaCurOf(g.currency) !== "PKR" && Number(g.pkrReceived) > 0 ? Math.round(Number(g.pkrReceived)) : "" };
     if (!other && /^\d{4}-\d{2}$/.test(g.month)) patch.month = g.month;
     if (other) Object.assign(patch, { category: g.category, payer: g.payer });
@@ -10867,9 +11103,9 @@ const LLQAPayEditWin = ({ payId, onClose }) => {
       llqaV77Grid([
         other ? React.createElement(Inp, { key: "t", label: "Type", value: f.category, onChange: (v) => setF({ ...f, category: v }), options: LLQA_INCOME_TYPES }) : null,
         other ? React.createElement(Inp, { key: "p", label: "Received from", value: f.payer, onChange: (v) => setF({ ...f, payer: v }) }) : null,
-        React.createElement(Inp, { key: "a", label: "Amount", type: "number", value: f.amount, onChange: (v) => setF({ ...f, amount: v }) }),
+        React.createElement(Inp, { key: "a", label: "Amount *", type: "number", value: f.amount, onChange: (v) => setF({ ...f, amount: v }) }),
         React.createElement(Inp, { key: "c", label: "Currency", value: f.currency, onChange: (v) => setF({ ...f, currency: v }), options: ["USD", "CAD", "GBP", "EUR", "AED", "AUD", "SAR", "PKR"] }),
-        React.createElement(Inp, { key: "d", label: "Date received", type: "date", value: f.paidDate, onChange: (v) => setF({ ...f, paidDate: v }) }),
+        React.createElement(Inp, { key: "d", label: "Date received *", type: "date", value: f.paidDate, onChange: (v) => setF({ ...f, paidDate: v }) }),
         !other ? React.createElement(Inp, { key: "m", label: "For month", type: "month", value: f.month, onChange: (v) => setF({ ...f, month: v }) }) : null,
         React.createElement(Inp, { key: "g", label: "Paid by", value: f.gateway, onChange: (v) => setF({ ...f, gateway: v }), options: LLQA_GATEWAYS }),
         React.createElement(Inp, { key: "r", label: "Bank / gateway reference", value: f.receipt, onChange: (v) => setF({ ...f, receipt: v }) }),
@@ -10894,8 +11130,8 @@ const LLQARemoveWin = ({ kind, id, onClose }) => {
   const what = bill ? x.vendor + " — " + llqaAmt(x.amount, x.currency || "PKR") + (x.dueDate ? " due " + llqaDateLabel(x.dueDate) : "") : (x.studentName || x.payer || "") + " — " + llqaAmt(x.amount, x.currency || "USD") + " on " + llqaDateLabel(x.paidDate) + (x.receiptNo ? " (" + x.receiptNo + ")" : "");
   const series = bill && !!(llqaApSeries((ctx.apLiabilities || []).filter((l) => l && llqaApSid(l) === llqaApSid(x))).get(llqaApSid(x)) || {}).repeat; // v100
   const go = () => {
-    if (!String(why).trim()) return alert("Write why it is removed.");
-    if (series && !stop) return alert("Choose what happens with the next ones.");
+    const miss = llqaNeed([[!String(why).trim(), "Why is it removed?", "Write why it is removed.", "why it is removed"], [series && !stop, "This bill repeats", "Choose what happens with the next ones.", "what happens with the next ones"]]);
+    if (miss) return llqaSay(miss);
     const ok = bill ? llqaApRemove(x, why, series && stop === "stop") : llqaPayRemove(x, why);
     if (!ok) return alert("It can't be removed from here.");
     onClose();
@@ -10904,7 +11140,7 @@ const LLQARemoveWin = ({ kind, id, onClose }) => {
   return llqaShell(
     "🗑 Remove " + (bill ? "a bill" : "a payment"),
     what,
-    React.createElement("div", null, React.createElement(Inp, { label: "Why is it removed? (kept with it)", value: why, onChange: setWhy, placeholder: bill ? "e.g. entered twice, cancelled" : "e.g. entered twice, payment bounced" }), series ? React.createElement(Inp, { label: "This bill repeats: and the next ones?", value: stop, onChange: setStop, options: [{ value: "", label: "Choose…" }, { value: "one", label: "Only this one is removed, the next ones still come" }, { value: "stop", label: "Stop it: no more of these bills" }] }) : null, llqaSmall(bill ? "The bill leaves Accounts Payable and the Finance page." : "The payment leaves the family's fees: the months it paid are owed again.", null, "h")),
+    React.createElement("div", null, React.createElement(Inp, { label: "Why is it removed? (kept with it) *", value: why, onChange: setWhy, placeholder: bill ? "e.g. entered twice, cancelled" : "e.g. entered twice, payment bounced" }), series ? React.createElement(Inp, { label: "This bill repeats: and the next ones?", value: stop, onChange: setStop, options: [{ value: "", label: "Choose…" }, { value: "one", label: "Only this one is removed, the next ones still come" }, { value: "stop", label: "Stop it: no more of these bills" }] }) : null, llqaSmall(bill ? "The bill leaves Accounts Payable and the Finance page." : "The payment leaves the family's fees: the months it paid are owed again.", null, "h")),
     [llqaMini("Cancel", onClose, { key: "x", big: true }), llqaMini("🗑 Remove", go, { key: "ok", big: true, solid: true, tone: "danger" })],
     { onClose, width: 560 },
   );
@@ -10927,9 +11163,9 @@ const LLQAApBillWin = ({ billId, paid, onClose }) => {
   const save = () => {
     if (billId != null && !l) return alert(LLQA_GONE_TEXT);
     const g = llqaFormNow(f, l && formOf(l)); // v93
-    if (!String(g.vendor).trim()) return alert("Enter the vendor / payee.");
-    if (!(Number(g.amount) > 0)) return alert("Enter the amount.");
-    if (g.repeat && !llqaIsDay(g.dueDate)) return alert("A repeating bill needs its due date.");
+    const miss = llqaNeed([[!String(g.vendor).trim(), "Vendor / payee", "Enter the vendor / payee."], [!(Number(g.amount) > 0), "Amount", "Enter the amount."]]); // v103: both at once
+    if (miss) return llqaSay(miss);
+    if (g.repeat && !llqaIsDay(g.dueDate)) return llqaSay("A repeating bill needs its due date.", ["Due date"]);
     if (twin && sure !== twin.id) return setSure(twin.id);
     const bill = {
       ...(l || {}),
@@ -10956,9 +11192,9 @@ const LLQAApBillWin = ({ billId, paid, onClose }) => {
       "div",
       null,
       llqaV77Grid([
-        React.createElement(Inp, { key: "v", label: "Vendor / payee", value: f.vendor, onChange: (v) => setF({ ...f, vendor: v }), placeholder: vendors.slice(0, 3).join(", ") || "e.g. landlord, PTCL" }),
+        React.createElement(Inp, { key: "v", label: "Vendor / payee *", value: f.vendor, onChange: (v) => setF({ ...f, vendor: v }), placeholder: vendors.slice(0, 3).join(", ") || "e.g. landlord, PTCL" }),
         React.createElement(Inp, { key: "c", label: "Category", value: f.category, onChange: (v) => setF({ ...f, category: v }), options: LLQA_AP_CATS }),
-        React.createElement(Inp, { key: "a", label: "Amount", type: "number", value: f.amount, onChange: (v) => setF({ ...f, amount: v }) }),
+        React.createElement(Inp, { key: "a", label: "Amount *", type: "number", value: f.amount, onChange: (v) => setF({ ...f, amount: v }) }),
         React.createElement(Inp, { key: "u", label: "Currency", value: f.currency, onChange: (v) => setF({ ...f, currency: v }), options: ["PKR", "USD", "CAD", "GBP", "EUR", "AED", "AUD", "SAR"] }),
         React.createElement(Inp, { key: "d", label: "Due date", type: "date", value: f.dueDate, onChange: (v) => setF({ ...f, dueDate: v }) }),
         React.createElement(Inp, { key: "r", label: "Repeats", value: f.repeat, onChange: (v) => setF({ ...f, repeat: v }), options: [{ value: "", label: "Doesn't repeat" }, ...Object.keys(LLQA_AP_REPEAT).map((k) => ({ value: k, label: LLQA_AP_REPEAT_NAME[k] }))] }),
@@ -10999,7 +11235,7 @@ const LLQAApPayWin = ({ billId, onClose }) => {
   const vd = llqaApVendor(l.vendor);
   const pays = (Array.isArray(l.pays) ? l.pays : []).slice().sort((a, b) => String(b.date).localeCompare(String(a.date)));
   const go = () => {
-    if (!(Number(f.amount) > 0)) return alert("Enter the amount paid.");
+    if (!(Number(f.amount) > 0)) return llqaSay("Enter the amount paid.", ["Amount paid"]);
     // v100: paid on another computer while this window was open: said with who and when
     const by = llqaApLeft(l) > 0.005 ? null : (l.pays || []).slice(-1)[0];
     if (Number(f.amount) > llqaApLeft(l) + 0.005 && !confirm(by ? "This bill is paid already" + (by.by ? " (by " + by.by + ", " + llqaDateLabel(by.date) + ")" : "") + ". Save another payment anyway?" : "That is more than is left on the bill (" + llqaAmt(llqaApLeft(l), l.currency) + "). Save it anyway?")) return;
@@ -11016,7 +11252,7 @@ const LLQAApPayWin = ({ billId, onClose }) => {
       vd && (vd.bank || vd.account || vd.phone) ? llqaV77Box([vd.bank ? "💳 " + vd.bank + " " : "", vd.account ? "· " + vd.account + " " : "", vd.title ? "· " + vd.title + " " : "", vd.phone ? "· 📞 " + vd.phone : ""].join(""), c.accent) : null,
       l.estimate ? llqaV77Box("The amount was copied from the last bill — check it (Edit) before paying.", c.warn) : null,
       llqaV77Grid([
-        React.createElement(Inp, { key: "a", label: "Amount paid", type: "number", value: f.amount, onChange: (v) => setF({ ...f, amount: v }) }),
+        React.createElement(Inp, { key: "a", label: "Amount paid *", type: "number", value: f.amount, onChange: (v) => setF({ ...f, amount: v }) }),
         React.createElement(Inp, { key: "d", label: "Date paid", type: "date", value: f.date, onChange: (v) => setF({ ...f, date: v }) }),
         React.createElement(Inp, { key: "m", label: "Paid by", value: f.method, onChange: (v) => setF({ ...f, method: v }), options: LLQA_AP_METHODS }),
         React.createElement(Inp, { key: "r", label: "Reference (optional)", value: f.ref, onChange: (v) => setF({ ...f, ref: v }), placeholder: "Transaction / cheque no." }),
@@ -11336,22 +11572,25 @@ const llqaPayEntry = (t, next, from, reason) => {
 const llqaPayRevise = (t, f) => {
   const ctx = LLQAApp.ctx || {};
   if (!t) return "Choose the teacher.";
-  if (!llqaIsDay(f.effective)) return "Choose the day it starts from.";
-  if (!String(f.reason || "").trim()) return "Write the reason.";
-  if (typeof ctx.setTeachers !== "function") return "Not ready yet — try again in a moment.";
   const cls = f.type === "class";
+  const miss = llqaNeed([
+    [cls && !(Math.round(Number(f.rate)) > 0), "Rate per class", "Enter the rate for one class."],
+    [!cls && !(Math.round(Number(f.newSalary)) > 0), "New salary", "Enter the new salary."],
+    [!llqaIsDay(f.effective), "Effective from", "Choose the day it starts from."],
+    [!String(f.reason || "").trim(), "Reason", "Write the reason."],
+  ]);
+  if (miss) return miss;
+  if (typeof ctx.setTeachers !== "function") return "Not ready yet — try again in a moment.";
   const before = llqaPayTypeOn(t, f.effective);
   if (cls) {
-    if (!(Math.round(Number(f.rate)) > 0)) return "Enter the rate for one class.";
     const next = { type: "class", rate: Math.round(Number(f.rate)), rateS: Math.round(Number(f.rateS)) || 0 };
-    if (llqaSamePay(before, next)) return "That is already their pay from that day.";
+    if (llqaSamePay(before, next)) return llqaAt("That is already their pay from that day.", ["Rate per class"]);
     const entry = llqaPayEntry(t, next, f.effective, f.reason);
     ctx.setTeachers((prev) => (prev || []).map((x) => (x && String(x.id) === String(t.id) ? llqaPaySync({ ...x, payHist: [...(Array.isArray(x.payHist) ? x.payHist : []), entry] }) : x)));
     return "";
   }
   // a monthly salary (back from per class, or a new salary)
   const amount = Math.round(Number(f.newSalary));
-  if (!(amount > 0)) return "Enter the new salary.";
   if (before.type === "month") return llqaSalaryRevise(t, f);
   const entry = llqaPayEntry(t, { type: "month" }, f.effective, f.reason);
   const sal = { from: f.effective, amount, prev: llqaSalaryOn(t, llqaAddDays(f.effective, -1)), reason: String(f.reason).trim(), by: llqaPayActor(), at: entry.at };
@@ -11665,7 +11904,7 @@ const llqaPerfSet = (tid, ym, patch) => {
   if (typeof ctx.setPayrollHistory !== "function") return "Not ready yet — try again in a moment.";
   const lock = (((ctx.payrollHistory || {})[tid]) || []).find((r) => r && r.month === ym && (r.status === "approved" || r.status === "paid"));
   if (lock) return llqaYmName(ym) + "'s pay is already " + lock.status + " — put it back to pending in Payroll first.";
-  if (patch && !String(patch.reason || "").trim() && ("rating" in patch || "bonus" in patch)) return "Write the reason."; // v93: always (a score or a bonus set by hand was kept without it)
+  if (patch && !String(patch.reason || "").trim() && ("rating" in patch || "bonus" in patch)) return llqaAt("Write the reason.", ["Reason"]); // v93: always (a score or a bonus set by hand was kept without it)
   const k = String(tid) + "_" + ym;
   ctx.setPayrollHistory((prev) => {
     const all = { ...(((prev || {})._perf) || {}) };
@@ -12045,7 +12284,7 @@ const LLQAPayReviseWin = ({ t, onClose }) => {
   const diff = !cls && cur.type === "month" ? Math.round(Number(f.newSalary) || 0) - llqaSalaryOn(t, today) : null;
   const save = () => {
     const e = llqaPayRevise(t, f);
-    if (e) return setErr(e);
+    if (e) return setErr(llqaBad(e));
     onClose();
     llqaToast({ kind: "info", ttl: 6000, text: "✓ " + t.name + "'s pay is changed from " + llqaDayMon(f.effective) + "." });
   };
@@ -12064,7 +12303,7 @@ const LLQAPayReviseWin = ({ t, onClose }) => {
             React.createElement(Inp, { label: "Rate per subject class (Rs)", value: f.rateS, onChange: (v) => setF({ ...f, rateS: v }), type: "number", placeholder: "the same rate if empty" }),
           )
         : React.createElement(Inp, { label: "New salary (PKR) *", value: f.newSalary, onChange: (v) => setF({ ...f, newSalary: v }), type: "number" }),
-      React.createElement(Inp, { label: "Effective from", value: f.effective, onChange: (v) => setF({ ...f, effective: v }), type: "date" }),
+      React.createElement(Inp, { label: "Effective from *", value: f.effective, onChange: (v) => setF({ ...f, effective: v }), type: "date" }),
       React.createElement(Inp, { label: "Reason *", value: f.reason, onChange: (v) => setF({ ...f, reason: v }), placeholder: "Annual increment / Promotion / Moved to per class…" }),
       diff != null && diff !== 0 ? llqaSmall("Change: " + (diff > 0 ? "+" : "−") + llqaRs(Math.abs(diff)) + " a month", diff > 0 ? c.success : c.danger, "df") : null,
       err ? llqaV77Box(err, c.danger) : null,
@@ -12177,11 +12416,11 @@ const LLQAPerfEditWin = ({ tid, ym, onClose }) => {
   const [err, setErr] = useState("");
   const save = () => {
     const r = f.rating === "" ? "" : Number(f.rating);
-    if (r !== "" && !(r >= 0 && r <= 5)) return setErr("A score is from 0 to 5.");
-    if (f.bonus === "amount" && !(Number(f.amount) >= 0 && String(f.amount).trim() !== "")) return setErr("Enter the bonus amount.");
+    if (r !== "" && !(r >= 0 && r <= 5)) return setErr(llqaBad("A score is from 0 to 5.", ["Their score"]));
+    if (f.bonus === "amount" && !(Number(f.amount) >= 0 && String(f.amount).trim() !== "")) return setErr(llqaBad("Enter the bonus amount.", ["Bonus amount"]));
     const patch = { rating: r === "" ? "" : Math.round(r * 10) / 10, bonus: f.bonus === "none" ? "none" : f.bonus === "amount" ? Math.round(Number(f.amount)) : "", confirmed: f.bonus !== "rule" || r !== "" ? true : !!ov.confirmed, reason: f.reason.trim() };
     const e = llqaPerfSet(tid, ym, patch);
-    if (e) return setErr(e);
+    if (e) return setErr(llqaBad(e));
     onClose();
   };
   const reset = () => {
@@ -12345,7 +12584,7 @@ const LLQALeaveEditWin = ({ id, how: how0, to: to0, onClose }) => {
   const save = () => {
     const e = llqaLeaveChange(l.id, { how, to });
     if (e === "cancel") return;
-    if (e) return setErr(e);
+    if (e) return setErr(llqaBad(e));
     onClose();
   };
   return llqaShell(
@@ -12466,9 +12705,9 @@ const llqaLeaveClash = (teacherId, from, to, skipId) =>
   ) || null;
 // a leave request's own check: "" or what is wrong
 const llqaLeaveCheck = (teacherId, name, f) => {
-  if (!f.type) return "Choose the leave type.";
-  if (!llqaIsDay(f.from)) return "Choose the first day.";
-  if (f.to && (!llqaIsDay(f.to) || f.to < f.from)) return "The last day can't be before the first.";
+  if (!f.type) return llqaAt("Choose the leave type.", ["Type"]);
+  if (!llqaIsDay(f.from)) return llqaAt("Choose the first day.", ["From"]);
+  if (f.to && (!llqaIsDay(f.to) || f.to < f.from)) return llqaAt("The last day can't be before the first.", ["From", "To"]);
   const c = llqaLeaveClash(teacherId, f.from, f.to || f.from);
   return c ? (name || "This teacher") + " already has " + (c.type || "leave") + " " + llqaRangeLabel(c.from, c.to || c.from) + " (" + (c.status === "approved" ? "approved" : "waiting for approval") + "). Change that request, or pick other days." : "";
 };
@@ -12480,7 +12719,7 @@ const llqaLeadDupe = (f) => {
 };
 // a calendar entry of the same kind that shares a day with from..to
 const llqaCalClash = (f, skipId) => llqaCalendar().find((d) => d && d.id !== skipId && (d.kind || "holiday") === (f.kind || "holiday") && llqaIsDay(d.from) && d.from <= (f.to || f.from) && (d.to || d.from) >= f.from) || null;
-const llqaCalClashText = (d) => "Those days are already in the calendar: " + (d.name || "a holiday") + " (" + llqaRangeLabel(d.from, d.to || d.from) + "). Change that one, or pick other days.";
+const llqaCalClashText = (d) => llqaAt("Those days are already in the calendar: " + (d.name || "a holiday") + " (" + llqaRangeLabel(d.from, d.to || d.from) + "). Change that one, or pick other days.", ["First day", "Last day"]);
 
 
 /* ============================================================
@@ -12615,11 +12854,11 @@ const llqaCertAssign = (p, others) => {
 };
 /* the program form: what is wrong, and what is saved */
 const llqaTrainCheck = (f) => {
-  if (!String(f.topic || "").trim()) return "Write the training topic.";
-  if (f.date && !llqaIsDay(f.date)) return "Check the date.";
-  if ((f.start && llqaHmMin(f.start) == null) || (f.end && llqaHmMin(f.end) == null)) return "Check the times.";
-  if (f.start && f.end && llqaHmMin(f.end) <= llqaHmMin(f.start)) return "The session can't end before it starts.";
-  if (f.end && !f.start) return "Add the time it starts.";
+  if (!String(f.topic || "").trim()) return llqaAt("Write the training topic.", ["Topic"]);
+  if (f.date && !llqaIsDay(f.date)) return llqaAt("Check the date.", ["Date"]);
+  if ((f.start && llqaHmMin(f.start) == null) || (f.end && llqaHmMin(f.end) == null)) return llqaAt("Check the times.", ["Starts (PKT)", "Ends (PKT)"]);
+  if (f.start && f.end && llqaHmMin(f.end) <= llqaHmMin(f.start)) return llqaAt("The session can't end before it starts.", ["Starts (PKT)", "Ends (PKT)"]);
+  if (f.end && !f.start) return llqaAt("Add the time it starts.", ["Starts (PKT)"]);
   return "";
 };
 const llqaTrainPrep = (f, old) => {
@@ -12964,11 +13203,11 @@ const llqaFamPays = (s) =>
 const llqaFamPayReqs = (s) => (((LLQAApp.ctx || {}).parentRequests) || []).filter((r) => r && s && r.type === "payment" && String(r.studentId) === String(s.id)).sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
 const llqaFamPayInfo = () => String((((LLQAApp.ctx || {}).appSettings) || {}).familyPayInfo || "").trim();
 const llqaFamPaidCheck = (s, f) => {
-  if (!(Number(f.amount) > 0)) return "Enter the amount you paid.";
-  if (!llqaIsDay(f.paidDate)) return "Choose the day you paid.";
-  if (f.paidDate > llqaFamToday(s) && f.paidDate > todayPK()) return "The day you paid can't be in the future."; // v99: in Sydney it is tomorrow already
+  const miss = llqaNeed([[!(Number(f.amount) > 0), "Amount paid", "Enter the amount you paid."], [!llqaIsDay(f.paidDate), "Day you paid", "Choose the day you paid."]]);
+  if (miss) return miss;
+  if (f.paidDate > llqaFamToday(s) && f.paidDate > todayPK()) return llqaAt("The day you paid can't be in the future.", ["Day you paid"]); // v99: in Sydney it is tomorrow already
   const dup = llqaFamPayReqs(s).find((r) => r.status === "pending" && Number(r.amount) === Number(f.amount) && r.paidDate === f.paidDate);
-  if (dup) return "You already told us about this payment (" + llqaDateLabel(f.paidDate) + "). The academy will confirm it.";
+  if (dup) return llqaAt("You already told us about this payment (" + llqaDateLabel(f.paidDate) + "). The academy will confirm it.", ["Amount paid"]);
   return "";
 };
 const llqaReceiptPrint = (s, p) =>
@@ -13343,7 +13582,7 @@ const LLQAFamMsgs = ({ stu, user }) => {
   }, [stu.id, unread, role]);
   const send = () => {
     const rec = llqaMsgPost(stu, text, user);
-    if (!rec) return setMsg(String(text || "").trim() ? "Messages can't be sent from here." : "Write the message first.");
+    if (!rec) return setMsg(String(text || "").trim() ? "Messages can't be sent from here." : llqaBad("Write the message first.", ["Message"]));
     setText("");
     setMsg("✓ Sent" + (role === "parent" ? " — the academy" + (llqaTeachersOf(stu).length > 1 ? ", " : " and ") + (llqaAnd(llqaTeachersOf(stu)) || "the teacher") + " will see it." : "."));
   };
@@ -13467,7 +13706,7 @@ const LLQAFamPay = ({ stu, user }) => {
   const reqs = llqaFamPayReqs(stu);
   const send = () => {
     const bad = llqaFamPaidCheck(stu, f);
-    if (bad) return setMsg(bad);
+    if (bad) return setMsg(llqaBad(bad));
     const r = llqaAddRequest(stu, { type: "payment", amount: llqaR2(f.amount), currency: f.currency, paidDate: f.paidDate, gateway: f.gateway, reference: String(f.reference || "").trim(), proof: String(f.proof || "").trim(), text: String(f.text || "").trim(), month: due ? due.ym : cy ? llqaFeeNextMonth(cy) : todayPK().slice(0, 7) });
     if (!r) return setMsg("This can't be sent from here.");
     setOpen(false);
@@ -13490,9 +13729,9 @@ const LLQAFamPay = ({ stu, user }) => {
               "div",
               { key: "f", style: { marginTop: 10 } },
               llqaV77Grid([
-                React.createElement(Inp, { key: "a", label: "Amount paid", type: "number", value: f.amount, onChange: (v) => setF({ ...f, amount: v }) }),
+                React.createElement(Inp, { key: "a", label: "Amount paid *", type: "number", value: f.amount, onChange: (v) => setF({ ...f, amount: v }) }),
                 React.createElement(Inp, { key: "c", label: "Currency", value: f.currency, onChange: (v) => setF({ ...f, currency: v }), options: ["USD", "CAD", "GBP", "EUR", "AED", "AUD", "SAR", "PKR"] }),
-                React.createElement(Inp, { key: "d", label: "Day you paid", type: "date", value: f.paidDate, onChange: (v) => setF({ ...f, paidDate: v }) }),
+                React.createElement(Inp, { key: "d", label: "Day you paid *", type: "date", value: f.paidDate, onChange: (v) => setF({ ...f, paidDate: v }) }),
                 React.createElement(Inp, { key: "g", label: "Paid by", value: f.gateway, onChange: (v) => setF({ ...f, gateway: v }), options: LLQA_GATEWAYS }),
                 React.createElement(Inp, { key: "r", label: "Reference / transaction no.", value: f.reference, onChange: (v) => setF({ ...f, reference: v }) }),
                 React.createElement(Inp, { key: "l", label: "Link to the proof (optional)", value: f.proof, onChange: (v) => setF({ ...f, proof: v }), placeholder: "https://…" }),
@@ -13597,6 +13836,7 @@ const LLQAFamRateOne = ({ stu, user, name }) => {
   if (had || done) return llqaSmall("✓ Thank you — you rated " + (name ? name + " for " : "") + llqaMonthLabel(ym) + " " + "★".repeat(Number((had && had.rating) || done)) + ".", c.success, "rated");
   if (!llqaFamRateDue(stu, "", name)) return null;
   const send = () => {
+    if (!stars) return llqaSay("Tap the stars first: 1 to 5.", ["Rating"]);
     const r = llqaFamRate(stu, stars, text, user, name);
     if (r) setDone(String(r.rating));
   };
@@ -13605,13 +13845,13 @@ const LLQAFamRateOne = ({ stu, user, name }) => {
       React.createElement("div", { key: "h", style: { fontWeight: 700, color: c.text, fontSize: 13 } }, "How were " + stu.name + "'s classes" + (name ? " with " + name : "") + " in " + llqaMonthLabel(ym) + "?"),
       React.createElement(
         "div",
-        { key: "s", role: "radiogroup", "aria-label": "Rating" + (name ? " for " + name : ""), style: { display: "flex", gap: 4, margin: "8px 0" } },
+        { key: "s", role: "radiogroup", "aria-label": "Rating" + (name ? " for " + name : ""), "data-llqa-group": "Rating", style: { display: "flex", gap: 4, margin: "8px 0" } },
         [1, 2, 3, 4, 5].map((n) =>
           React.createElement("button", { key: n, type: "button", role: "radio", "aria-checked": stars === n, "aria-label": n + " star" + (n === 1 ? "" : "s"), onClick: () => setStars(n), style: { fontSize: 24, lineHeight: 1, background: "none", border: "none", cursor: "pointer", color: n <= stars ? c.warn : c.textMuted, padding: 2 } }, n <= stars ? "★" : "☆"),
         ),
       ),
       React.createElement("input", { key: "t", value: text, onChange: (e) => setText(e.target.value), "aria-label": "Comment (optional)", placeholder: "Anything to add? (optional)", style: { ...llqaSelectStyle, width: "100%", boxSizing: "border-box", padding: "7px 10px" } }),
-      React.createElement("div", { key: "b", style: { display: "flex", justifyContent: "flex-end", marginTop: 8 } }, llqaMini("Send rating", send, { key: "s", tone: "accent", solid: true, disabled: !stars })),
+      React.createElement("div", { key: "b", style: { display: "flex", justifyContent: "flex-end", marginTop: 8 } }, llqaMini("Send rating", send, { key: "s", tone: "accent", solid: true })),
     ],
     { key: "rate", border: llqaAlpha(c.accent, "66") },
   );

@@ -151,7 +151,7 @@ const TimetableMod = ({
     const bT = bookModal.teacher;
     const bD = bookModal.day;
     const bS = bookModal.slot;
-    const say = (m) => setBookForm({ ...bookForm, _err: m });
+    const say = (m) => setBookForm({ ...bookForm, _err: llqaBad(m) });
     const at = llqaAppTeacher(bT);
     if (bookForm.sid) {
       if (!at) return say(bT.name + " isn't saved as a teacher in the CRM yet (HR → Teachers).");

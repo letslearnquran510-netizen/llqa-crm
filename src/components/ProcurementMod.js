@@ -323,13 +323,13 @@ const llqaProcUnreceive = (p0) => {
 const llqaProcTakeOut = (it, f) => {
   const ctx = LLQAApp.ctx;
   const n = llqaPN(f && f.qty);
-  if (!it || !(n > 0)) return { ok: false, why: "Enter how many." };
+  const miss = llqaNeed([[!it || !(n > 0), "How many", "Enter how many."], [!String((f || {}).who || "").trim() && !String((f || {}).why || "").trim(), ["Who took it", "What for"], "Say who took it or what for."]]); // v103: both at once
+  if (miss) return { ok: false, why: miss };
   if (typeof ctx.setProcInventory !== "function") return { ok: false, why: "Stock can't be changed from here." };
   const cur = (ctx.procInventory || []).find((x) => x && x.id === it.id) || it;
-  if (n > llqaPN(cur.onHand)) return { ok: false, why: "Only " + llqaPN(cur.onHand) + " in stock." };
+  if (n > llqaPN(cur.onHand)) return { ok: false, why: llqaAt("Only " + llqaPN(cur.onHand) + " in stock.", ["How many"]) };
   const who = String(f.who || "").trim();
   const why = String(f.why || "").trim();
-  if (!who && !why) return { ok: false, why: "Say who took it or what for." };
   const day = llqaIsDay(f.date) ? f.date : todayPK();
   ctx.setProcInventory((prev) => (prev || []).map((x) => (x && x.id === it.id ? { ...x, onHand: llqaR2(llqaPN(x.onHand) - n), updated: day, moves: llqaProcMoves(x, -n, "taken out" + (who ? " by " + who : "") + (why ? " — " + why : "") + (day !== todayPK() ? " (" + day + ")" : "")) } : x)));
   return { ok: true };
@@ -563,7 +563,7 @@ const ProcurementMod = ({ procInventory, setProcInventory, procPurchases, setPro
   const rowTitle = (t, sub, k) => llqaTd([React.createElement("div", { key: "t", style: { fontWeight: 700, color: c.text } }, t), sub ? llqaSmall(sub, null, "s") : null], k);
   const run = (fn) => {
     const r = fn();
-    if (r && r.ok === false) setErr(r.why || "That could not be done.");
+    if (r && r.ok === false) setErr(llqaBad(r.why || "That could not be done."));
     else close();
     return r;
   };
@@ -938,9 +938,13 @@ const ProcurementMod = ({ procInventory, setProcInventory, procPurchases, setPro
       if (old && old.status === "Received") return setErr(old.poNum + " was received meanwhile, so it can't be changed.");
       const g = llqaFormNow(f, old && poForm(old)); // v93
       const vendor = String(g.vendor || "").trim();
-      if (!vendor) return setErr("Choose or type the supplier.");
-      const ok = (g.lines && g.lines.length ? g.lines : lines).filter((l) => String(l.item || "").trim() && llqaPN(l.qty) > 0);
-      if (!ok.length) return setErr("Add at least one item with a quantity.");
+      const all = g.lines && g.lines.length ? g.lines : lines;
+      const ok = all.filter((l) => String(l.item || "").trim() && llqaPN(l.qty) > 0);
+      if (!vendor || !ok.length) {
+        // v103: every box that is missing, at once
+        const l1 = all[0] || {}, at = [...(vendor ? [] : [["Supplier", "Choose or type the supplier."]]), ...(ok.length ? [] : [...(String(l1.item || "").trim() ? [] : [["New item's name", "Write its name, or choose an item from the list."]]), ...(llqaPN(l1.qty) > 0 ? [] : [["Quantity", "Write how many."]])])];
+        return setErr(llqaBad(!vendor ? "Choose or type the supplier." + (ok.length ? "" : " Add at least one item with a quantity.") : "Add at least one item with a quantity.", at));
+      }
       if (g.id) {
         const nl = ok.map((l, i) => ({ id: l.id || "l" + (i + 1) + "_" + Date.now().toString(36), itemId: l.itemId !== "" && l.itemId != null ? (inv.find((x) => String(x.id) === String(l.itemId)) || {}).id || l.itemId : null, item: String(l.item).trim(), unit: l.unit || "", qty: llqaPN(l.qty), unitCost: llqaPN(l.unitCost) }));
         const after = { ...old, lines: nl, currency: g.currency || "PKR" };
@@ -961,8 +965,8 @@ const ProcurementMod = ({ procInventory, setProcInventory, procPurchases, setPro
       f.id ? (boss || f.status === "Requested" ? "Change the order." : "A change for more after approval sends it back for approval.") : boss ? "As Super Admin you can order straight away, or save it as a request." : "Sent for approval — the Super Admin, or someone within the limit and the budget.",
       [
         llqaV77Grid([
-          vOpts.length ? React.createElement(Inp, { key: "v", label: "Supplier", value: f.vendor || "", onChange: (v) => setForm({ ...f, vendor: v, newVendor: "" }), options: vOpts }) : null,
-          React.createElement(Inp, { key: "vn", label: vOpts.length ? "…or a new supplier" : "Supplier", value: vOpts.length ? f.newVendor || "" : f.vendor || "", onChange: (v) => setForm({ ...f, newVendor: v, vendor: v }), placeholder: "Supplier name" }),
+          vOpts.length ? React.createElement(Inp, { key: "v", label: "Supplier *", value: f.vendor || "", onChange: (v) => setForm({ ...f, vendor: v, newVendor: "" }), options: vOpts }) : null,
+          React.createElement(Inp, { key: "vn", label: vOpts.length ? "…or a new supplier" : "Supplier *", value: vOpts.length ? f.newVendor || "" : f.vendor || "", onChange: (v) => setForm({ ...f, newVendor: v, vendor: v }), placeholder: "Supplier name" }),
           React.createElement(Inp, { key: "c", label: "Category", value: f.category || "Other", onChange: (v) => setForm({ ...f, category: v }), options: LLQA_PROC_CATS }),
           React.createElement(Inp, { key: "cu", label: "Currency", value: f.currency || "PKR", onChange: (v) => setForm({ ...f, currency: v }), options: LLQA_PROC_CURS }),
           React.createElement(Inp, { key: "d", label: "Date", type: "date", value: f.date || today, onChange: (v) => setForm({ ...f, date: v }) }),
@@ -971,10 +975,10 @@ const ProcurementMod = ({ procInventory, setProcInventory, procPurchases, setPro
         ...lines.map((l, i) =>
           React.createElement(
             "div",
-            { key: "ln" + i, style: { display: "grid", gridTemplateColumns: "minmax(140px, 2fr) minmax(110px, 1.4fr) minmax(80px, 1fr) minmax(80px, 1fr) auto", gap: "0 8px", alignItems: "end" } },
+            { key: "ln" + i, className: "llqa-poline", style: { display: "grid", gridTemplateColumns: "minmax(140px, 2fr) minmax(110px, 1.4fr) minmax(80px, 1fr) minmax(80px, 1fr) auto", gap: "0 8px", alignItems: "end" } },
             React.createElement(Inp, { key: "it", label: "Item " + (i + 1), value: l.itemId ? String(l.itemId) : "", onChange: (v) => pickItem(i, v), options: [{ value: "", label: "— a new item —" }, ...inv.map((it) => ({ value: String(it.id), label: it.name || "—" }))] }),
             l.itemId ? React.createElement(Inp, { key: "u", label: "Unit", value: l.unit || "pcs", onChange: (v) => setLine(i, { unit: v }), options: LLQA_PROC_UNITS }) : React.createElement(Inp, { key: "nm", label: "New item's name", value: l.item || "", onChange: (v) => setLine(i, { item: v }) }),
-            React.createElement(Inp, { key: "q", label: "Quantity", type: "number", value: l.qty, onChange: (v) => setLine(i, { qty: v }) }),
+            React.createElement(Inp, { key: "q", label: "Quantity *", type: "number", value: l.qty, onChange: (v) => setLine(i, { qty: v }) }),
             React.createElement(Inp, { key: "c", label: "Unit cost", type: "number", value: l.unitCost, onChange: (v) => setLine(i, { unitCost: v }) }),
             React.createElement("div", { key: "x", style: { marginBottom: 12 } }, lines.length > 1 ? llqaMini("✕", () => setForm({ ...f, lines: lines.filter((_, j) => j !== i) }), { key: "x", title: "Remove this item" }) : null),
           ),
@@ -1016,12 +1020,12 @@ const ProcurementMod = ({ procInventory, setProcInventory, procPurchases, setPro
     modal = llqaShell(
       (rej ? "✕ Reject " : "Cancel ") + p.poNum,
       rej ? "The person who asked sees the reason." : "The order stays in the list as cancelled.",
-      [React.createElement(Inp, { key: "w", label: "Reason", value: form.why || "", onChange: (v) => setForm({ ...form, why: v }) }), errLine],
+      [React.createElement(Inp, { key: "w", label: "Reason *", value: form.why || "", onChange: (v) => setForm({ ...form, why: v }) }), errLine],
       foot(
         rej ? "✕ Reject" : "Cancel the order",
         () => {
           const w = String(form.why || "").trim();
-          if (!w) return setErr("Give the reason.");
+          if (!w) return setErr(llqaBad("Give the reason.", ["Reason"]));
           const now = llqaPoNow(p);
           if (!now) return setErr(LLQA_PO_GONE);
           if (rej ? now.status !== "Requested" : !LLQA_PO_OPEN.includes(now.status)) return setErr(p.poNum + " is " + String(now.status).toLowerCase() + " now, so it can't be " + (rej ? "rejected." : "cancelled."));
@@ -1056,7 +1060,7 @@ const ProcurementMod = ({ procInventory, setProcInventory, procPurchases, setPro
       foot("📦 Receive", () => {
         // v100: a box left empty was taken as “all of it came”: stock and bill for things that never arrived
         const none = ls.find((l) => String(form.got[l.id] == null ? "" : form.got[l.id]).trim() === "");
-        if (none) return setErr("How many of “" + (none.item || "the item") + "” came? Write 0 when none came.");
+        if (none) return setErr(llqaBad("How many of “" + (none.item || "the item") + "” came? Write 0 when none came.", ls.filter((l) => String(form.got[l.id] == null ? "" : form.got[l.id]).trim() === "").map((l) => [l.item || "Item", "How many came? Write 0 when none came."])));
         const r = run(() => llqaProcReceive(p, form.got, { date: form.date, paidNow: form.paidNow, method: form.method, keepRest: form.keepRest }));
         if (r && r.ok)
           llqaToast({
@@ -1096,12 +1100,12 @@ const ProcurementMod = ({ procInventory, setProcInventory, procPurchases, setPro
       const cur = f.id != null ? inv.find((x) => x.id === f.id) || null : null;
       if (f.id != null && !cur) return setErr("This item was deleted on another computer. Nothing was saved.");
       const g = llqaFormNow(f, cur); // v93: stock taken out on another computer meanwhile stays taken out
-      if (!String(g.name || "").trim()) return setErr("Give the item a name.");
+      if (!String(g.name || "").trim()) return setErr(llqaBad("Give the item a name.", ["Item name"]));
       const isNew = !cur;
       const below = [["onHand", "On hand"], ["reorderPoint", "Reorder at"], ["reorderQty", "Reorder quantity"], ["unitValue", "Unit value"]].find(([k]) => llqaPN(g[k]) < 0); // v100
-      if (below) return setErr("“" + below[1] + "” can't be below 0.");
+      if (below) return setErr(llqaBad("“" + below[1] + "” can't be below 0."));
       const same = inv.find((x) => x && (!cur || x.id !== cur.id) && llqaProcNorm(x.name) === llqaProcNorm(g.name)); // v100: the same thing was in the list twice, each with its own count
-      if (same && (!cur || llqaProcNorm(cur.name) !== llqaProcNorm(g.name))) return setErr("“" + same.name + "” is in the list already (" + llqaPN(same.onHand) + " " + (same.unit || "pcs") + " on hand). Open it to change its count.");
+      if (same && (!cur || llqaProcNorm(cur.name) !== llqaProcNorm(g.name))) return setErr(llqaBad("“" + same.name + "” is in the list already (" + llqaPN(same.onHand) + " " + (same.unit || "pcs") + " on hand). Open it to change its count.", ["Item name"]));
       const rec = { ...g, name: String(g.name).trim(), onHand: llqaPN(g.onHand), reorderPoint: llqaPN(g.reorderPoint), reorderQty: llqaPN(g.reorderQty), unitValue: llqaPN(g.unitValue), updated: today };
       if (cur && llqaPN(cur.onHand) !== rec.onHand) rec.moves = llqaProcMoves(cur, llqaR2(rec.onHand - llqaPN(cur.onHand)), "count corrected from " + llqaPN(cur.onHand) + " to " + rec.onHand);
       if (isNew) setProcInventory((prev) => [...(prev || []), { ...rec, id: llqaUid("it"), moves: rec.onHand ? llqaProcMoves({}, rec.onHand, "first count") : [] }]);
@@ -1114,7 +1118,7 @@ const ProcurementMod = ({ procInventory, setProcInventory, procPurchases, setPro
       "Stock, where it is kept, when to reorder, and who has it.",
       [
         llqaV77Grid([
-          React.createElement(Inp, { key: "n", label: "Item name", value: f.name || "", onChange: (v) => setForm({ ...f, name: v }) }),
+          React.createElement(Inp, { key: "n", label: "Item name *", value: f.name || "", onChange: (v) => setForm({ ...f, name: v }) }),
           React.createElement(Inp, { key: "s", label: "SKU / code", value: f.sku || "", onChange: (v) => setForm({ ...f, sku: v }) }),
           React.createElement(Inp, { key: "c", label: "Category", value: f.category || "Office Supplies", onChange: (v) => setForm({ ...f, category: v }), options: LLQA_PROC_CATS }),
           React.createElement(Inp, { key: "u", label: "Unit", value: f.unit || "pcs", onChange: (v) => setForm({ ...f, unit: v }), options: LLQA_PROC_UNITS }),
@@ -1148,7 +1152,7 @@ const ProcurementMod = ({ procInventory, setProcInventory, procPurchases, setPro
       llqaPN(it.onHand) + " " + (it.unit || "") + " in stock. Logged on the item; at the reorder point it asks for its reorder.",
       [
         llqaV77Grid([
-          React.createElement(Inp, { key: "q", label: "How many", type: "number", value: form.qty, onChange: (v) => setForm({ ...form, qty: v }) }),
+          React.createElement(Inp, { key: "q", label: "How many *", type: "number", value: form.qty, onChange: (v) => setForm({ ...form, qty: v }) }),
           people.length ? React.createElement(Inp, { key: "w", label: "Who took it", value: form.who, onChange: (v) => setForm({ ...form, who: v }), options: people.map((p) => p.name) }) : React.createElement(Inp, { key: "w", label: "Who took it", value: form.who, onChange: (v) => setForm({ ...form, who: v }) }),
           React.createElement(Inp, { key: "y", label: "What for", value: form.why, onChange: (v) => setForm({ ...form, why: v }), placeholder: "e.g. the Hifz class" }),
           React.createElement(Inp, { key: "d", label: "Date", type: "date", value: form.date, onChange: (v) => setForm({ ...form, date: v }) }),
@@ -1162,7 +1166,7 @@ const ProcurementMod = ({ procInventory, setProcInventory, procPurchases, setPro
     const back = form.mode === "return";
     const it = form.it || inv.find((x) => String(x.id) === String(form.pick)) || null;
     const save = () => {
-      if (!it) return setErr("Choose the item.");
+      if (!it) return setErr(llqaBad("Choose the item.", ["Item"]));
       const now0 = inv.find((x) => x.id === it.id); // v93: as it is now, not when the window was opened
       if (!now0) return setErr("This item was deleted on another computer.");
       if (!back && now0.custodyStatus === "Issued" && now0.issuedTo !== it.issuedTo) return setErr("It is with " + (now0.issuedTo || "someone") + " now. Take it back first.");
@@ -1175,7 +1179,7 @@ const ProcurementMod = ({ procInventory, setProcInventory, procPurchases, setPro
       }
       const person = people.find((p) => p.id === form.who);
       const name = person ? person.name : String(form.other || "").trim();
-      if (!name) return setErr("Choose who gets it (or type a name).");
+      if (!name) return setErr(llqaBad("Choose who gets it (or type a name).", ["Name"]));
       setProcInventory((prev) => (prev || []).map((x) => (x && x.id === it.id ? { ...x, custodyStatus: "Issued", issuedTo: name, issuedToId: person ? person.id : "", receiverRole: person ? person.role : "Other", issuedBy: llqaPayActor(), issueDate: form.date || today, dueBack: form.dueBack || "", returnDate: "", condition: form.condition || x.condition, custodyLog: clog(x, "given to " + name + (form.dueBack ? ", back by " + form.dueBack : "")) } : x)));
       close();
     };
@@ -1186,7 +1190,7 @@ const ProcurementMod = ({ procInventory, setProcInventory, procPurchases, setPro
         back
           ? llqaV77Grid([React.createElement(Inp, { key: "c", label: "Condition", value: form.condition, onChange: (v) => setForm({ ...form, condition: v }), options: LLQA_PROC_COND }), React.createElement(Inp, { key: "d", label: "Returned on", type: "date", value: form.date, onChange: (v) => setForm({ ...form, date: v }) })])
           : llqaV77Grid([
-              !form.it ? React.createElement(Inp, { key: "i", label: "Item", value: form.pick ? String(form.pick) : "", onChange: (v) => setForm({ ...form, pick: v }), options: inStore.map((x) => ({ value: String(x.id), label: x.name || "—" })) }) : null,
+              !form.it ? React.createElement(Inp, { key: "i", label: "Item *", value: form.pick ? String(form.pick) : "", onChange: (v) => setForm({ ...form, pick: v }), options: inStore.map((x) => ({ value: String(x.id), label: x.name || "—" })) }) : null,
               React.createElement(Inp, { key: "w", label: "Give to", value: form.who, onChange: (v) => setForm({ ...form, who: v }), options: [{ value: "", label: "— someone else —" }, ...people.map((p) => ({ value: p.id, label: p.name + " (" + p.role + ")" }))] }),
               !form.who ? React.createElement(Inp, { key: "o", label: "Name", value: form.other, onChange: (v) => setForm({ ...form, other: v }) }) : null,
               React.createElement(Inp, { key: "d", label: "Given on", type: "date", value: form.date, onChange: (v) => setForm({ ...form, date: v }) }),
@@ -1205,8 +1209,8 @@ const ProcurementMod = ({ procInventory, setProcInventory, procPurchases, setPro
     const f = form;
     const save = () => {
       const name = String(f.name || "").trim();
-      if (!name) return setErr("Give the supplier's name.");
-      if (!f.was && llqaApVendor(name)) return setErr("“" + name + "” is in the list already. Open it to change its details."); // v100: “Add supplier” with a name that is there wrote over its bank and account
+      if (!name) return setErr(llqaBad("Give the supplier's name.", ["Name"]));
+      if (!f.was && llqaApVendor(name)) return setErr(llqaBad("“" + name + "” is in the list already. Open it to change its details.", ["Name"])); // v100: “Add supplier” with a name that is there wrote over its bank and account
       const info = { contact: String(f.contact || "").trim(), phone: String(f.phone || "").trim(), email: String(f.email || "").trim(), address: String(f.address || "").trim(), category: f.category || "", terms: Math.max(0, Math.round(llqaPN(f.terms))), bank: String(f.bank || "").trim(), title: String(f.title || "").trim(), account: String(f.account || "").trim(), notes: String(f.notes || "").trim() };
       if (!llqaApSetVendor(name, info)) return setErr("Supplier details can't be saved from here.");
       close();
@@ -1217,7 +1221,7 @@ const ProcurementMod = ({ procInventory, setProcInventory, procPurchases, setPro
       "One supplier list for the CRM — orders, bills and payments use it.",
       [
         llqaV77Grid([
-          f.was ? null : React.createElement(Inp, { key: "n", label: "Name", value: f.name || "", onChange: (v) => setForm({ ...f, name: v }) }),
+          f.was ? null : React.createElement(Inp, { key: "n", label: "Name *", value: f.name || "", onChange: (v) => setForm({ ...f, name: v }) }),
           React.createElement(Inp, { key: "c", label: "Contact person", value: f.contact || "", onChange: (v) => setForm({ ...f, contact: v }) }),
           React.createElement(Inp, { key: "p", label: "Phone", value: f.phone || "", onChange: (v) => setForm({ ...f, phone: v }) }),
           React.createElement(Inp, { key: "e", label: "Email", value: f.email || "", onChange: (v) => setForm({ ...f, email: v }) }),

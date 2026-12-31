@@ -172,7 +172,7 @@ const TeachMod = ({
     const now = llqaFormNow(form, was); // v93: what wasn't touched in the window (the Timetable too) is as it is now
     const chk = modal.type === "edit" && !was ? { err: LLQA_GONE_TEXT } : llqaTeacherCheck(now, teachers, was);
     if (chk.err) {
-      setForm({ ...form, ...(chk.name ? { name: chk.name } : {}), _err: chk.err }); // v78: said in the form, not a browser pop-up
+      setForm({ ...form, ...(chk.name ? { name: chk.name } : {}), _err: llqaBad(chk.err) }); // v78: said in the form, not a browser pop-up
       return;
     }
     // v98: the same person as a second record
@@ -180,7 +180,7 @@ const TeachMod = ({
     if (same && !confirm(llqaTeacherSameAsk(chk.rec, same))) return;
     // v80: a teacher on probation is made active once onboarding is completed (Settings → Training)
     if (was && was.status === "new" && now.status === "active" && llqaOnbBlock(was)) {
-      setForm({ ...form, _err: llqaOnbBlock(was) });
+      setForm({ ...form, _err: llqaBad(llqaOnbBlock(was), ["Status"]) });
       return;
     }
     const t = llqaTeacherMake(llqaFormClean(chk.rec), now); // v78: the form's own notes are not saved
@@ -211,9 +211,9 @@ const TeachMod = ({
   };
   const sL = () => {
     // v79: what is wrong is said in the form; the same days twice are refused; the days are counted from the dates
-    const bad = llqaLeaveCheck(form.teacherId, form.teacherName, form) || (!String(form.reason || "").trim() ? "Write the reason." : "");
+    const bad = llqaLeaveCheck(form.teacherId, form.teacherName, form) || (!String(form.reason || "").trim() ? llqaAt("Write the reason.", ["Reason"]) : "");
     if (bad) {
-      setForm({ ...form, _err: bad });
+      setForm({ ...form, _err: llqaBad(bad) });
       return;
     }
     const to = form.to || form.from;
@@ -1592,7 +1592,7 @@ const TeachMod = ({
               ),
               React.createElement(
                 "div",
-                { style: { display: "flex", flexWrap: "wrap", gap: 6 } },
+                { "data-llqa-group": "Shift", style: { display: "flex", flexWrap: "wrap", gap: 6 } },
                 LLQA_SHIFTS.map((s) => {
                   const currentShifts = (form.shift || "Night")
                     .split(",")

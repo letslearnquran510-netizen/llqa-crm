@@ -460,7 +460,7 @@ const LLQAAccTop = ({ a, mail, done, total, open, setOpen }) => {
   }, [open]);
   const save = async () => {
     const name = String(f.name || "").trim();
-    if (name.length < 2) return setMsg({ t: "Write your name." });
+    if (name.length < 2) return setMsg({ t: llqaBad("Write your name.", ["Name"]) });
     setBusy(true);
     setMsg(null);
     if (!(await llqaAskCode("your name and photo"))) return setBusy(false);
@@ -547,7 +547,7 @@ const LLQAAccSignIn = ({ a, mail, wait, setWait, open, setOpen, look }) => {
     setMsg(null);
     try {
       const r = await fn();
-      if (r && r.error) setMsg({ t: r.error });
+      if (r && r.error) setMsg({ t: llqaBad(r.error) });
       return r;
     } finally {
       setBusy(false);
@@ -569,7 +569,9 @@ const LLQAAccSignIn = ({ a, mail, wait, setWait, open, setOpen, look }) => {
       return r;
     });
   const savePass = () => {
-    if (f.n1 !== f.n2) return setMsg({ t: "The two new passwords are not the same." });
+    const miss = llqaNeed([[!f.old, "Current password", "Enter your current password."], [!f.n1, "New password", "Write the new password."], [!f.n2, "The new one again", "Write the new password a second time."]]); // v103: the button was grey, without a word
+    if (miss) return setMsg({ t: llqaBad(miss) });
+    if (f.n1 !== f.n2) return setMsg({ t: llqaBad("The two new passwords are not the same.", ["The new one again"]) });
     return run(async () => {
       const r = await llqaPassChange(f.old, f.n1);
       if (r.ok) {
@@ -590,6 +592,7 @@ const LLQAAccSignIn = ({ a, mail, wait, setWait, open, setOpen, look }) => {
       }
       return r;
     });
+  const saveName = () => (String(f.login || "").trim() ? saveLogin(f.login) : setMsg({ t: llqaBad("Write the login name.", ["Login name#2|Login name"]) }));
   const mailNote = wait ? "Waiting for the link in " + wait.mail : mail.ok ? "Confirmed" : mail.madeUp ? "No real email yet" : "Temporary: not confirmed yet";
   const x = llqaAccBtn("Cancel", () => setOpen(""), { key: "x" });
   return React.createElement(
@@ -620,7 +623,7 @@ const LLQAAccSignIn = ({ a, mail, wait, setWait, open, setOpen, look }) => {
                     llqaAccGrid([React.createElement(LLQAAccField, { label: "New email", type: "email", value: f.mail, onChange: (v) => set({ mail: v }), auto: "email", onEnter: sendLink }), React.createElement(LLQAAccPass, { label: "Your current password", value: f.pw, onChange: (v) => set({ pw: v }), onEnter: sendLink })], "f"),
                     llqaAccText("Google sends a link to the new address. The change counts once you press it, so a wrong address can't lock you out.", null, "h"),
                     llqaAccMsg(msg),
-                    llqaAccLine([llqaAccBtn(busy ? "Sending…" : "Send the link", sendLink, { key: "s", solid: true, tone: "accent", disabled: busy || !f.mail || !f.pw }), x], "b"),
+                    llqaAccLine([llqaAccBtn(busy ? "Sending…" : "Send the link", sendLink, { key: "s", solid: true, tone: "accent", disabled: busy }), x], "b"),
                   ],
                   "e",
                 )
@@ -643,9 +646,9 @@ const LLQAAccSignIn = ({ a, mail, wait, setWait, open, setOpen, look }) => {
           open === "login"
             ? llqaAccBox(
                 [
-                  React.createElement(LLQAAccField, { key: "f", label: "Login name", value: f.login, onChange: (v) => set({ login: v }), max: 30, onEnter: () => saveLogin(f.login), hint: "4 to 30 letters or numbers. Whoever knows it could find out your email, so the email alone is a little safer." }),
+                  React.createElement(LLQAAccField, { key: "f", label: "Login name", value: f.login, onChange: (v) => set({ login: v }), max: 30, onEnter: () => saveName(), hint: "4 to 30 letters or numbers. Whoever knows it could find out your email, so the email alone is a little safer." }),
                   llqaAccMsg(msg),
-                  llqaAccLine([llqaAccBtn(busy ? "Saving…" : "Save", () => saveLogin(f.login), { key: "s", solid: true, tone: "accent", disabled: busy || !String(f.login || "").trim() }), a.login ? llqaAccBtn("Remove it", () => saveLogin(""), { key: "r", disabled: busy }) : null, x], "b"),
+                  llqaAccLine([llqaAccBtn(busy ? "Saving…" : "Save", saveName, { key: "s", solid: true, tone: "accent", disabled: busy }), a.login ? llqaAccBtn("Remove it", () => saveLogin(""), { key: "r", disabled: busy }) : null, x], "b"),
                 ],
                 "l",
               )
@@ -670,7 +673,7 @@ const LLQAAccSignIn = ({ a, mail, wait, setWait, open, setOpen, look }) => {
                   React.createElement(LLQAAccStrength, { key: "s", pw: f.n1, words: [a.name, mail.mail.split("@")[0], a.login] }),
                   llqaAccText("Afterwards every computer is signed out, this one too. Sign in again with the new password.", null, "h"),
                   llqaAccMsg(msg),
-                  llqaAccLine([llqaAccBtn(busy ? "Changing…" : "Change the password", savePass, { key: "g", solid: true, tone: "accent", disabled: busy || !f.old || !f.n1 || !f.n2 }), x], "b"),
+                  llqaAccLine([llqaAccBtn(busy ? "Changing…" : "Change the password", savePass, { key: "g", solid: true, tone: "accent", disabled: busy }), x], "b"),
                 ],
                 "p",
               )
@@ -848,7 +851,7 @@ const LLQAAccSpare = ({ sec, rules }) => {
     const r = await llqaSpareMake(to, pw);
     setBusy(false);
     if (r.ok) return setMade({ mail: to, pw });
-    if (r.error) setMsg({ t: r.error });
+    if (r.error) setMsg({ t: llqaBad(r.error) });
   };
   return React.createElement(
     SettingCard,
@@ -870,7 +873,7 @@ const LLQAAccSpare = ({ sec, rules }) => {
             React.createElement(LLQAAccStrength, { key: "s", pw, words: llqaSpareWords(mail) }),
             llqaAccText("It opens everything without a code, so this password is its only lock.", null, "l"),
             llqaAccMsg(msg),
-            llqaAccLine([llqaAccBtn(busy ? "Saving…" : "Save for always", save, { key: "s", solid: true, tone: "accent", disabled: busy || !mail || !pw }), llqaAccBtn("Another password", () => setPw(llqaSpareNew()), { key: "a", disabled: busy })], "b"),
+            llqaAccLine([llqaAccBtn(busy ? "Saving…" : "Save for always", save, { key: "s", solid: true, tone: "accent", disabled: busy }), llqaAccBtn("Another password", () => setPw(llqaSpareNew()), { key: "a", disabled: busy })], "b"),
           ]),
     ),
   );
@@ -888,7 +891,7 @@ const LLQAAccSpareSelf = () => {
     const r = await llqaSparePass({ mail }, f.old, f.pw);
     setBusy(false);
     if (r.ok) return setMade(f.pw);
-    if (r.error) setMsg({ t: r.error });
+    if (r.error) setMsg({ t: llqaBad(r.error) });
   };
   const out = () => {
     try {
@@ -910,7 +913,7 @@ const LLQAAccSpareSelf = () => {
               llqaAccGrid([React.createElement(LLQAAccPass, { label: "Present password", value: f.old, onChange: (v) => setF({ ...f, old: v }) }), React.createElement(LLQAAccField, { label: "New password", value: f.pw, onChange: (v) => setF({ ...f, pw: v }), max: 128, onEnter: save })], "g"),
               React.createElement(LLQAAccStrength, { key: "s", pw: f.pw, words: llqaSpareWords(mail) }),
               llqaAccMsg(msg),
-              llqaAccLine([llqaAccBtn(busy ? "Saving…" : "Save", save, { key: "s", solid: true, tone: "accent", disabled: busy || !f.old || !f.pw }), llqaAccBtn("Another password", () => setF({ ...f, pw: llqaSpareNew() }), { key: "a", disabled: busy }), llqaAccBtn("Cancel", () => { setF(null); setMsg(null); }, { key: "x" })], "b"),
+              llqaAccLine([llqaAccBtn(busy ? "Saving…" : "Save", save, { key: "s", solid: true, tone: "accent", disabled: busy }), llqaAccBtn("Another password", () => setF({ ...f, pw: llqaSpareNew() }), { key: "a", disabled: busy }), llqaAccBtn("Cancel", () => { setF(null); setMsg(null); }, { key: "x" })], "b"),
             ])
           : llqaAccLine([llqaAccBtn("Sign out", out, { key: "o", solid: true, tone: "accent" }), llqaAccBtn("Change its password", () => setF({ old: "", pw: llqaSpareNew() }), { key: "p" })]),
     ),
@@ -929,7 +932,7 @@ const LLQAAccOuts = ({ a, uid, proofs, at, sec, rules }) => {
     setMsg(null);
     const r = await llqaOutAll(pw, forget);
     setBusy("");
-    if (!r.ok) return setMsg(r.error ? { t: r.error } : null);
+    if (!r.ok) return setMsg(r.error ? { t: llqaBad(r.error) } : null);
     setAsk(false);
     setPw("");
     llqaToast({ kind: "info", ttl: 7000, text: "✓ Every other computer is signed out." });
@@ -962,7 +965,7 @@ const LLQAAccOuts = ({ a, uid, proofs, at, sec, rules }) => {
               a.two ? null : React.createElement(LLQAAccPass, { key: "p", label: "Your current password", value: pw, onChange: setPw, onEnter: go }),
               a.two && Object.keys((sec && sec.pcs) || {}).length ? React.createElement("label", { key: "f", style: { display: "flex", alignItems: "center", gap: 9, color: c.text, fontSize: 12.5, cursor: "pointer" } }, React.createElement("input", { type: "checkbox", checked: forget, onChange: (e) => setForget(e.target.checked) }), "Also forget the trusted computers (each asks for a code again)") : null,
               llqaAccMsg(msg),
-              llqaAccLine([llqaAccBtn(busy === "all" ? "Signing out…" : "Sign out everywhere", go, { key: "g", solid: true, tone: "danger", disabled: !!busy || (!a.two && !pw) }), llqaAccBtn("Cancel", () => { setAsk(false); setMsg(null); }, { key: "x" })], "b"),
+              llqaAccLine([llqaAccBtn(busy === "all" ? "Signing out…" : "Sign out everywhere", go, { key: "g", solid: true, tone: "danger", disabled: !!busy }), llqaAccBtn("Cancel", () => { setAsk(false); setMsg(null); }, { key: "x" })], "b"),
             ],
             "a",
           )
@@ -1031,7 +1034,7 @@ const LLQAAccService = ({ a, mail, sec, rules, open, setOpen }) => {
     setMsg(null);
     try {
       const r = await f();
-      if (r && !r.ok) setMsg(r.say || r.error ? { t: r.say || r.error } : null);
+      if (r && !r.ok) setMsg(r.say || r.error ? { t: llqaBad(r.say || r.error) } : null);
       return r;
     } finally {
       setBusy("");
@@ -1060,7 +1063,7 @@ const LLQAAccService = ({ a, mail, sec, rules, open, setOpen }) => {
         step(1, "Copy the script", llqaAccLine([text ? llqaAccBtn("Copy the script", copy, { key: "c", solid: true, tone: "accent", icon: "copy" }) : llqaAccBtn(busy === "make" ? "Making…" : "Make the script", make, { key: "m", solid: true, tone: "accent", disabled: !!busy })], "b")),
         step(2, "Paste it in Google", React.createElement(React.Fragment, null, llqaAccText(["Open a new script with the Google account that should send the codes. Delete what stands there, paste, and press the ", b("save"), " symbol."], null, "t"), llqaAccLine([link("Open a new script", "https://script.google.com/create")], "l"))),
         step(3, "Switch it on there", llqaAccText(["Top right: ", b("Deploy → New deployment"), ". Press the gear and choose ", b("Web app"), ". Execute as: ", b("Me"), ". Who has access: ", b("Anyone"), ". Press ", b("Deploy"), ", then ", b("Authorize access"), ". Google warns that it doesn't know the app: it is your own script, so press ", b("Advanced"), ", then ", b("Go to…"), ", tick every box and allow it."], null, "t")),
-        step(4, "Bring the address here", React.createElement(React.Fragment, null, React.createElement("div", { style: { display: "flex", gap: 10, flexWrap: "wrap", alignItems: "flex-end" } }, React.createElement(LLQAAccField, { label: "Web app URL (ends in /exec)", value: url, onChange: setUrl, max: 300, width: 280, onEnter: test }), llqaAccBtn(busy === "test" ? "Sending…" : sent ? "Send again" : "Send a test code", test, { key: "t", solid: !sent, tone: "accent", disabled: !!busy || !url.trim() })))),
+        step(4, "Bring the address here", React.createElement(React.Fragment, null, React.createElement("div", { style: { display: "flex", gap: 10, flexWrap: "wrap", alignItems: "flex-end" } }, React.createElement(LLQAAccField, { label: "Web app URL (ends in /exec)", value: url, onChange: setUrl, max: 300, width: 280, onEnter: test }), llqaAccBtn(busy === "test" ? "Sending…" : sent ? "Send again" : "Send a test code", test, { key: "t", solid: !sent, tone: "accent", disabled: !!busy })))),
         sent ? step(5, "Type the code that came", React.createElement(React.Fragment, null, llqaAccText("It went to " + sent + ". Look in the spam folder too.", null, "t"), React.createElement(LLQACodeInput, { value: code, onChange: setCode, onFull: finish, inputRef: ref, disabled: busy === "done" }))) : null,
       ),
       llqaAccMsg(msg),
@@ -1071,8 +1074,8 @@ const LLQAAccService = ({ a, mail, sec, rules, open, setOpen }) => {
   const saveSecond = async () => {
     if (!sm.sent) {
       const to = llqaMailNorm(sm.mail);
-      if (!llqaMailOk(to)) return setMsg({ t: "Write the whole email address.", at: "sm" });
-      if (to === llqaMailNorm(sec && sec.mail)) return setMsg({ t: "Use another mailbox than your first one.", at: "sm" });
+      if (!llqaMailOk(to)) return setMsg({ t: llqaBad("Write the whole email address.", ["Second email#2|Second email"]), at: "sm" });
+      if (to === llqaMailNorm(sec && sec.mail)) return setMsg({ t: llqaBad("Use another mailbox than your first one.", ["Second email#2|Second email"]), at: "sm" });
       if (!(await llqaAskCode("a second email"))) return;
       const r = await act("sm", () => LLQAGuard.send("second", { to }));
       if (r && r.ok) setSm({ ...sm, mail: to, sent: r.to, code: "" });
@@ -1118,7 +1121,7 @@ const LLQAAccService = ({ a, mail, sec, rules, open, setOpen }) => {
                   sm.sent ? llqaAccText("We sent a code to " + sm.sent + ". Type it here.", null, "t") : React.createElement(LLQAAccField, { key: "f", label: "Second email", type: "email", value: sm.mail, onChange: (v) => setSm({ ...sm, mail: v }), auto: "email", onEnter: saveSecond }),
                   sm.sent ? React.createElement(LLQACodeInput, { key: "c", value: sm.code || "", onChange: (v) => setSm((o) => ({ ...o, code: v })), onFull: () => {} }) : null,
                   llqaAccMsg(msg),
-                  llqaAccLine([llqaAccBtn(busy === "sm" ? "One moment…" : sm.sent ? "Save" : "Send a code there", saveSecond, { key: "s", solid: true, tone: "accent", disabled: !!busy || (sm.sent ? String(sm.code || "").length !== 6 : !sm.mail) }), llqaAccBtn("Cancel", () => { setSm(null); setMsg(null); }, { key: "x" })], "b"),
+                  llqaAccLine([llqaAccBtn(busy === "sm" ? "One moment…" : sm.sent ? "Save" : "Send a code there", saveSecond, { key: "s", solid: true, tone: "accent", disabled: !!busy || (sm.sent && String(sm.code || "").length !== 6) }), llqaAccBtn("Cancel", () => { setSm(null); setMsg(null); }, { key: "x" })], "b"),
                 ],
                 "s",
               )

@@ -31,6 +31,8 @@ const llqaMailBad = (v) => {
   const s = llqaClean(v);
   return !s || /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(s) ? "" : "Email: “" + s.slice(0, 40) + "” isn't an email address.";
 };
+// v103: the phone and the email of a person ("" when right, or as they were before)
+const llqaReachBad = (r, was, tel) => (was && llqaClean(was.phone) === llqaClean(r.phone) ? "" : llqaPhoneBad(r.phone, tel)) || (was && llqaClean(was.email) === llqaClean(r.email) ? "" : llqaMailBad(r.email));
 // a date typed by hand can be the year 0202 or 20266
 const llqaDayBad = (v, what, from, to, why) => {
   const s = String(v || "");
@@ -62,7 +64,7 @@ const llqaTeacherRec = (f) => {
   ["name", "code", "teamLead", "phone", "emergencyContact", "email", "cnic", "accountNo"].forEach((k) => {
     if (r[k] != null) r[k] = llqaClean(r[k]);
   });
-  if (r.zoom != null) r.zoom = String(r.zoom).trim();
+  if (r.zoom != null) r.zoom = llqaLinkFull(r.zoom); // v103: with its https://
   return r;
 };
 // what a change to the teacher would leave behind: classes outside the new hours, students of a course or subject they
@@ -102,10 +104,10 @@ const llqaTeacherCheck = (f, teachers, was) => {
   ].filter(([k]) => llqaClean(r[k]) === "").map((x) => x[1]);
   if (r.department !== "Quran" && !r.subjects.length) need.push("Specific Subjects");
   if (need.length) return { err: "Fill in: " + need.join(", ") + "." };
-  if (r.payType === "class" && !(Number(r.classRate) > 0)) return { err: "Enter the rate for one class (Rs)." };
+  if (r.payType === "class" && !(Number(r.classRate) > 0)) return { err: llqaAt("Enter the rate for one class (Rs).", ["Rate per class"]) };
   if (r.payType !== "class" && !(Number(r.salary) >= 0)) return { err: "Salary: write a number of rupees, not below zero." };
   const code = others.find((t) => llqaNameKey(t.code) === llqaNameKey(r.code));
-  if (code) return { err: 'The code "' + r.code + '" is already ' + code.name + "'s — choose another code." };
+  if (code) return { err: llqaAt('The code "' + r.code + '" is already ' + code.name + "'s — choose another code.", ["Code"]) };
   // classes, sign-ins and history are linked by the teacher's name: two teachers never share one
   const twin = others.find((t) => llqaNameKey(t.name) === llqaNameKey(r.name));
   if (twin) {
@@ -113,7 +115,7 @@ const llqaTeacherCheck = (f, teachers, was) => {
     for (let i = 2; others.some((t) => llqaNameKey(t.name) === llqaNameKey(name)); i++) name = r.name + " " + r.code + "-" + i;
     return {
       name,
-      err: 'A teacher named "' + r.name + '" already exists (code ' + (twin.code || "—") + ", " + (twin.status || "active") + '). Students are linked by the teacher\'s name, so the name here was changed to "' + name + '" to keep the two apart. Change it if you like, then press ' + (was ? "Save" : "Add") + " again.",
+      err: llqaAt('A teacher named "' + r.name + '" already exists (code ' + (twin.code || "—") + ", " + (twin.status || "active") + '). Students are linked by the teacher\'s name, so the name here was changed to "' + name + '" to keep the two apart. Change it if you like, then press ' + (was ? "Save" : "Add") + " again.", [["Name", "Another teacher has this name. Change it if you like."]]),
     };
   }
   const bad =
@@ -125,9 +127,9 @@ const llqaTeacherCheck = (f, teachers, was) => {
   if (was) {
     const loss = llqaTeacherLoss(was, { ...was, ...r });
     if (loss.shift.length)
-      return { err: loss.shift.length + " class" + (loss.shift.length === 1 ? " is" : "es are") + " booked outside these shifts: " + llqaFew(loss.shift.map(llqaCellName)) + ". Move them first (Class Shifting, or Change classes on the student), or keep that shift ticked." };
+      return { err: llqaAt(loss.shift.length + " class" + (loss.shift.length === 1 ? " is" : "es are") + " booked outside these shifts: " + llqaFew(loss.shift.map(llqaCellName)) + ". Move them first (Class Shifting, or Change classes on the student), or keep that shift ticked.", ["Shift"]) };
     if (loss.fit.length)
-      return { err: llqaFew(loss.fit.map((s) => s.name)) + (loss.fit.length === 1 ? " learns " : " learn ") + "with " + was.name + " and would no longer fit (" + llqaTeacherMisfit({ ...was, ...r }, loss.fit[0].course, loss.fit[0].specificSubject) + "). Move them to another teacher first." };
+      return { err: llqaAt(llqaFew(loss.fit.map((s) => s.name)) + (loss.fit.length === 1 ? " learns " : " learn ") + "with " + was.name + " and would no longer fit (" + llqaTeacherMisfit({ ...was, ...r }, loss.fit[0].course, loss.fit[0].specificSubject) + "). Move them to another teacher first.", [was.department !== r.department ? "Department" : "Specific Subjects"]) };
   }
   return { rec: r };
 };
@@ -161,12 +163,12 @@ const llqaNextSno = (teachers) => (teachers || []).reduce((m, t) => Math.max(m, 
 // names in Urdu letters, would be one sign-in (the second person silently got none). → what is wrong, or ""
 const llqaLeadNameBad = (name, list, id) => {
   const n = llqaClean(name), key = (v) => llqaLoginKey("teamlead", v);
-  if (!n) return "Name is required.";
+  if (!n) return llqaAt("Name is required.", ["Name"]);
   const others = (list || []).filter((t) => t && t.name && String(t.id) !== String(id));
-  if (others.some((t) => llqaNameKey(t.name) === llqaNameKey(n))) return "A team lead with this name already exists.";
-  if (!/[a-z0-9]/i.test(n)) return "Write the name in English letters: the team lead's sign-in is made from it.";
+  if (others.some((t) => llqaNameKey(t.name) === llqaNameKey(n))) return llqaAt("A team lead with this name already exists.", ["Name"]);
+  if (!/[a-z0-9]/i.test(n)) return llqaAt("Write the name in English letters: the team lead's sign-in is made from it.", ["Name"]);
   const x = others.find((t) => key(t.name) === key(n));
-  return x ? "“" + n + "” and “" + x.name + "” would have the same sign-in. Write the name differently, for example with a middle name." : "";
+  return x ? llqaAt("“" + n + "” and “" + x.name + "” would have the same sign-in. Write the name differently, for example with a middle name.", ["Name"]) : "";
 };
 
 /* ---------- a teacher's or a team lead's name was changed ---------- */
@@ -349,7 +351,7 @@ const llqaStudentBad = (r, was) => {
   const num = (v) => (v === "" || v == null ? null : Number(v));
   const same = (k) => was && String(was[k] == null ? "" : was[k]) === String(r[k] == null ? "" : r[k]);
   const states = COUNTRY_STATES[r.country] || [];
-  if (r.state && states.length && !states.includes(r.state) && !(same("state") && same("country"))) return "“" + r.state + "” is not a state or province of " + r.country + ". Choose it from the list.";
+  if (r.state && states.length && !states.includes(r.state) && !(same("state") && same("country"))) return llqaAt("“" + r.state + "” is not a state or province of " + r.country + ". Choose it from the list.", ["State / Province"]);
   const age = num(r.age);
   if (!same("age") && age !== null && !(age >= 0 && age <= 100)) return "Age: write a number of years (up to 100), or leave it empty.";
   const fee = num(r.fee_amount);
@@ -442,7 +444,7 @@ const llqaStudentMake = (r, pl, o) => {
     parentId: (((o.kin || {}).sib || (o.kin || {}).ask) || {}).parentId || B.newParentId([...o.list, ...o.master]),
   };
 };
-const llqaPlanProblem = (list) => "Student NOT saved — please fix the class schedule first:\n\n• " + list.join("\n• ");
+const llqaPlanProblem = (list, at) => llqaAt("Student NOT saved — please fix the class schedule first:\n\n• " + list.join("\n• "), at || []);
 // a new student, from any page: checked, booked in the Timetable (every class or none) and saved in one step
 // → {error} | {cancelled} | {ok, student}. o: {refId, waitId, leadId}
 let llqaAddBusy = 0;
@@ -459,7 +461,7 @@ const llqaStudentAdd = (form, o) => {
   // a phone number the new child got another Parent ID, and the parents a second sign-in)
   const sib = form._siblingOf != null ? list.find((x) => x && String(x.id) === String(form._siblingOf)) : null;
   const twin = llqaStudentTwin(r, list);
-  if (twin.same) return { error: llqaTwinText(r, twin.same) };
+  if (twin.same) return { error: llqaAt(llqaTwinText(r, twin.same), [["Student Name|Name", "This student is in the list already."]]) };
   if (twin.both ? !confirm(llqaBothAsk(r, twin.both)) : twin.name && !confirm(llqaTwinAsk(r, twin.name))) return { cancelled: true };
   if (!llqaCodeAsk(r, list)) return { cancelled: true };
   const base = sib || twin.both; // whose family it is
@@ -471,7 +473,7 @@ const llqaStudentAdd = (form, o) => {
     rows, country: r.country, state: r.state, teachers, isQuran: isQ, master: isQ ? (rows[0] && rows[0].teacher) || "" : "", child: r,
     fit: (t) => llqaTeacherMisfit(t, r.course, r.specificSubject),
   });
-  if (pl.problems.length) return { error: llqaPlanProblem(pl.problems) };
+  if (pl.problems.length) return { error: llqaPlanProblem(pl.problems, pl.at) };
   const next2 = llqaMeetsOk(pl.items, r, pl.tz); // v98: a make-up or a substitute's class on one of the dates
   if (!next2) return { cancelled: true };
   const stu = llqaStudentMake(r, pl, { list, master, teachers, twin, kin, more: [lsRead("students", []), lsRead("salesMasterData", [])] });
@@ -517,7 +519,7 @@ const llqaZoneChange = (s, now, teachers) => {
   const rows = llqaRowsOf(s);
   const z0 = B.timezoneFor(s.country, s.state) || s.tz || "", z1 = B.timezoneFor(now.country, now.state) || "";
   if (!rows.length) return { keep: z1 };
-  if (!z1) return { error: "Choose the State / Province: " + s.name + "'s class times need the family's time zone." };
+  if (!z1) return { error: llqaAt("Choose the State / Province: " + s.name + "'s class times need the family's time zone.", ["State / Province|State"]) };
   const slots = (z) => rows.map((r) => { const k = B.toPkt(r.day, r.time, z); return k ? k.rowDay + k.slot + k.pktDay : ""; }).join();
   if (!z0 || z0 === z1 || slots(z0) === slots(z1)) return { keep: z1 };
   const isQ = now.course !== "Subject";
@@ -547,7 +549,7 @@ const llqaZoneChange = (s, now, teachers) => {
     if (confirm(s.name + " moves to " + where + ".\n\nAt the family's same times (" + llqaRowsText(rows) + ") the class can't stay with " + who + ":\n• " + a.problems.join("\n• ") + "\n\nOK = keep the Pakistan times: the family's times become " + llqaRowsText(there) + ".\nCancel = go back (use Change classes to pick new times first).")) return { items: b.items, tz: z1 };
     return { cancelled: true };
   }
-  return { error: "In " + where + " " + s.name + "'s classes don't fit " + who + "'s hours:\n• " + a.problems.join("\n• ") + "\n\nPress “Change classes” and choose the new times or teacher, then change the place." };
+  return { error: llqaAt("In " + where + " " + s.name + "'s classes don't fit " + who + "'s hours:\n• " + a.problems.join("\n• ") + "\n\nPress “Change classes” and choose the new times or teacher, then change the place.", [[now.state !== s.state ? "State / Province|State|Country" : "Country", "The classes don't fit the teacher's hours there."]]) };
 };
 // the fields a trial keeps (one rule for both pages)
 const llqaTrialFields = (was, r) => {
@@ -641,7 +643,7 @@ const llqaStudentEdit = (id, form, second) => {
   if (bad) return { error: bad };
   if (llqaNameKey(r.name) !== llqaNameKey(s.name) || llqaNameKey(r.parent) !== llqaNameKey(s.parent) || llqaKind(r) !== llqaKind(s)) {
     const twin = llqaStudentTwin(r, ctx.students, id);
-    if (twin.same) return { error: llqaTwinText(r, twin.same) };
+    if (twin.same) return { error: llqaAt(llqaTwinText(r, twin.same), [["Student Name|Name", "This student is in the list already."]]) };
     if (!twin.both && twin.name && llqaNameKey(r.name) !== llqaNameKey(s.name) && !confirm(llqaTwinAsk(r, twin.name))) return { cancelled: true };
   }
   if (llqaNameKey(r.code) !== llqaNameKey(s.code) && !llqaCodeAsk(r, ctx.students, id)) return { cancelled: true };
@@ -1117,7 +1119,7 @@ const LLQAAddStudentWin = ({ want, onClose }) => {
   const [pf, setPf] = useState({ name: "", age: "", gender: "", parent: "", country: "USA", state: "", course: w.subject ? "Subject" : "Quran", teacher: "", fee: "paid", time: "", dor: todayPK(), phone: "", email: "", hoursPerWeek: "", classType: "Regular", fee_amount: "", currency: "USD", notes: "", family: "", specificSubject: [], _slot: w.slot ? w : null, ...(w.pf || {}) });
   const save = () => {
     const res = llqaStudentAdd(pf, {});
-    if (res.error) return alert(res.error);
+    if (res.error) return llqaSay(res.error);
     if (res.ok) onClose();
   };
   return React.createElement(StudentFormModal, { pf, setPf, sts: ctx.students || [], appTeachers: ctx.teachers || [], onSave: save, onClose });

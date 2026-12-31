@@ -99,7 +99,7 @@ const StudentsMod = ({
   const saveLv = () => {
     // v93: what is missing is said; a leave that starts later is planned (the student stays active until its first day)
     const bad = !pf.lvType || !pf.lvFrom ? "Choose the leave type and the first day." : !llqaIsDay(pf.lvFrom) || (pf.lvTo && !llqaIsDay(pf.lvTo)) ? "Check the dates." : pf.lvTo && pf.lvTo < pf.lvFrom ? "The last day is before the first day." : "";
-    if (bad) return alert(bad);
+    if (bad) return llqaSay(bad, !pf.lvType || !pf.lvFrom ? ["Leave Type", "From"] : ["From", "Last day"]);
     const later = pf.lvFrom > llqaFamToday(modal.data); // v99
     const lv = { from: pf.lvFrom, to: pf.lvTo, type: pf.lvType, reason: pf.lvReason }, was = pf._was || null;
     llqaLeaveOther(modal.data, { ...(later ? {} : { status: "leave" }), lvPlanned: later, lvType: pf.lvType, lvFrom: pf.lvFrom, lvTo: pf.lvTo, lvReason: pf.lvReason }, was); // v93: the child's other course
@@ -188,7 +188,7 @@ const StudentsMod = ({
   // v93: adding and editing go through the shared rules (people.js), the same as Sales
   const saveNew = () => {
     const res = pf.editingId ? llqaStudentEdit(pf.editingId, pf) : llqaStudentAdd(pf, {});
-    if (res.error) alert(res.error);
+    if (res.error) llqaSay(res.error);
     if (res.ok) setModal(null);
   };
   const oES = (s) => {

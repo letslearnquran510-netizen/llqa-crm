@@ -243,8 +243,8 @@ const SubjectsMod = ({
   };
   const saveAssign = () => {
     const t = teachers.find((x) => x.id === f.teacherId);
-    const say = (m) => setF({ ...f, _err: m });
-    if (!t || !f.day || !hmOf(f.slotIdx)) return say("Choose the teacher, the day and the time.");
+    const say = (m, at) => setF({ ...f, _err: llqaBad(m, at) });
+    if (!t || !f.day || !hmOf(f.slotIdx)) return say("Choose the teacher, the day and the time.", ["Teacher", "Day", "Free time"]);
     const cell = (t[f.day] || {})[f.slotIdx];
     const moved = f.editing ? stillThere(t, f.day, f.slotIdx, f.seen) : ""; // v98: another class was put there meanwhile
     if (moved) return say(moved);
@@ -254,7 +254,7 @@ const SubjectsMod = ({
     };
     // v100: the subject the teacher does not teach is said (a new class, or another subject for one that is there)
     const full = teachers.find((x) => x.id === f.teacherId), odd = f.sub && f.sub !== (f.editing && cell && cell.sub) ? llqaTeacherMisfit(full, "Subject", f.sub) : "";
-    if (odd) return say(full.name + " " + odd + ".");
+    if (odd) return say(full.name + " " + odd + ".", ["Subject"]);
     // v74: a student from Students is booked by the Timetable rules, so the class is theirs
     if (f.sid) {
       const err = llqaBookFor(f.sid, t.id, CAP[f.day], hmOf(f.slotIdx), { gr: f.gr, sub: f.sub, replace: f.editing, seen: f.seen });

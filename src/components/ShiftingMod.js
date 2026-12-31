@@ -160,7 +160,9 @@ const ShiftingMod = ({
   // v93: a move the CRM recorded itself says what happened in the Timetable (what was typed over it was dropped when saving)
   const locked = modal && modal.type === "edit" && modal.data && modal.data.auto ? "The CRM recorded this move from the Timetable: the student, the teachers and the times stay as they are." : "";
   const save = () => {
-    if (!f.student || !f.fromT || !f.toT) return alert("Fill in the student, the teacher before and the new teacher."); // v100: Save did nothing, without a word
+    // v103: the day and the reason have a * too, and were saved empty (not asked for a move the CRM recorded by itself)
+    const miss = llqaNeed([[!locked && !llqaIsDay(f.date), "Shifting Date", "Choose the day of the move."], [!f.student, "Student Name", "Write the student's name."], [!f.fromT, "Current Teacher", "Choose the teacher before."], [!f.toT, "New Teacher", "Choose the new teacher."], [!locked && !f.reason, "Reason", "Choose the reason."]]);
+    if (miss) return llqaSay(miss); // v100: Save did nothing, without a word
     // v74: classes are moved with Change classes and Move students; this window edits the record only. (v93: the code from
     // before that, which moved classes by the student's name, is gone.)
     // v93: only what was changed; a handover already conveyed stays conveyed (any edit put it back to "Pending")
@@ -2371,7 +2373,7 @@ const ShiftingMod = ({
             }),
           ),
           React.createElement(Inp, {
-            label: "Reason *",
+            label: locked ? "Reason" : "Reason *",
             value: f.reason || "",
             onChange: (v) =>
               setF({
@@ -3013,11 +3015,17 @@ const ShiftingMod = ({
         // nothing is overwritten; a class the new teacher can't take is listed; every move is recorded with the reason
         const doBulkShift = () => {
           if (!f.bulkFromT || !f.bulkToT || !f.reason) {
-            alert("Please fill From Teacher, To Teacher, and Reason.");
+            llqaSay("Please fill From Teacher, To Teacher, and Reason.", ["From Teacher", "To Teacher", "Reason"]);
             return;
           }
           if (f.bulkFromT === f.bulkToT) {
-            alert("From Teacher and To Teacher must be different.");
+            llqaSay("From Teacher and To Teacher must be different.", ["To Teacher"]);
+            return;
+          }
+          if (!going) {
+            // v103: (the button was grey, without a word)
+            const any = fromBookings.some((b) => b.stu);
+            llqaSay(any ? f.bulkToT + " can't take any of these classes. The reasons stand beside them." : f.bulkFromT + " has no student classes to move.", [any ? "To Teacher" : "From Teacher"]);
             return;
           }
           if (llqaBulkMove(f.bulkFromT, f.bulkToT, { reason: f.reason, sps: f.sps, feedback: f.feedback, date: f.date })) setModal(null);
@@ -3504,13 +3512,8 @@ const ShiftingMod = ({
                 {
                   onClick: doBulkShift,
                   icon: ArrowRightLeft,
-                  disabled:
-                    !f.bulkFromT || !f.bulkToT || going === 0,
                 },
-                "Transfer " +
-                  going +
-                  " Class" +
-                  (going === 1 ? "" : "es"),
+                "Transfer " + (going ? going + " " : "") + "Class" + (going === 1 ? "" : "es"),
               ),
             ),
           ),

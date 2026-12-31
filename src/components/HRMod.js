@@ -22,12 +22,12 @@ const HRMod = ({
 
   const saveInterview = (e) => {
     e.preventDefault();
-    if (!String(form.name || "").trim()) return setForm({ ...form, _err: "Write the candidate's name." }); // v78: in the form; v100: spaces alone are no name
+    if (!String(form.name || "").trim()) return setForm({ ...form, _err: llqaBad("Write the candidate's name.", ["Candidate Name"]) }); // v78: in the form; v100: spaces alone are no name
     const cur = form.id ? (hrInterviews || []).find((x) => x.id === form.id) : null;
     if (form.id && !cur) return setForm({ ...form, _err: LLQA_GONE_TEXT });
     const g = llqaFormNow(form, cur); // v93
     const said = cur ? null : twice(hrInterviews, g, "roleApplied", "date");
-    if (said) return setForm(said);
+    if (said) return setForm(said), llqaBad(said._err, ["Candidate Name"]);
     const rec = {
       id: g.id || llqaNewNum(),
       name: llqaClean(g.name), // v100
@@ -50,12 +50,12 @@ const HRMod = ({
 
   const saveHiring = (e) => {
     e.preventDefault();
-    if (!String(form.name || "").trim()) return setForm({ ...form, _err: "Write the candidate's name." }); // v78: in the form; v100: spaces alone are no name
+    if (!String(form.name || "").trim()) return setForm({ ...form, _err: llqaBad("Write the candidate's name.", ["Candidate Name"]) }); // v78: in the form; v100: spaces alone are no name
     const cur = form.id ? (hrHiring || []).find((x) => x.id === form.id) : null;
     if (form.id && !cur) return setForm({ ...form, _err: LLQA_GONE_TEXT });
     const g = llqaFormNow(form, cur); // v93
     const said = cur ? null : twice(hrHiring, g, "position", "offerDate");
-    if (said) return setForm(said);
+    if (said) return setForm(said), llqaBad(said._err, ["Candidate Name"]);
     const rec = {
       id: g.id || llqaNewNum(),
       name: llqaClean(g.name), // v100
@@ -678,17 +678,21 @@ const HRMod = ({
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
-          zIndex: 9999,
+          zIndex: 1000,
         },
       },
       React.createElement(
         "div",
         {
+          role: "dialog", "aria-modal": "true", "aria-label": isInterview ? "Candidate" : "New hire",
+          // v103: wider than a phone, and with the bottom out of reach on a low screen
           style: {
             background: c.bg,
             width: 450,
+            maxWidth: "94vw",
+            maxHeight: "92vh",
+            overflowY: "auto",
             borderRadius: 12,
-            overflow: "hidden",
             boxShadow: "0 20px 25px -5px rgba(0, 0, 0, 0.1)",
           },
         },
@@ -750,12 +754,11 @@ const HRMod = ({
                   marginBottom: 5,
                 },
               },
-              "Candidate Name",
+              "Candidate Name *",
             ),
             React.createElement("input", {
               type: "text",
-              required: true,
-              value: form.name || "",
+              value: form.name || "", // v103: (the browser's own bubble came instead of the red box)
               onChange: (e) => setForm({ ...form, name: e.target.value }),
               style: {
                 width: "100%",

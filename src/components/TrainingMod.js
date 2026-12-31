@@ -87,7 +87,7 @@ const TrainingMod = ({ teachers, trainingPrograms, setTrainingPrograms }) => {
     const now = llqaFormNow(form, cur); // v93: attendance marked on another computer meanwhile stays
     const bad = modal.type === "edit" && !cur ? LLQA_GONE_TEXT : llqaTrainCheck(now);
     if (bad) {
-      setForm({ ...form, _err: bad });
+      setForm({ ...form, _err: llqaBad(bad) });
       return;
     }
     const rec = llqaTrainPrep(llqaFormClean(now), cur);
@@ -109,7 +109,7 @@ const TrainingMod = ({ teachers, trainingPrograms, setTrainingPrograms }) => {
     if (!nm) return;
     const t = tList.find((x) => llqaLow(x.name) === llqaLow(nm)); // v80: the same person twice is refused
     if ((form.attendees || []).some((a) => (t ? llqaAttIs(a, t) : llqaLow(a.name) === llqaLow(nm)))) {
-      setForm({ ...form, _err: (t ? t.name : nm) + " is already on this program." });
+      setForm({ ...form, _err: llqaBad((t ? t.name : nm) + " is already on this program.", ["Type or pick a teacher"]) });
       return;
     }
     setForm({
@@ -1513,6 +1513,8 @@ const TrainingMod = ({ teachers, trainingPrograms, setTrainingPrograms }) => {
         React.createElement(
           "div",
           {
+            role: "dialog",
+            "aria-modal": "true",
             style: {
               background: c.bgCard,
               backdropFilter: "blur(16px)",
@@ -1905,6 +1907,8 @@ const TrainingMod = ({ teachers, trainingPrograms, setTrainingPrograms }) => {
         React.createElement(
           "div",
           {
+            role: "dialog",
+            "aria-modal": "true",
             style: {
               background: c.bgCard,
               backdropFilter: "blur(16px)",
