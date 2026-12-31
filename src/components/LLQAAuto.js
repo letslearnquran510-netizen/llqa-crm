@@ -2390,7 +2390,7 @@ const llqaClockTick = (state) => {
   } catch (e) {}
   // v93: a class of a teacher on leave that nobody takes (once for each class, again on the next day)
   try {
-    if (!LLQA_RUNNER && !again && llqaCanOpen("timetable") && llqaCanManage() && llqaReadyFor(["teachers", "students", "leaves", "covers", "doc:settings/automation", "doc:settings/calendar"])) {
+    if (!LLQA_RUNNER && !again && llqaCanOpen("timetable") && llqaCanManage() && llqaReadyFor(LLQA_COVER_NEEDS)) {
       const day = todayPK();
       if (state.lackDay !== day) {
         state.lackDay = day;
@@ -4309,12 +4309,13 @@ const llqaCoverDates = (n) => {
   const t = todayPK();
   return llqaDatesIn(t, llqaAddDays(t, (n || 2) - 1));
 };
+const LLQA_COVER_NEEDS = ["teachers", "students", "leaves", "covers", "doc:settings/automation", "doc:settings/calendar"];
 // Automatic cover (on unless turned off): approved leave, today and tomorrow.
 const llqaCoverRunAuto = () => {
   const ctx = LLQAApp.ctx;
   if (!ctx.user || !llqaCanManage()) return null;
   if ((ctx.automation || {}).coverAuto === false) return null;
-  if (!llqaReadyFor(["teachers", "students", "leaves", "covers", "doc:settings/automation", "doc:settings/calendar"])) return null;
+  if (!llqaReadyFor(LLQA_COVER_NEEDS)) return null;
   const res = llqaPlanCovers(llqaCoverDates(2), true);
   if (!res.recs.length) return null;
   llqaSaveCovers(res.recs);
@@ -4422,8 +4423,12 @@ const llqaLeaveApproved = (leave) => {
             ? " Today's and tomorrow's get a substitute automatically; plan the rest in Leave Cover."
             : " Choose substitutes in Leave Cover."),
   });
-  if (n && !leave.halfDay) setTimeout(() => llqaCoverRunAuto(), 2500);
+  if (n && !leave.halfDay) llqaCoverSoon(0);
 };
+// v102: the approval itself (or what else was changed just before) can still be on its way after these 2.5 seconds: the
+// automatic substitute was left for the next look, up to 5 minutes later. It is tried again until the saves are through
+const llqaCoverSoon = (n) =>
+  setTimeout(() => (n < 60 && LLQAApp.ctx.user && !llqaReadyFor(LLQA_COVER_NEEDS) ? llqaCoverSoon(n + 1) : llqaCoverRunAuto()), n ? 1000 : 2500);
 
 /* ---------- monthly fee cycle ---------- */
 // v95: Settings → Fees & Pricing → Grace Period (it was always 5)
