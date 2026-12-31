@@ -1483,7 +1483,8 @@ const LLQACloud = (() => {
       lost = [];
       o.n = 0;
       const snap = await tx.get(ref);
-      if (!snap.exists) return; // deleted on another computer
+      o.dead = !snap.exists; // v102
+      if (o.dead) return; // deleted on another computer
       const now = snap.data() || {};
       const tt = now[LLQAPatch.TT] || {};
       // v98: a class new in its slot: also not at the same real time as one in the row of another day (Monday 5 PM in Texas is
@@ -1542,7 +1543,7 @@ const LLQACloud = (() => {
     }
   };
   // Send writes in batches of 400 (Firebase allows at most 500 per batch).
-  const send = async (coll, ops, track, onLost, onSaved) => {
+  const send = async (coll, ops, track, onLost, onSaved, onGone) => {
     if (!ops.length) return true;
     if (!initFirebase()) return false;
     const turn = new Map(coll === "teachers" ? ops.map((o) => [o, takeTurn(o.id)]) : []); // v98: before anything is waited for
@@ -1580,12 +1581,16 @@ const LLQACloud = (() => {
           if (!isGone(e)) throw e;
           // v93: one of them was deleted on another computer: the others go one by one, the change to it is dropped
           for (const o of part) {
-            try {
-              await commit([o]);
-            } catch (x) {
-              if (!isGone(x)) throw x;
-            }
+            let dead = part.length === 1; // v102: the only one: the answer was about it
+            if (!dead)
+              try {
+                await commit([o]);
+              } catch (x) {
+                if (!isGone(x)) throw x;
+                dead = true;
+              }
             if (track) LLQAPending.done(track, [o]);
+            if (dead && onGone) onGone(o.id); // v102
           }
         }
         if (track) LLQAPending.done(track, part);
@@ -1606,9 +1611,11 @@ const LLQACloud = (() => {
               else
                 await commit([now]).catch((e) => {
                   if (!isGone(e)) throw e;
+                  now.dead = true;
                 });
               if (onSaved) onSaved(now);
               if (track) LLQAPending.done(track, [now]);
+              if (now.dead && onGone) onGone(o.id); // v102
               if (lost.length && onLost) onLost(o.id, lost);
             });
           } catch (e) {
@@ -1748,11 +1755,33 @@ const LLQACloud = (() => {
       });
       return out;
     };
+    // v102: the cloud answered "no such record" to a change: it was deleted on another computer. Google's own copy in this
+    // page can still have it (written here and deleted there in the same moment), and what the CRM does by itself with a
+    // record (the archive's "has left") was tried again every few seconds, for as long as the page was open. Such a record
+    // is taken off the screen; Google then sees by itself that it is gone
+    const dead = new Map(); // record → until when Google's own copy of it is not believed
+    let raw = null, deadT = null;
+    const alive = (docs) => {
+      if (!dead.size) return docs;
+      const now = Date.now(), here = new Set(docs.map(key));
+      dead.forEach((t, id) => {
+        if (t <= now || !here.has(id)) dead.delete(id);
+      });
+      return dead.size ? docs.filter((d) => !dead.has(key(d))) : docs;
+    };
+    const onGone = (id) => {
+      if (!raw) return;
+      const again = () => show(overlay(alive(caughtUp(raw)), LLQAPending.get(name)));
+      dead.set(id, Date.now() + 10000);
+      again();
+      if (deadT) clearTimeout(deadT);
+      deadT = setTimeout(again, 10500);
+    };
     const sendTracked = async (ops) => {
       s.busy++;
       let ok = false;
       try {
-        ok = await send(name, ops, name, onLost, hold);
+        ok = await send(name, ops, name, onLost, hold, onGone);
         return ok;
       } finally {
         s.busy--;
@@ -1812,7 +1841,8 @@ const LLQACloud = (() => {
     const onSnap = (snap) => {
       const fromCache = !!(snap.metadata && snap.metadata.fromCache);
       if (fromCache && !s.server) return; // never let an offline cache replace this computer's data
-      const docs = caughtUp(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      raw = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      const docs = alive(caughtUp(raw));
       const first = !s.server;
       if (!fromCache) s.server = true;
       s.tries = 0;
@@ -1851,7 +1881,8 @@ const LLQACloud = (() => {
       s.loading = !done;
       s.error = null;
       markLive(name);
-      show(overlay(docs, LLQAPending.get(name)));
+      raw = docs;
+      show(overlay(alive(docs), LLQAPending.get(name)));
       if (done && LLQAPending.get(name) && llqaCollWritable(name)) s.replay();
     };
     const onErr = (err) => {
@@ -1918,6 +1949,7 @@ const LLQACloud = (() => {
         while (own.size > 3000) own.delete(own.keys().next().value);
       }
       if (ops.length) s.mineAt = Date.now(); // v101
+      if (dead.size) ops.forEach((o) => LLQAPatch.is(o.doc) || dead.delete(o.id)); // v102: made again here
       if (!initFirebase()) return;
       if (!ops.length) return;
       LLQAPending.add(name, ops);

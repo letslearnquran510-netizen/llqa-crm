@@ -1211,8 +1211,18 @@ const LLQAMine = (() => {
       const sure = !LLQASync.get().sending && LLQACloud.ready("teachers") && LLQACloud.ready("students");
       const names = new Set([...T.values()].map((t) => t.name));
       const off = new Map(); // student → their boxes that the record does not have
+      const lost = new Map(); // teacher → boxes written over by somebody else
       all.forEach((e, k) => {
         const t = T.get(e.tid), s = S.get(e.sid), v = t && B.rawCell(t, e.day, e.slot);
+        // v102: another student stands in the box, and the record still has the class (written over by a computer with an old
+        // version, or by another program: the CRM itself asks before it writes). Said and corrected like a slot taken first
+        if (LLQAPatch.booked(v) && String(v.sid) !== e.sid && s && s.status !== "quit" && now - e.at <= OLD && llqaWithoutClass(s, t.name, e.day, e.slot)) {
+          if (!sure || waitT[e.tid] !== undefined || waitS[e.sid] !== undefined) return void (e.miss = 0);
+          if (!e.miss) e.miss = now;
+          if (now - e.miss < 7000) return;
+          lost.set(e.tid, (lost.get(e.tid) || []).concat({ mine: JSON.parse(e.is), theirs: v, day: e.day, slot: e.slot }));
+          return void all.delete(k);
+        }
         // the box is somebody else's by now, or was changed on purpose: nothing to look after
         if (!LLQAPatch.booked(v) || String(v.sid) !== e.sid || now - e.at > OLD || (now - e.at > YOUNG && llqaStable(v) !== e.is)) return all.delete(k);
         const here = !!s && s.status !== "quit", tz = here ? B.timezoneFor(s.country, s.state) || s.tz || "" : "";
@@ -1226,6 +1236,7 @@ const LLQAMine = (() => {
         off.get(e.sid).push({ ...e, k, t, tz, name: v.s, pktDay: here ? B.pktDayOf(e.day, e.slot, tz).pktDay : "" });
       });
       off.forEach((l, sid) => right(S.get(sid), l));
+      lost.forEach((l, tid) => llqaSlotsLost(tid, l));
     } catch (e) {
       console.error("The classes booked here could not be looked after:", e);
     }
